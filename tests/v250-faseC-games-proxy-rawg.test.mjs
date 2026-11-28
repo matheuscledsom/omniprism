@@ -357,10 +357,13 @@ describe('OMNIPRISM v2.5.0 Fase C — 2. Games: Mais detalhes, fonte RAWG explic
     assert.equal(addSrc.includes('Tempo médio de campanha'), false);
     assert.equal(addSrc.includes('Tempo 100%'), false);
 
-    const detailSrc = readText('src/components/WorkDetailPage.jsx');
-    assert.match(detailSrc, /\{moreDetailsOpen && \([\s\S]*games-more-details-depth/);
-    assert.match(detailSrc, /\{moreDetailsOpen && \([\s\S]*Tempo médio de campanha/);
-    assert.match(detailSrc, /\{moreDetailsOpen && \([\s\S]*Tempo 100%/);
-    assert.match(detailSrc, /\{editMoreDetailsOpen && \([\s\S]*completion100Hours/);
+    const detailsSecSrc = readText(
+      'src/components/work/sections/WorkDetailsAndAttributionSection.jsx'
+    );
+    const editSheetSrc = readText('src/components/work/WorkEditSheet.jsx');
+    assert.match(detailsSecSrc, /\{moreDetailsOpen && \([\s\S]*games-more-details-depth/);
+    assert.match(detailsSecSrc, /\{moreDetailsOpen && \([\s\S]*Tempo médio de campanha/);
+    assert.match(detailsSecSrc, /\{moreDetailsOpen && \([\s\S]*Tempo 100%/);
+    assert.match(editSheetSrc, /\{editMoreDetailsOpen && \([\s\S]*completion100Hours/);
   });
 });

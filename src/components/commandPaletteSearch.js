@@ -118,7 +118,7 @@ export function buildCommandPaletteEntries({
     },
   ];
 
-  // Comandos dinamicos registrados por modulos futuros via registerCommand(...)
+  // Comandos dinamicos registrados por modulos/telas via registerCommand(...)
   const dynamicCommands = getRegisteredCommands({ items, collections, query }).map(
     (cmd) => ({
       id: `ext-${cmd.id}`,
@@ -126,17 +126,23 @@ export function buildCommandPaletteEntries({
       label: cmd.label,
       hint: cmd.hint || '',
       iconKey: cmd.iconKey || 'command',
+      order: cmd.order ?? 100,
       searchBlob: `${cmd.label} ${cmd.hint} ${cmd.kind} ${(cmd.keywords || []).join(' ')}`.toLowerCase(),
       run: () => cmd.run?.({ items, collections, query }),
     })
   );
 
+  const prioritizedDynamic = dynamicCommands.filter((c) => c.order < 50);
+  const regularDynamic = dynamicCommands.filter((c) => c.order >= 50);
+  const staticActions = actions.map((a) => ({
+    ...a,
+    searchBlob: `${a.label} ${a.hint} ${a.kind}`.toLowerCase(),
+  }));
+
   const allActions = [
-    ...actions.map((a) => ({
-      ...a,
-      searchBlob: `${a.label} ${a.hint} ${a.kind}`.toLowerCase(),
-    })),
-    ...dynamicCommands,
+    ...prioritizedDynamic,
+    ...staticActions,
+    ...regularDynamic,
   ];
 
   const workEntries = (Array.isArray(items) ? items : [])
@@ -173,7 +179,9 @@ export function buildCommandPaletteEntries({
 
   if (!q) {
     return [
-      ...allActions.slice(0, 10),
+      ...prioritizedDynamic.slice(0, 6),
+      ...staticActions.slice(0, 10),
+      ...regularDynamic.slice(0, 3),
       ...collectionEntries.slice(0, 3),
       ...workEntries.slice(0, 4),
     ];

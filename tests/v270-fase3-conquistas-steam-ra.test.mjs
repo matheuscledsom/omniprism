@@ -680,15 +680,21 @@ describe('OMNIPRISM v2.7.0 Fase 3 — Sincronização de Conquistas (Steam + Ret
     assert.deepEqual(localBack.achievements, raRes.achievements);
     assert.equal(localBack.notes, existingGame.notes);
 
-    // WorkDetailPage mantém zero <input>/<textarea>/<select> em modo leitura, zero <table> e zero emojis
+    // WorkDetailPage e WorkGamesProgressSection mantêm zero <input>/<textarea>/<select> em modo leitura, zero <table> e zero emojis
     const detailSrc = readText('src/components/WorkDetailPage.jsx');
+    const gamesProgressSrc = readText(
+      'src/components/work/sections/WorkGamesProgressSection.jsx'
+    );
     const splitMarker = '{isEditDrawerOpen && (';
     const [readModePart] = detailSrc.split(splitMarker);
     assert.equal(/<input\b|<textarea\b|<select\b/.test(readModePart), false);
+    assert.equal(/<input\b|<textarea\b|<select\b/.test(gamesProgressSrc), false);
     assert.equal(/<table\b/i.test(detailSrc), false);
+    assert.equal(/<table\b/i.test(gamesProgressSrc), false);
     assert.deepEqual(findForbiddenEmojisOrSymbols(detailSrc), []);
-    assert.match(detailSrc, /Manual \/ Console Offline/);
-    assert.match(detailSrc, /RetroAchievements/);
-    assert.match(detailSrc, /Sincronizar conquistas/);
+    assert.deepEqual(findForbiddenEmojisOrSymbols(gamesProgressSrc), []);
+    assert.match(gamesProgressSrc, /Manual \/ Console Offline/);
+    assert.match(gamesProgressSrc, /RetroAchievements/);
+    assert.match(gamesProgressSrc, /Sincronizar conquistas/);
   });
 });

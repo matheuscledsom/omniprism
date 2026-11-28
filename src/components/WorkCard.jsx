@@ -27,6 +27,7 @@ export const WorkCard = memo(function WorkCard({
   const isInProgress = item.status === 'playing' || item.status === 'rewatching';
   const pressTimerRef = useRef(null);
   const longPressedRef = useRef(false);
+  const coverContainerRef = useRef(null);
 
   const titles = getDisplayTitles(item, titleMode);
   const creatorLabel =
@@ -48,7 +49,7 @@ export const WorkCard = memo(function WorkCard({
             longPressedRef.current = false;
             return;
           }
-          onSelectItem?.(item);
+          onSelectItem?.(item, coverContainerRef.current);
         }}
         onPointerDown={() => {
           if (!onLongPressItem) return;
@@ -65,7 +66,11 @@ export const WorkCard = memo(function WorkCard({
         aria-pressed={selectionMode ? selected : undefined}
         className="text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
       >
-        <div className="relative overflow-hidden rounded-[6px]">
+        <div
+          ref={coverContainerRef}
+          data-cover-transition-origin="true"
+          className="relative overflow-hidden rounded-[6px]"
+        >
           <CoverArt
             item={item}
             compact

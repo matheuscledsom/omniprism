@@ -25,16 +25,32 @@ describe('FASE 2 (v1.2.0) — Página Completa da Obra (WorkDetailPage Editorial
     const readModeJSX = src.slice(0, markerIndex);
     const editDrawerJSX = src.slice(markerIndex);
 
-    // No Modo Leitura (Hero + 3 abas editoriais), zero <input, <textarea ou <select
+    // No Modo Leitura (Hero + 3 abas editoriais + todas as seções registradas), zero <input, <textarea ou <select
     assert.equal(
       /<input\b|<textarea\b|<select\b/.test(readModeJSX),
       false,
       'Nenhum <input>, <textarea> ou <select> pode existir no modo leitura de WorkDetailPage'
     );
 
-    // No drawer sob demanda "Editar Metadados", os campos de edição estão disponíveis
-    assert.equal(/<input\b/.test(editDrawerJSX), true);
-    assert.equal(/<textarea\b/.test(editDrawerJSX), true);
+    const sectionsDir = path.resolve('src/components/work/sections');
+    const sectionFiles = fs
+      .readdirSync(sectionsDir)
+      .filter((f) => f.endsWith('.jsx'));
+    assert.equal(sectionFiles.length >= 8, true);
+    for (const fileName of sectionFiles) {
+      const secSrc = readSrc(path.join('src/components/work/sections', fileName));
+      assert.equal(
+        /<input\b|<textarea\b|<select\b/.test(secSrc),
+        false,
+        `Seção de leitura ${fileName} não pode conter <input>, <textarea> ou <select>`
+      );
+    }
+
+    // No drawer sob demanda "Editar Metadados" (montado após {isEditDrawerOpen && (), os campos de edição estão em WorkEditSheet
+    assert.equal(/<WorkEditSheet\b/.test(editDrawerJSX), true);
+    const editSheetSrc = readSrc('src/components/work/WorkEditSheet.jsx');
+    assert.equal(/<input\b/.test(editSheetSrc), true);
+    assert.equal(/<textarea\b/.test(editSheetSrc), true);
   });
 
   it('QuotesVaultTab e EpisodeListTab também mantêm formulários fechados por padrão no modo leitura', () => {

@@ -2311,7 +2311,7 @@ export function App() {
   );
 
   const handleSelectOrAddFromRecommendation = useCallback(
-    (recItem) => {
+    (recItem, coverEl = null) => {
       if (!recItem) return;
       const existing = items.find(
         (i) =>
@@ -2320,12 +2320,12 @@ export function App() {
             String(recItem.title || '').trim().toLowerCase()
       );
       if (existing) {
-        setSelectedItemId(existing.id);
+        handleOpenWorkDetail(existing.id, coverEl);
       } else {
         handleCopyWorkToWishlist(recItem);
       }
     },
-    [items, handleCopyWorkToWishlist]
+    [items, handleOpenWorkDetail, handleCopyWorkToWishlist]
   );
 
   const handleUseRestDay = useCallback(() => {
@@ -2696,7 +2696,7 @@ export function App() {
                   themeMode={mode}
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
-                  onSelectExisting={(item) => setSelectedItemId(item.id)}
+                  onSelectExisting={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onOpenGeminiSettings={() => setGeminiModalOpen(true)}
                   onOpenImportCatalog={() => setImportCatalogOpen(true)}
                   requestedSearchQuery={requestedAddQuery}
@@ -2722,7 +2722,7 @@ export function App() {
                   onRestoreRemovedItems={handleRestoreRemovedWithCloud}
                   onUpdateItem={handleUpdateItem}
                   onStartPickedWork={handleStartPickedWork}
-                  onSelectItem={(item) => handleOpenWorkDetail(item?.id)}
+                  onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onOpenCommandPalette={
                     featureFlags.commandPalette ? () => setPaletteOpen(true) : undefined
                   }
@@ -2794,7 +2794,7 @@ export function App() {
                     handleUpdateProfileWithSync(updates, 'Perfil atualizado')
                   }
                   onUpdateItem={handleUpdateItem}
-                  onSelectItem={(item) => setSelectedItemId(item.id)}
+                  onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onOpenJournalComposer={handleOpenJournalComposer}
                   onDeletePost={deletePost}
                   onAddPostComment={addPostComment}

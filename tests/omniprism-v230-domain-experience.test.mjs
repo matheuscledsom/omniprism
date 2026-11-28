@@ -524,10 +524,13 @@ describe('OmniPrism v2.3.0 — Vocabulário por Domínio, Catalogação Rápida,
     // Campo "Build / Personagem / Time" só aparece dentro de "Mais detalhes" na ficha (nunca na folha rápida do AddScreen nem no WorkCard)
     const addSrc = readSrc('src/screens/AddScreen.jsx');
     const cardSrc = readSrc('src/components/WorkCard.jsx');
-    const detailSrc = readSrc('src/components/WorkDetailPage.jsx');
+    const detailsSectionSrc = readSrc(
+      'src/components/work/sections/WorkDetailsAndAttributionSection.jsx'
+    );
+    const editSheetSrc = readSrc('src/components/work/WorkEditSheet.jsx');
     assert.equal(addSrc.includes('Build / Personagem / Time'), false);
     assert.equal(cardSrc.includes('buildOrCharacter'), false);
-    assert.match(detailSrc, /\{moreDetailsOpen && \([\s\S]*Build \/ Personagem \/ Time/);
-    assert.match(detailSrc, /\{editMoreDetailsOpen && \([\s\S]*Build \/ Personagem \/ Time/);
+    assert.match(detailsSectionSrc, /\{moreDetailsOpen && \([\s\S]*Build \/ Personagem \/ Time/);
+    assert.match(editSheetSrc, /\{editMoreDetailsOpen && \([\s\S]*Build \/ Personagem \/ Time/);
   });
 });

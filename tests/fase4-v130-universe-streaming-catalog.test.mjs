@@ -208,6 +208,11 @@ test('Fase 4 (v1.3.0): Distinção Visual no Catálogo (Filme · 2h 28m, Série 
     path.resolve('src/components/WorkDetailPage.jsx'),
     'utf8'
   );
+  const editSheetSrc = fs.readFileSync(
+    path.resolve('src/components/work/WorkEditSheet.jsx'),
+    'utf8'
+  );
   assert.ok(addSrc.includes('getDisplayGenres'));
-  assert.ok(detailSrc.includes('TechnicalAtmosphereSection'));
+  assert.ok(detailSrc.includes('WorkEditSheet'));
+  assert.ok(editSheetSrc.includes('TechnicalAtmosphereSection'));
 });
