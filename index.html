@@ -53,6 +53,17 @@
           ) {
             root.setAttribute('data-motion', 'reduced');
           }
+          var rawAppearance = localStorage.getItem('omniprism_appearance_v1');
+          if (rawAppearance) {
+            var ap = JSON.parse(rawAppearance);
+            if (ap && ap.density) root.setAttribute('data-density', ap.density);
+            if (ap && ap.motion === 'reduced') root.setAttribute('data-motion', 'reduced');
+            if (ap && ap.textSize === 'large') root.setAttribute('data-font-scale', 'large');
+            if (ap && ap.textSize === 'larger') root.setAttribute('data-font-scale', 'xlarge');
+            if (ap && ap.themePreference === 'auto' && window.matchMedia) {
+              root.classList.toggle('dark', !window.matchMedia('(prefers-color-scheme: light)').matches);
+            }
+          }
         } catch (e) {}
       })();
     </script>

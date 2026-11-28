@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Cloud, CloudOff, Download, RefreshCw, WifiOff } from 'lucide-react';
+import { AlertTriangle, Cloud, CloudOff, Download, RefreshCw, Search, WifiOff } from 'lucide-react';
 import { getAllEpisodeEvaluations, importEpisodeEvaluations } from './api/cacheDb';
 import { BottomNav } from './components/BottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -33,6 +33,8 @@ import {
   applyPwaUpdateSafely,
   checkForPwaUpdate,
 } from './lib/pwaUpdateChecker';
+import { runCoverToDetailTransition } from './lib/coverTransition';
+import { parseAppDeepLink } from './lib/deepLinks';
 import {
   CURRENT_MIGRATION_VERSION,
   MIGRATION_VERSION_KEY,
@@ -335,6 +337,9 @@ export function App() {
 
   const {
     mode,
+    themePreference,
+    deviceAppearance,
+    updateDeviceAppearance,
     bgTintColor,
     font,
     texture,
@@ -429,6 +434,53 @@ export function App() {
     setRequestedSettingsTab('diagnostics');
     handleChangeTabWithHistory('profile');
   }, [handleChangeTabWithHistory]);
+
+  const handleOpenWorkDetail = useCallback((nextItemId, coverElement = null) => {
+    runCoverToDetailTransition(
+      () => {
+        setSelectedItemId(nextItemId || null);
+      },
+      { coverElement }
+    );
+  }, []);
+
+  const handleCycleTheme = useCallback(() => {
+    const order = ['dark', 'white', 'sepia', 'auto'];
+    const current = themePreference || mode || 'dark';
+    const idx = order.indexOf(current);
+    const next = order[(idx + 1) % order.length];
+    setMode(next);
+  }, [themePreference, mode, setMode]);
+
+  // Deep links por hash (#/add, #/search, #/doing) e Web Share Target GET (NUNCA salva automaticamente)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const applyCurrentDeepLink = () => {
+      const parsed = parseAppDeepLink({
+        hash: window.location.hash,
+        search: window.location.search,
+      });
+      if (!parsed) return;
+      if (parsed.tab) {
+        setActiveTab(parsed.tab);
+      }
+      if (parsed.query) {
+        setRequestedAddQuery(parsed.query);
+      }
+      if (parsed.openCommandPalette && featureFlags.commandPalette) {
+        setPaletteOpen(true);
+      }
+      if (parsed.shouldCleanUrl && typeof window.history?.replaceState === 'function') {
+        const cleanUrl = parsed.tab === 'add' ? `${window.location.pathname}#/add` : window.location.pathname;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    };
+
+    applyCurrentDeepLink();
+    window.addEventListener('hashchange', applyCurrentDeepLink);
+    return () => window.removeEventListener('hashchange', applyCurrentDeepLink);
+  }, [featureFlags.commandPalette]);
 
   const handleSelectDomain = useCallback(
     (nextDomain) => {
@@ -1419,6 +1471,7 @@ export function App() {
     let gChordUntil = 0;
     const handleGlobalKeys = (e) => {
       if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+        if (!featureFlags.commandPalette) return;
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
         return;
@@ -1481,7 +1534,7 @@ export function App() {
     };
     window.addEventListener('keydown', handleGlobalKeys);
     return () => window.removeEventListener('keydown', handleGlobalKeys);
-  }, [paletteOpen, importCatalogOpen, themeModalOpen, backupModalOpen, shortcutsOpen]);
+  }, [paletteOpen, importCatalogOpen, themeModalOpen, backupModalOpen, shortcutsOpen, featureFlags.commandPalette]);
 
   const handleAddItem = (newItem) => {
     const itemId = String(newItem?.id || createUuid());
@@ -2357,6 +2410,19 @@ export function App() {
         </span>
       </button>
 
+      <div className="flex items-center gap-1.5">
+        {featureFlags.commandPalette && (
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Abrir busca rápida e paleta de comandos"
+            title="Buscar e comandos (Ctrl/Cmd+K)"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-line bg-card text-muted transition-colors hover:border-accent hover:text-ink"
+          >
+            <Search className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        )}
+
       <button
         type="button"
         onClick={() => setCloudModalOpen(true)}
@@ -2422,6 +2488,7 @@ export function App() {
           </>
         )}
       </button>
+      </div>
     </header>
   );
 
@@ -2648,8 +2715,10 @@ export function App() {
                   onRestoreRemovedItems={handleRestoreRemovedWithCloud}
                   onUpdateItem={handleUpdateItem}
                   onStartPickedWork={handleStartPickedWork}
-                  onSelectItem={(item) => setSelectedItemId(item.id)}
-                  onOpenCommandPalette={() => setPaletteOpen(true)}
+                  onSelectItem={(item) => handleOpenWorkDetail(item?.id)}
+                  onOpenCommandPalette={
+                    featureFlags.commandPalette ? () => setPaletteOpen(true) : undefined
+                  }
                   onNavigateAdd={handleNavigateAdd}
                   requestedCollectionId={requestedCollectionId}
                   onConsumeRequestedCollection={() => setRequestedCollectionId(null)}
@@ -2689,6 +2758,9 @@ export function App() {
                   onReopenOnboarding={() => setOnboardingReopened(true)}
                   themeProps={{
                     mode,
+                    themePreference,
+                    deviceAppearance,
+                    onUpdateDeviceAppearance: updateDeviceAppearance,
                     bgTintColor,
                     font,
                     texture,
@@ -2948,19 +3020,19 @@ export function App() {
             />
           )}
 
-          {paletteOpen && (
+          {paletteOpen && featureFlags.commandPalette && (
             <CommandPalette
               isOpen={paletteOpen}
               onClose={() => setPaletteOpen(false)}
               items={items}
               collections={collections}
-              onNavigateTab={setActiveTab}
+              onNavigateTab={handleChangeTabWithHistory}
               onSelectItem={(item) => {
-                if (item?.id) setSelectedItemId(item.id);
+                if (item?.id) handleOpenWorkDetail(item.id);
               }}
               onSelectCollection={(colId) => {
                 setRequestedCollectionId(colId);
-                setActiveTab('list');
+                handleChangeTabWithHistory('list');
               }}
               onOpenThemeStudio={() => setThemeModalOpen(true)}
               onOpenRoulette={() => setGlobalRouletteOpen(true)}
@@ -2968,6 +3040,12 @@ export function App() {
               onToggleFocusTheme={() => {
                 setMode(mode === 'dark' ? 'sepia' : 'dark');
               }}
+              onSyncNow={() =>
+                runCloudSyncNow({ localWorksOverride: itemsRef.current, silent: false })
+              }
+              onCheckPwaUpdate={handleCheckPwaUpdate}
+              onOpenDiagnostics={handleOpenDiagnostics}
+              onCycleTheme={handleCycleTheme}
             />
           )}
 

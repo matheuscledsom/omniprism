@@ -84,11 +84,54 @@ Todos os valores numéricos (notas, contadores, episódios, páginas, horas, ano
 
 ## 4. Exportação de Tokens para o Futuro Omni OS
 
-O arquivo `docs/design-tokens.json` espelha automaticamente a escala de espaço, raios, tipografia, movimento e nomes de cores semânticas de `src/design/native-tokens.css` via `npm run tokens`.
+O arquivo `docs/design-tokens.json` espelha automaticamente a escala de espaço, raios, tipografia, movimento e nomes de cores semânticas de `src/design/native-tokens.css` via `npm run tokens` (`scripts/export-design-tokens.mjs`). Um teste automatizado valida continuamente que o JSON permanece sincronizado com o CSS.
 
 ---
 
-## 5. Exemplo de Composição
+## 5. Sementes Arquiteturais e Preferências do Aparelho (Fase 3D)
+
+### 5.1 Interruptores de Recursos (`src/config/featureFlags.js`)
+- Armazenados localmente em `omniprism_feature_flags_v1`; sobrescritas ficam apenas no aparelho e **nunca escondem nem alteram dados do catálogo**.
+- Gerenciáveis em **Configurações > Dados & APIs > Avançado > Laboratório** (seção recolhida por padrão):
+  - `nativeShell` (`false`): ativa o shell nativo (`NativeShell`).
+  - `nativeCoverTransition` (`false`): ativa a transição progressiva capa → ficha via View Transitions API.
+  - `commandPalette` (`true`): ativa a Paleta de Comandos (`Ctrl/Cmd+K` e ícone de lupa).
+  - `workSectionRegistry` (`true`): ativa o registro extensível de seções na ficha (`src/lib/workSections.js`).
+  - `nativeGallery` (`false`): libera o acesso à galeria interna de desenvolvimento (`NativeGalleryDev`, lazy-load).
+
+### 5.2 Preferências de Aparência por Aparelho (`omniprism_appearance_v1`)
+- Gerenciadas por `src/lib/deviceAppearance.js` e gravadas **exclusivamente no aparelho** (`localStorage['omniprism_appearance_v1']`).
+- **Política explícita:** esta chave **NÃO sincroniza** com o Supabase (`omniSyncService`) e **NÃO entra no backup** (`backupEngine`), pois tamanho de texto, vibração, densidade, movimento e tema automático são ergonomias individuais de cada tela/aparelho.
+- Opções:
+  - **Tema:** `Automático (segue o sistema)`, `Dark`, `White`, `Sépia`.
+  - **Tamanho do texto:** `Padrão` (`100%`), `Grande` (`112%`), `Maior` (`124%`) via escala da raiz.
+  - **Movimento:** `Sistema` / `Reduzido`.
+  - **Vibração tátil:** Liga / Desliga (consumido por `src/lib/haptics.js`).
+  - **Densidade:** `Confortável` / `Compacta`.
+
+### 5.3 Registro Extensível da Ficha (`src/lib/workSections.js`)
+- API: `registerWorkSection(domain, { id, slot, order, visibleIf, render })`.
+- Prova de conceito migrada: `MovieRuntimeSessionSection` (`cinema-movie-runtime-session`, slot `episodes`).
+- Permite que recursos futuros (*Ecos em Outros Mundos*, *Formato e Versão*, *Re-experiência*) sejam acoplados ao slot `overview` ou `episodes` sem editar o miolo de `WorkDetailPage.jsx`.
+
+### 5.4 Paleta de Comandos (`src/lib/commandRegistry.js` + `CommandPalette.jsx`)
+- Carregada em lazy-load; acionada por `Ctrl/Cmd+K` ou ícone de lupa.
+- Comandos nativos: ir para cada aba, abrir Catalogar, Sincronizar agora, Verificar atualização, abrir Diagnóstico, alternar tema e buscar no catálogo local por título, além de comandos dinâmicos via `registerCommand(...)`.
+
+### 5.5 App Instalado (Shortcuts, Deep Links por Hash e Share Target GET)
+- `public/manifest.webmanifest` define 3 atalhos (`Catalogar` → `/#/add`, `Buscar` → `/#/search`, `Em andamento` → `/#/doing`) e `share_target` GET (`action: "/"`, params `title`, `text`, `url`).
+- `src/lib/deepLinks.js` sanitiza qualquer entrada compartilhada (remove HTML, caracteres de controle e esquemas `javascript:`/`data:`) e **apenas pré-preenche a busca em Catalogar — nunca salva nada automaticamente**.
+- **Limitações por plataforma:**
+  - *Android (Chrome/Edge PWA):* suporta atalhos no ícone e `share_target` no menu Compartilhar.
+  - *iOS / iPadOS (Safari PWA):* Web Share Target não é suportado pelo WebKit e atalhos de manifest têm suporte limitado; deep links por hash (`#/add`, `#/search`, `#/doing`) funcionam normalmente.
+  - *Desktop (Chrome/Edge):* atalhos funcionam na barra de tarefas/dock; `share_target` depende do sistema operacional (suportado em Windows/ChromeOS, limitado em macOS/Linux).
+
+### 5.6 Transição Capa → Ficha (`src/lib/coverTransition.js`)
+- Melhoria progressiva via `document.startViewTransition`, controlada por `nativeCoverTransition` (padrão `false`), respeitando `prefers-reduced-motion` e com fallback direto sem animação.
+
+---
+
+## 6. Exemplo de Composição
 
 ```jsx
 import {

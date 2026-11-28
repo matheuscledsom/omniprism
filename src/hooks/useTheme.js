@@ -21,6 +21,13 @@ import {
   normalizeHex,
   normalizeThemeModeId,
 } from '../utils/themeTokens';
+import {
+  applyDeviceAppearanceToRoot,
+  loadDeviceAppearance,
+  resolveEffectiveThemeMode,
+  saveDeviceAppearance,
+  textSizeToFontScaleAttr,
+} from '../lib/deviceAppearance';
 
 export {
   AMBIENT_TINT_SWATCHES,
@@ -43,13 +50,35 @@ function loadSavedTheme() {
 export function useTheme() {
   const [theme, setTheme] = useState(loadSavedTheme);
   const [enginePrefs, setEnginePrefs] = useState(loadThemeEnginePrefs);
+  const [deviceAppearance, setDeviceAppearance] = useState(loadDeviceAppearance);
+  const [systemSchemeTick, setSystemSchemeTick] = useState(0);
+
+  // Observa mudancas do tema do sistema operacional quando themePreference === 'auto'
+  useEffect(() => {
+    if (deviceAppearance.themePreference !== 'auto') return undefined;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => setSystemSchemeTick((t) => t + 1);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, [deviceAppearance.themePreference]);
+
+  const effectiveMode =
+    deviceAppearance.themePreference === 'auto'
+      ? resolveEffectiveThemeMode('auto')
+      : theme.mode;
 
   const fontConfig =
     FONT_PRESETS.find((f) => f.id === theme.font) ??
     FONT_PRESETS[5] ??
     FONT_PRESETS[0];
 
-  const palette = resolveActiveThemePalette(theme);
+  const palette = resolveActiveThemePalette({ ...theme, mode: effectiveMode });
   const activeBgColor = palette.vars['--bg-canvas'];
   const activeAccentColor = palette.accentColor;
   const accentContrast = palette.accentContrast;
@@ -60,14 +89,30 @@ export function useTheme() {
       root.style.setProperty(key, value);
     });
 
+    const mergedDensity = deviceAppearance.density || enginePrefs.density;
+    const mergedMotion =
+      deviceAppearance.motion === 'reduced' ? 'reduced' : enginePrefs.motion;
+    const mergedFontScale =
+      deviceAppearance.textSize !== 'default'
+        ? textSizeToFontScaleAttr(deviceAppearance.textSize)
+        : enginePrefs.fontScale;
+
     applyThemeEngineAttributes({
       root,
       styleAttr: palette.mode,
-      density: enginePrefs.density,
-      motion: enginePrefs.motion,
-      fontScale: enginePrefs.fontScale,
+      density: mergedDensity,
+      motion: mergedMotion,
+      fontScale: mergedFontScale,
       dyslexiaSpacing: enginePrefs.dyslexiaSpacing,
     });
+    applyDeviceAppearanceToRoot(
+      {
+        ...deviceAppearance,
+        density: mergedDensity,
+        motion: mergedMotion === 'reduced' ? 'reduced' : 'system',
+      },
+      { root }
+    );
 
     root.style.setProperty('--font-app', fontConfig.cssValue);
     root.classList.toggle('dark', !palette.isLight);
@@ -78,6 +123,7 @@ export function useTheme() {
     }
 
     saveThemeEnginePrefs(enginePrefs);
+    saveDeviceAppearance(deviceAppearance, { emitEvent: false });
     try {
       localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(theme));
     } catch {
@@ -86,6 +132,8 @@ export function useTheme() {
   }, [
     theme,
     enginePrefs,
+    deviceAppearance,
+    systemSchemeTick,
     palette,
     activeBgColor,
     activeAccentColor,
@@ -93,25 +141,30 @@ export function useTheme() {
     fontConfig,
   ]);
 
-  const setDensity = (density) =>
-    setEnginePrefs((prev) => ({
-      ...prev,
-      density: density === 'compact' ? 'compact' : 'comfortable',
-    }));
+  const setDensity = (density) => {
+    const clean = density === 'compact' ? 'compact' : 'comfortable';
+    setEnginePrefs((prev) => ({ ...prev, density: clean }));
+    setDeviceAppearance((prev) => ({ ...prev, density: clean }));
+  };
 
-  const setMotion = (motion) =>
-    setEnginePrefs((prev) => ({
+  const setMotion = (motion) => {
+    const clean = motion === 'full' || motion === 'reduced' ? motion : 'system';
+    setEnginePrefs((prev) => ({ ...prev, motion: clean }));
+    setDeviceAppearance((prev) => ({
       ...prev,
-      motion:
-        motion === 'full' || motion === 'reduced' ? motion : 'system',
+      motion: clean === 'reduced' ? 'reduced' : 'system',
     }));
+  };
 
-  const setFontScale = (fontScale) =>
-    setEnginePrefs((prev) => ({
+  const setFontScale = (fontScale) => {
+    const clean =
+      fontScale === 'large' || fontScale === 'xlarge' ? fontScale : 'normal';
+    setEnginePrefs((prev) => ({ ...prev, fontScale: clean }));
+    setDeviceAppearance((prev) => ({
       ...prev,
-      fontScale:
-        fontScale === 'large' || fontScale === 'xlarge' ? fontScale : 'normal',
+      textSize: clean === 'xlarge' ? 'larger' : clean === 'large' ? 'large' : 'default',
     }));
+  };
 
   const setDyslexiaSpacing = (dyslexiaSpacing) =>
     setEnginePrefs((prev) => ({
@@ -121,13 +174,45 @@ export function useTheme() {
 
   const setMode = (nextMode) =>
     runWithViewTransition(
-      () =>
+      () => {
+        if (nextMode === 'auto') {
+          setDeviceAppearance((prev) => ({ ...prev, themePreference: 'auto' }));
+          return;
+        }
+        const normalized = normalizeThemeModeId(nextMode);
+        setDeviceAppearance((prev) => ({ ...prev, themePreference: normalized }));
         setTheme((prev) => ({
           ...prev,
-          mode: normalizeThemeModeId(nextMode),
-        })),
+          mode: normalized,
+        }));
+      },
       enginePrefs.motion
     );
+
+  const updateDeviceAppearance = (patch = {}) => {
+    setDeviceAppearance((prev) => {
+      const next = saveDeviceAppearance({ ...prev, ...patch });
+      if (patch.density) {
+        setEnginePrefs((e) => ({ ...e, density: next.density }));
+      }
+      if (patch.motion) {
+        setEnginePrefs((e) => ({ ...e, motion: next.motion }));
+      }
+      if (patch.textSize) {
+        setEnginePrefs((e) => ({
+          ...e,
+          fontScale: textSizeToFontScaleAttr(next.textSize),
+        }));
+      }
+      if (patch.themePreference && patch.themePreference !== 'auto') {
+        setTheme((t) => ({
+          ...t,
+          mode: normalizeThemeModeId(patch.themePreference),
+        }));
+      }
+      return next;
+    });
+  };
 
   const setBgTintColor = (hexOrNull) =>
     runWithViewTransition(
@@ -167,6 +252,9 @@ export function useTheme() {
 
   return {
     mode: palette.mode,
+    themePreference: deviceAppearance.themePreference,
+    deviceAppearance,
+    updateDeviceAppearance,
     bgTintColor: theme.bgTintColor,
     font: theme.font,
     texture: theme.texture,

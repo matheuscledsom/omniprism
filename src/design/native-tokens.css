@@ -391,4 +391,18 @@
     animation: none;
     opacity: 0.65;
   }
+
+  /* Transicao progressiva Capa -> Ficha (View Transitions API, flag nativeCoverTransition) */
+  ::view-transition-old(omniprism-active-cover),
+  ::view-transition-new(omniprism-active-cover) {
+    animation-duration: var(--native-dur-normal);
+    animation-timing-function: var(--native-ease-spring);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(omniprism-active-cover),
+    ::view-transition-new(omniprism-active-cover) {
+      animation: none;
+    }
+  }
 }

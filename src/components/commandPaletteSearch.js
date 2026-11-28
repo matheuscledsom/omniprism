@@ -1,3 +1,4 @@
+import { getRegisteredCommands } from '../lib/commandRegistry.js';
 import { getDisplayTitles } from '../utils/backlogHelpers.js';
 
 export function buildCommandPaletteEntries({
@@ -11,73 +12,101 @@ export function buildCommandPaletteEntries({
   onOpenRoulette,
   onExportBackup,
   onToggleFocusTheme,
+  onSyncNow,
+  onCheckPwaUpdate,
+  onOpenDiagnostics,
+  onCycleTheme,
 }) {
   const q = String(query || '').trim().toLowerCase();
 
   const actions = [
     {
       id: 'act-home',
-      kind: 'Ação',
+      kind: 'Aba',
       label: 'Ir para Início',
-      hint: 'Check-in de sessão e obras em cartaz',
+      hint: 'Obras em andamento e check-in de sessão',
       iconKey: 'home',
       run: () => onNavigateTab?.('home'),
     },
     {
       id: 'act-list',
-      kind: 'Ação',
+      kind: 'Aba',
       label: 'Ir para Catálogo',
-      hint: 'Estante, grade de capas e filtros dos 4 domínios',
+      hint: 'Parede de capas e filtros dos 4 mundos',
       iconKey: 'library',
       run: () => onNavigateTab?.('list'),
     },
     {
       id: 'act-add',
       kind: 'Ação',
-      label: 'Catalogar Nova Obra',
-      hint: 'Filmes, séries, livros, games e música em 1 toque',
+      label: 'Abrir Catalogar',
+      hint: 'Buscar e catalogar filmes, séries, livros, games e música',
       iconKey: 'plus',
       run: () => onNavigateTab?.('add'),
     },
     {
       id: 'act-stats',
-      kind: 'Ação',
+      kind: 'Aba',
       label: 'Ir para Métricas',
-      hint: 'Panorama dos 4 domínios, métricas e Omni Wrapped',
+      hint: 'Panorama dos 4 mundos e Omni Wrapped',
       iconKey: 'stats',
       run: () => onNavigateTab?.('stats'),
     },
     {
       id: 'act-profile',
-      kind: 'Ação',
-      label: 'Ir para Meu Perfil',
-      hint: 'Favoritos da Vida, notas e resumo dos 4 domínios',
+      kind: 'Aba',
+      label: 'Ir para Perfil',
+      hint: 'Identidade, Favoritos da Vida, backup e ajustes',
       iconKey: 'user',
       run: () => onNavigateTab?.('profile'),
     },
     {
-      id: 'act-roulette',
-      kind: 'Curadoria',
-      label: 'Sortear da fila',
-      hint: 'Escolhe aleatoriamente a próxima obra da fila do domínio ativo',
-      iconKey: 'film',
-      run: () => onOpenRoulette?.(),
+      id: 'act-sync-now',
+      kind: 'Nuvem',
+      label: 'Sincronizar agora',
+      hint: 'Executar sincronização manual com o Supabase',
+      iconKey: 'cloud',
+      run: () => onSyncNow?.(),
+    },
+    {
+      id: 'act-check-update',
+      kind: 'Sistema',
+      label: 'Verificar atualização',
+      hint: 'Conferir nova versão do app instalado (PWA)',
+      iconKey: 'refresh',
+      run: () => onCheckPwaUpdate?.(),
+    },
+    {
+      id: 'act-diagnostics',
+      kind: 'Sistema',
+      label: 'Abrir Diagnóstico',
+      hint: 'Versão, storage, fontes de API e log local de erros',
+      iconKey: 'activity',
+      run: () => onOpenDiagnostics?.(),
+    },
+    {
+      id: 'act-cycle-theme',
+      kind: 'Aparência',
+      label: 'Alternar tema',
+      hint: 'Alternar entre Dark, White, Sépia e Automático (sistema)',
+      iconKey: 'palette',
+      run: () => (onCycleTheme ? onCycleTheme() : onToggleFocusTheme?.()),
     },
     {
       id: 'act-themes',
       kind: 'Aparência',
       label: 'Abrir Temas & Aparência',
-      hint: 'Fontes, densidade e 6 estilos',
+      hint: 'Motor OKLCH, cor de ambiente e preferências deste aparelho',
       iconKey: 'palette',
       run: () => onOpenThemeStudio?.(),
     },
     {
-      id: 'act-focus',
-      kind: 'Aparência',
-      label: 'Alternar Modo Foco (Baixo Brilho)',
-      hint: 'Grafite fosco sem distrações',
-      iconKey: 'command',
-      run: () => onToggleFocusTheme?.(),
+      id: 'act-roulette',
+      kind: 'Curadoria',
+      label: 'Sortear da fila',
+      hint: 'Escolhe aleatoriamente a próxima obra da fila do mundo ativo',
+      iconKey: 'film',
+      run: () => onOpenRoulette?.(),
     },
     {
       id: 'act-backup',
@@ -87,6 +116,27 @@ export function buildCommandPaletteEntries({
       iconKey: 'download',
       run: () => onExportBackup?.(),
     },
+  ];
+
+  // Comandos dinamicos registrados por modulos futuros via registerCommand(...)
+  const dynamicCommands = getRegisteredCommands({ items, collections, query }).map(
+    (cmd) => ({
+      id: `ext-${cmd.id}`,
+      kind: cmd.kind || 'Comando',
+      label: cmd.label,
+      hint: cmd.hint || '',
+      iconKey: cmd.iconKey || 'command',
+      searchBlob: `${cmd.label} ${cmd.hint} ${cmd.kind} ${(cmd.keywords || []).join(' ')}`.toLowerCase(),
+      run: () => cmd.run?.({ items, collections, query }),
+    })
+  );
+
+  const allActions = [
+    ...actions.map((a) => ({
+      ...a,
+      searchBlob: `${a.label} ${a.hint} ${a.kind}`.toLowerCase(),
+    })),
+    ...dynamicCommands,
   ];
 
   const workEntries = (Array.isArray(items) ? items : [])
@@ -123,21 +173,19 @@ export function buildCommandPaletteEntries({
 
   if (!q) {
     return [
-      ...actions.slice(0, 6),
+      ...allActions.slice(0, 10),
       ...collectionEntries.slice(0, 3),
       ...workEntries.slice(0, 4),
     ];
   }
 
-  const matchedActions = actions.filter((a) =>
-    `${a.label} ${a.hint} ${a.kind}`.toLowerCase().includes(q)
-  );
+  const matchedActions = allActions.filter((a) => a.searchBlob.includes(q));
   const matchedCollections = collectionEntries.filter((c) => c.searchBlob.includes(q));
   const matchedWorks = workEntries.filter((b) => b.searchBlob.includes(q));
 
   return [
     ...matchedWorks.slice(0, 8),
     ...matchedCollections.slice(0, 4),
-    ...matchedActions.slice(0, 6),
+    ...matchedActions.slice(0, 8),
   ];
 }

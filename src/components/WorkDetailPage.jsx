@@ -133,6 +133,10 @@ import { StarRatingPicker } from './StarRatingPicker';
 import { StatusBadge } from './StatusBadge';
 import { TechnicalAtmosphereSection } from './TechnicalAtmosphereSection';
 import { WorkTypeSelector } from './WorkTypeSelector';
+import { isFeatureEnabled } from '../config/featureFlags';
+import { COVER_VIEW_TRANSITION_NAME } from '../lib/coverTransition';
+import { getWorkSectionsForDomain } from '../lib/workSections';
+import { MovieRuntimeSessionSection } from './workSections/MovieRuntimeSessionSection';
 
 const EntitySheetModal = lazy(() =>
   import('./EntitySheetModal').then((m) => ({ default: m.EntitySheetModal }))
@@ -1057,10 +1061,14 @@ export function WorkDetailPage({
           <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
             {/* Pôster 2:3 rigoroso (120x180 mobile / 160x240 desktop) */}
             <div
+              data-cover-transition-target="true"
               className="h-[180px] w-[120px] shrink-0 overflow-hidden rounded-xl shadow-2xl sm:h-[240px] sm:w-[160px]"
               style={{
                 aspectRatio: '2 / 3',
                 border: '1px solid var(--border-subtle)',
+                viewTransitionName: isFeatureEnabled('nativeCoverTransition')
+                  ? COVER_VIEW_TRANSITION_NAME
+                  : undefined,
               }}
             >
               <CoverArt
@@ -2346,6 +2354,32 @@ export function WorkDetailPage({
                 />
               </Suspense>
             )}
+
+            {/* Host extensivel de secoes da ficha (src/lib/workSections.js — flag workSectionRegistry) */}
+            {isFeatureEnabled('workSectionRegistry') &&
+              getWorkSectionsForDomain(
+                workDomain,
+                {
+                  item,
+                  allItems,
+                  workDomain,
+                  isEpisodic,
+                  onUpdateItem,
+                  onSelectItem,
+                  onMarkCompleted: handlePrimaryContextualAction,
+                },
+                { slot: 'overview' }
+              ).map((sec) =>
+                sec.render({
+                  item,
+                  allItems,
+                  workDomain,
+                  isEpisodic,
+                  onUpdateItem,
+                  onSelectItem,
+                  onMarkCompleted: handlePrimaryContextualAction,
+                })
+              )}
           </div>
         )}
 
@@ -3187,53 +3221,32 @@ export function WorkDetailPage({
                   />
                 </Suspense>
               </>
+            ) : isFeatureEnabled('workSectionRegistry') ? (
+              getWorkSectionsForDomain(
+                'cinema',
+                {
+                  item,
+                  workDomain,
+                  isEpisodic,
+                  onUpdateItem,
+                  onMarkCompleted: handlePrimaryContextualAction,
+                },
+                { slot: 'episodes' }
+              ).map((sec) =>
+                sec.render({
+                  item,
+                  workDomain,
+                  isEpisodic,
+                  onUpdateItem,
+                  onMarkCompleted: handlePrimaryContextualAction,
+                })
+              )
             ) : (
-              <section className="rounded-2xl border border-line bg-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-ink">
-                      Sessão &amp; Duração do Filme
-                    </h2>
-                    <p className="mt-0.5 text-xs tabular-nums text-muted">
-                      Duração total:{' '}
-                      {Number(item.runtimeMinutes) > 0
-                        ? `${item.runtimeMinutes} min`
-                        : 'Não informada'}
-                      {Number(item.watchedMinutes) > 0
-                        ? ` · Assistido até ${item.watchedMinutes} min`
-                        : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const total = Number(item.runtimeMinutes) || 120;
-                        const nextMin = Math.min(
-                          total,
-                          (Number(item.watchedMinutes) || 0) + 15
-                        );
-                        onUpdateItem(item.id, {
-                          watchedMinutes: nextMin,
-                          status: nextMin >= total ? 'completed' : 'in-progress',
-                          inBacklog: true,
-                        });
-                      }}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-app px-3.5 py-2 text-xs font-semibold tabular-nums text-ink hover:border-accent"
-                    >
-                      <span>+15 min</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePrimaryContextualAction}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90"
-                    >
-                      <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>Marcar Filme Concluído</span>
-                    </button>
-                  </div>
-                </div>
-              </section>
+              <MovieRuntimeSessionSection
+                item={item}
+                onUpdateItem={onUpdateItem}
+                onMarkCompleted={handlePrimaryContextualAction}
+              />
             )}
           </div>
         )}
