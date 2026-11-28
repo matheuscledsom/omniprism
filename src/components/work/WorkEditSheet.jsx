@@ -210,6 +210,7 @@ export function WorkEditSheet({
                     min={0}
                     max={5000}
                     step={1}
+                    largeStep={5}
                     formatValue={(v) => (v > 0 ? String(v) : '—')}
                     onChange={(nextVal) =>
                       onUpdateItem(item.id, {
@@ -248,7 +249,8 @@ export function WorkEditSheet({
                   value={Number(item.pagesRead ?? 0)}
                   min={0}
                   max={20000}
-                  step={5}
+                  step={1}
+                  largeStep={10}
                   onChange={(nextVal) =>
                     onUpdateItem(item.id, { pagesRead: nextVal })
                   }
@@ -262,7 +264,8 @@ export function WorkEditSheet({
                   value={Number(item.totalPages || 0)}
                   min={0}
                   max={20000}
-                  step={10}
+                  step={1}
+                  largeStep={10}
                   formatValue={(v) => (v > 0 ? String(v) : '—')}
                   onChange={(nextVal) =>
                     onUpdateItem(item.id, {
@@ -404,6 +407,7 @@ export function WorkEditSheet({
                   min={0}
                   max={9999}
                   step={1}
+                  largeStep={5}
                   onChange={(nextVal) =>
                     onUpdateItem(item.id, { listenCount: nextVal })
                   }
@@ -631,6 +635,7 @@ export function WorkEditSheet({
                       min={0}
                       max={9999}
                       step={0.5}
+                      largeStep={2}
                       formatValue={(v) => `${v}h`}
                       onChange={(nextVal) =>
                         onUpdateItem(item.id, { hoursPlayed: nextVal })

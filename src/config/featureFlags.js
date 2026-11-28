@@ -41,6 +41,30 @@ export const FEATURE_FLAG_DEFINITIONS = Object.freeze([
     category: 'architecture',
   },
   {
+    id: 'swipeActions',
+    label: 'Ações por Deslize na Estante',
+    description:
+      'Habilita gestos de deslizar para concluir, editar ou excluir (com Desfazer) nas linhas da Estante, respeitando a borda esquerda de voltar.',
+    defaultValue: true,
+    category: 'gestures',
+  },
+  {
+    id: 'contextMenu',
+    label: 'Menu de Contexto (Pressionar e Segurar)',
+    description:
+      'Habilita menu rápido ao pressionar e segurar cartões ou linhas da Estante para mudar status, adicionar à coleção, abrir ou excluir.',
+    defaultValue: true,
+    category: 'gestures',
+  },
+  {
+    id: 'savedViews',
+    label: 'Visões Salvas na Estante',
+    description:
+      'Permite salvar combinações de domínio, filtros, ordenação e modo de exibição como atalhos locais (omniprism_saved_views_v1).',
+    defaultValue: true,
+    category: 'navigation',
+  },
+  {
     id: 'nativeGallery',
     label: 'Galeria de Primitivos (Dev)',
     description:

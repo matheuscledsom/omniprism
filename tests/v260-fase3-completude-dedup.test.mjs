@@ -691,10 +691,11 @@ describe('OMNIPRISM v2.6.0 — FASE 3: Ajustes Proxy/CSP + Completude + Deduplic
     assert.ok(musicView.includes('+ Catalogar'));
 
     const listScreen = readText('src/screens/ListScreen.jsx');
+    const dupSheet = readText('src/components/list/DuplicatesComparisonSheet.jsx');
     assert.ok(listScreen.includes('detectCatalogDuplicates'));
     assert.ok(listScreen.includes('mergeDuplicateWorksManual'));
     assert.ok(listScreen.includes('Possíveis duplicatas'));
-    assert.ok(listScreen.includes('Mesclar registros'));
+    assert.ok(dupSheet.includes('Mesclar registros'));
     assert.ok(listScreen.includes('Desfazer'));
 
     // Reutilização obrigatória de computeEntityCompleteness em vez de lógica duplicada

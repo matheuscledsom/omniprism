@@ -2727,6 +2727,10 @@ export function App() {
                     featureFlags.commandPalette ? () => setPaletteOpen(true) : undefined
                   }
                   onNavigateAdd={handleNavigateAdd}
+                  onSyncNow={() =>
+                    runCloudSyncNow({ localWorksOverride: itemsRef.current, silent: false })
+                  }
+                  isSyncing={Boolean(cloudSyncState.syncing)}
                   requestedCollectionId={requestedCollectionId}
                   onConsumeRequestedCollection={() => setRequestedCollectionId(null)}
                   requestedCreatorQuery={requestedCreatorQuery}

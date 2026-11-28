@@ -310,6 +310,7 @@ export function QuickCatalogSheet({
                   min={0}
                   max={Number(draftItem.totalPages) > 0 ? Number(draftItem.totalPages) : 9999}
                   step={1}
+                  largeStep={10}
                   onChange={(nextPage) =>
                     onPatchDraft?.((curr) => ({ ...curr, pagesRead: nextPage }))
                   }
@@ -402,6 +403,7 @@ export function QuickCatalogSheet({
                     min={0}
                     max={999}
                     step={1}
+                    largeStep={5}
                     onChange={(nextCount) =>
                       onPatchDraft?.((curr) => ({ ...curr, listenCount: nextCount }))
                     }
@@ -443,6 +445,7 @@ export function QuickCatalogSheet({
                   min={0}
                   max={Math.max(5000, Number(draftItem.totalEpisodes) || 5000)}
                   step={1}
+                  largeStep={5}
                   onChange={(nextEp) =>
                     onPatchDraft?.((curr) => ({ ...curr, currentEpisode: nextEp }))
                   }

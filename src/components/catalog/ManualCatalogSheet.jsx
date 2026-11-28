@@ -444,12 +444,13 @@ export function ManualCatalogSheet({
                     <span className="native-footnote font-medium" style={{ color: 'var(--native-text-primary)' }}>
                       Total de páginas
                     </span>
-                    <NativeStepper
-                      label="Total de páginas"
-                      value={Number(manualDraft.totalPages) || 0}
-                      min={0}
-                      max={9999}
-                      step={10}
+                      <NativeStepper
+                        label="Total de páginas"
+                        value={Number(manualDraft.totalPages) || 0}
+                        min={0}
+                        max={9999}
+                        step={1}
+                        largeStep={10}
                       onChange={(val) =>
                         onPatchManual?.((curr) => ({ ...curr, totalPages: val > 0 ? val : null }))
                       }
@@ -687,6 +688,7 @@ export function ManualCatalogSheet({
                         min={0}
                         max={5000}
                         step={1}
+                        largeStep={5}
                         onChange={(val) =>
                           onPatchManual?.((curr) => ({
                             ...curr,
