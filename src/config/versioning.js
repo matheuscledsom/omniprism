@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'patch',
   date: '2026-11',
   summary:
-    'OmniPrism v2.7.2: libera explicitamente todos os hosts de capa interceptados pelo Service Worker em connect-src (CSP), restringe o CacheFirst do Supabase no Workbox apenas ao bucket público covers (impedindo cache indevido de /rest/v1 e /auth/v1), preserva URLs protocol-relative no sync e exibe o rótulo correto do domínio nos cartazes editoriais de fallback.',
+    'OmniPrism v2.7.3: fundação visual nativa (tokens OKLCH, fontes self-hosted offline, háptica e primitivos táteis), shell nativo opcional (nativeShell), Catalogar em NativeSheet com quickFields, Ficha da Obra modular em seções registradas (workSections) com edição em folha nativa, Estante com NativeStepper digitável/acelerado, swipe com guarda de borda (28 px), pull-to-refresh e Visões Salvas locais, além de Toast/Desfazer unificados e limpeza de CSS morto.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'patch',
     date: '2026-11',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Fundação e primitivos nativos (Fases 3A–3D): tokens de espaço/tipografia/mola, fontes self-hosted offline, háptica respeitando prefers-reduced-motion, Laboratório de interruptores, aparência local por aparelho e Shell Nativo opcional (nativeShell).',
+      'Catalogar (4A): busca primeiro + NativeSheet de confirmação e cadastro manual com status sem pré-seleção, avaliação por 5 critérios (44×44 px), registro quickFields e Desfazer.',
+      'Ficha da Obra (4B): cabeçalho editorial com barra compacta ao rolar, seções registradas com code-splitting (workSections), edição em NativeSheet, transição capa → ficha opcional (nativeCoverTransition) e comandos contextuais na Paleta.',
+      'Estante e polimento global (4C–4D): NativeStepper com toque para digitar e repetição acelerada, swipe sem conflito com a borda esquerda (28 px), menu de contexto, pull-to-refresh, Visões Salvas locais, zero campos numéricos crus e Toast/Desfazer unificados.',
+    ],
+  },
+  {
+    version: '2.7.2',
+    codename: '',
+    label: 'v2.7.2',
+    releaseType: 'patch',
+    date: '2026-11',
+    summary:
+      'OmniPrism v2.7.2: libera explicitamente todos os hosts de capa interceptados pelo Service Worker em connect-src (CSP), restringe o CacheFirst do Supabase no Workbox apenas ao bucket público covers (impedindo cache indevido de /rest/v1 e /auth/v1), preserva URLs protocol-relative no sync e exibe o rótulo correto do domínio nos cartazes editoriais de fallback.',
     highlights: [
       'Service Worker e CSP alinhados: todos os hosts de capa interceptados pelo Workbox (IGDB, RAWG, Steam, TMDB, AniList, MAL, OpenLibrary, Google Books, Wikimedia, iTunes/mzstatic) foram liberados explicitamente em connect-src sem curingas amplos.',
       'Sync protegido contra cache obsoleto: o Workbox não intercepta mais /rest/v1/* nem /auth/v1/* do Supabase, cacheando apenas objetos públicos em /storage/v1/object/public/covers/*.',

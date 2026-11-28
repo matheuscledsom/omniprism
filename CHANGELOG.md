@@ -17,6 +17,10 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [v2.7.3] — 2026-11
+
+**Resumo:** OmniPrism v2.7.3 (Fases 3 e 4 — Fundação Nativa & Telas Refatoradas): tokens nativos sobre o motor OKLCH, fontes self-hosted offline, háptica, primitivos nativos (`NativeSheet`, `NativeStepper` digitável e com aceleração ao segurar, `NativeSwipeActions` com guarda de 28 px na borda esquerda, `NativeContextMenu`, `NativePullToRefresh`, `NativeToast`, `NativeSegmentedControl`, `NativeEmptyState`, `NativeSkeleton`), Shell Nativo atrás do interruptor `nativeShell`, Laboratório em Configurações > Avançado, Catalogar em `NativeSheet` com registro `quickFields`, Ficha da Obra modularizada em seções registradas (`workSections`) com comandos contextuais e `nativeCoverTransition` opcional, Estante com Visões Salvas locais (`omniprism_saved_views_v1`), eliminação de 100% dos `<input type="number">` crus em `src/`, `ToastContext` unificado no `NativeToast`, harmonização de Início/Métricas/Perfil, limpeza de CSS morto e receitas em `docs/UI_PATTERNS.md`.
+
 ## [v2.7.2] — 2026-11
 
 **Resumo:** Correção de carregamento de capas no Service Worker (CSP + Workbox): liberação explícita em `connect-src` (`public/_headers`) de todos os hosts de capa interceptados pelo Workbox (`images.igdb.com`, `media.rawg.io`, `shared.fastly.steamstatic.com`, `cdn.akamai.steamstatic.com`, `cdn.cloudflare.steamstatic.com`, `image.tmdb.org`, `s4.anilist.co`, `img.anili.st`, `cdn.myanimelist.net`, `static.tvmaze.com`, `m.media-amazon.com`, `img.omdbapi.com`, `commons.wikimedia.org`, `upload.wikimedia.org`, `books.google.com`, `books.googleusercontent.com`, `covers.openlibrary.org`, `*.mzstatic.com`); separação do `CacheFirst` do Supabase em `vite.config.js` restrito exclusivamente a `/storage/v1/object/public/covers/*` para nunca cachear `/rest/v1/*` nem `/auth/v1/*`; preservação de URLs protocol-relative (`//...`) no sync e em `CoverImage.jsx`; e correção do rótulo de tipo/domínio nos cartazes editoriais gerados (`JOGO`, `LIVRO`, `MANGÁ`, `ÁLBUM`, `FILME`).
