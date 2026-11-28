@@ -116,3 +116,90 @@ useEffect(() => {
 ```
 
 Comandos com `order < 50` aparecem automaticamente no topo da Paleta de Comandos enquanto a tela estiver aberta.
+
+---
+
+## 4. Como adicionar um domínio novo (`domainConfig.js`)
+
+Os 4 mundos atuais (`cinema`, `reading`, `games`, `music`) compartilham o mesmo motor de catálogo, tema OKLCH e registros de UI. Para adicionar um 5.º domínio (ex.: `podcasts` ou `boardgames`) sem quebrar telas existentes:
+
+1. **Declare o domínio em [`src/config/domainConfig.js`](file:///home/aihkaze/cine-codice/src/config/domainConfig.js):**
+   - Adicione uma entrada em `OMNIPRISM_DOMAINS` com `id`, `label`, `shortLabel`, `tabLabel`, `tintHex` (usado pelo motor OKLCH para gerar paleta AA nos modos Dark, White e Sépia) e `coverAspect` (`'2/3'` ou `'1/1'`).
+   - Adicione o vocabulário em `DOMAIN_VOCABULARY[id]` (`statuses`, `emptyTitle`, `emptyDescription`, `emptyCta`, `homeEmptySearchPlaceholder`, `rouletteButtonLabel`, `continueLastLabel`, `favoritesTitle`).
+   - Atualize `normalizeDomainId` e `inferDomainFromWork` com os `workType` do novo domínio.
+2. **Tokens de cor nativos:** adicione `--native-domain-<id>-accent` e `[data-native-domain="<id>"]` em [`src/design/native-tokens.css`](file:///home/aihkaze/cine-codice/src/design/native-tokens.css) (recalibrando para contraste >= 4.5:1 em Dark, White e Sépia) e valide com `npm run validate:contrast`.
+3. **Campos rápidos e seções da ficha:** conecte os controles específicos do novo domínio sem editar `AddScreen.jsx` nem `WorkDetailPage.jsx`:
+   ```js
+   registerQuickField('podcasts', {
+     id: 'podcast-episode',
+     order: 10,
+     visibleIf: (status) => status === 'playing',
+     render: ({ draft, setDraft }) => (/* NativeStepper de episódio */),
+   });
+
+   registerWorkSection('podcasts', {
+     id: 'podcast-episodes-section',
+     slot: 'episodes',
+     order: 10,
+     render: (ctx) => <PodcastEpisodesSection key="podcast-episodes-section" {...ctx} />,
+   });
+   ```
+
+---
+
+## 5. Como adicionar e consumir uma Visão Salva (`savedViews.js`)
+
+As Visões Salvas da Estante vivem em [`src/lib/savedViews.js`](file:///home/aihkaze/cine-codice/src/lib/savedViews.js) sob a chave local `omniprism_saved_views_v1` (armazenadas **somente neste aparelho**, sem alterar `omniSyncService` nem `backupEngine`).
+
+```js
+import {
+  createSavedView,
+  deleteSavedView,
+  loadSavedViews,
+  registerSavedViewCommands,
+  restoreSavedView,
+} from '../lib/savedViews.js';
+
+// Salvar o recorte atual de filtros da Estante
+const { view, views } = createSavedView({
+  name: 'Filmes de ficção científica na fila',
+  domain: 'cinema',
+  statusFilter: 'queued',
+  selectedGenre: 'Ficção Científica',
+  sortBy: 'year_desc',
+});
+
+// Registrar automaticamente "Abrir visão: <nome>" na Paleta de Comandos
+const stopCommands = registerSavedViewCommands(views, (selectedView) => {
+  applySavedViewFilters(selectedView);
+});
+
+// Exclusão sempre reversível com Desfazer
+const { undoSnapshot } = deleteSavedView(view.id);
+if (undoSnapshot) restoreSavedView(undoSnapshot);
+```
+
+A tela da Estante controla a exposição dessas visões pela flag `savedViews` (padrão LIGADO).
+
+---
+
+## 6. Como adicionar um interruptor / feature flag (`featureFlags.js`)
+
+Todos os interruptores experimentais ficam centralizados em [`src/config/featureFlags.js`](file:///home/aihkaze/cine-codice/src/config/featureFlags.js) e aparecem automaticamente no painel **Configurações > Avançado > Laboratório** (`SettingsLaboratoryPanel.jsx`).
+
+### Regra de ouro
+> Um interruptor **NUNCA pode esconder nem apagar dados do usuário** — ele alterna apenas a apresentação visual ou o atalho de interface.
+
+### Passo a passo
+1. Adicione a definição em `FEATURE_FLAG_DEFINITIONS` (o mapa `DEFAULT_FEATURE_FLAGS` é gerado automaticamente a partir dela):
+   ```js
+   {
+     id: 'minhaNovaApresentacao',
+     label: 'Nome curto da apresentação',
+     description: 'Explique em uma frase o que muda na tela e confirme que nenhum dado é alterado.',
+     defaultValue: false, // novo experimento começa DESLIGADO até estabilizar
+     category: 'interface',
+   }
+   ```
+2. Consuma na interface com `isFeatureEnabled('minhaNovaApresentacao')` ou assine mudanças em tempo real com `subscribeFeatureFlags((flags) => setFlags(flags))` e `getFeatureFlags()`.
+3. Para rollback imediato sem deploy, basta desligar o interruptor no Laboratório ou acionar `resetFeatureFlagOverrides()` (**Restaurar padrões**).

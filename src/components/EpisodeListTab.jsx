@@ -26,6 +26,7 @@ import {
   saveEpisodeEvaluation,
 } from '../api/cacheDb';
 import { useToast } from '../context/ToastContext';
+import { NativeStepper } from './native/NativeStepper';
 import {
   EPISODE_TAGS,
   JIKAN_EPISODE_PAGE_SIZE,
@@ -1222,21 +1223,21 @@ export function EpisodeListTab({
         {showJumpForm && (
           <form
             onSubmit={handleJumpToEpisodeSubmit}
-            className="flex flex-wrap items-center gap-2 rounded-[4px] border border-accent/40 bg-card p-2.5"
+            className="flex flex-wrap items-center gap-2 rounded-[10px] border border-accent/40 bg-card p-2.5"
           >
             <span className="text-xs font-medium text-ink">Ir para o ep. #:</span>
-            <input
-              type="number"
-              min="1"
-              value={jumpInput}
-              onChange={(e) => setJumpInput(e.target.value)}
-              placeholder="Ex: 1015"
-              aria-label="Número do episódio para ir diretamente"
-              className="min-h-[38px] w-28 rounded-[4px] border border-line bg-app px-2.5 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+            <NativeStepper
+              label="Número do episódio para ir diretamente"
+              value={Number(jumpInput) || 1}
+              min={1}
+              max={5000}
+              step={1}
+              largeStep={10}
+              onChange={(val) => setJumpInput(String(val))}
             />
             <button
               type="submit"
-              className="min-h-[38px] rounded-[4px] bg-accent px-3 text-xs font-semibold text-accent-ink"
+              className="min-h-[44px] rounded-[10px] bg-accent px-3 text-xs font-semibold text-accent-ink"
             >
               Ir
             </button>
@@ -1722,25 +1723,25 @@ export function EpisodeListTab({
                     placeholder={`Novo arco (T${selectedSeason})`}
                     className="min-h-[44px] sm:col-span-2 rounded-[4px] border border-line bg-card px-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
                   />
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="1"
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <NativeStepper
+                      label="Início do arco"
+                      value={Number(newArcStart) || 1}
+                      min={1}
                       max={Math.max(1, seasonEpisodes.length)}
-                      value={newArcStart}
-                      onChange={(e) => setNewArcStart(e.target.value)}
-                      aria-label="Início do arco"
-                      className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 text-xs tabular-nums text-ink"
+                      step={1}
+                      largeStep={5}
+                      onChange={(val) => setNewArcStart(String(val))}
                     />
                     <span className="text-xs text-subtle">-</span>
-                    <input
-                      type="number"
-                      min="1"
+                    <NativeStepper
+                      label="Fim do arco"
+                      value={Number(newArcEnd) || 1}
+                      min={1}
                       max={Math.max(1, seasonEpisodes.length)}
-                      value={newArcEnd}
-                      onChange={(e) => setNewArcEnd(e.target.value)}
-                      aria-label="Fim do arco"
-                      className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 text-xs tabular-nums text-ink"
+                      step={1}
+                      largeStep={5}
+                      onChange={(val) => setNewArcEnd(String(val))}
                     />
                   </div>
                   <button

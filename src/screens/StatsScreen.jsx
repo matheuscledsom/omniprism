@@ -1,15 +1,16 @@
 import {
   Award,
   BarChart2,
-  Globe2,
-  Layers,
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { ReadingHeatmapWidget } from '../components/ReadingHeatmapWidget';
 import { VectorIcon } from '../components/VectorIcon';
+import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeSegmentedControl } from '../components/native/NativeSegmentedControl';
 import { getDomainMeta, normalizeDomainId } from '../config/domainConfig';
+import { hapticTap } from '../lib/haptics';
 import {
   computeDomainStatsMetrics,
   computeGlobalOmniMetrics,
@@ -123,6 +124,7 @@ export function StatsScreen({
       : analytics.ranking.secondaryTabLabel;
 
   const handleOpenWrappedScoped = () => {
+    hapticTap();
     onOpenWrapped?.(viewScope === 'global' ? 'global' : 'domain');
   };
 
@@ -143,13 +145,13 @@ export function StatsScreen({
             <button
               type="button"
               onClick={handleOpenWrappedScoped}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-accent bg-accent/15 px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-accent bg-accent/15 px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
               <span>Omni Wrapped (PNG)</span>
             </button>
           )}
-          <div className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-card text-accent">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card text-accent">
             <BarChart2 className="h-4 w-4" strokeWidth={1.5} />
           </div>
         </div>
@@ -158,39 +160,16 @@ export function StatsScreen({
       {/* Alternador Domínio Ativo vs Visão Global OmniPrism + Portais */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="Escopo das métricas"
-            className="inline-flex rounded-[6px] border border-line bg-card p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewScope === 'domain'}
-              onClick={() => setViewScope('domain')}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] px-3 text-xs font-semibold transition-colors ${
-                viewScope === 'domain'
-                  ? 'bg-accent text-accent-ink'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>{domainMeta.label}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewScope === 'global'}
-              onClick={() => setViewScope('global')}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] px-3 text-xs font-semibold transition-colors ${
-                viewScope === 'global'
-                  ? 'bg-accent text-accent-ink'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              <Globe2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Visão Global OmniPrism</span>
-            </button>
+          <div className="w-full max-w-md">
+            <NativeSegmentedControl
+              ariaLabel="Escopo das métricas"
+              value={viewScope}
+              onChange={setViewScope}
+              options={[
+                { value: 'domain', label: domainMeta.label },
+                { value: 'global', label: 'Visão Global OmniPrism' },
+              ]}
+            />
           </div>
 
           {analytics.openProgressCount > 0 && (
@@ -206,6 +185,7 @@ export function StatsScreen({
             compact
             activeDomain={cleanDomain}
             onSelectDomain={(nextDom) => {
+              hapticTap();
               setViewScope('domain');
               onSelectDomain(nextDom);
             }}
@@ -216,8 +196,12 @@ export function StatsScreen({
       </div>
 
       {analytics.totalCount === 0 && (
-        <div className="border-y border-line py-4">
-          <p className="text-sm text-muted">{copy.emptyTitle}</p>
+        <div className="rounded-[12px] border border-line bg-card">
+          <NativeEmptyState
+            icon={BarChart2}
+            title={copy.emptyTitle}
+            description={copy.emptyDescription}
+          />
         </div>
       )}
 
@@ -229,7 +213,7 @@ export function StatsScreen({
         className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
       >
         {analytics.kpis.map((kpi) => (
-          <div key={kpi.id} className="rounded-[6px] border border-line bg-card p-3">
+          <div key={kpi.id} className="rounded-[12px] border border-line bg-card p-3">
             <div className="flex items-center justify-between gap-1">
               <span
                 className={`text-[10px] font-semibold uppercase tracking-wider ${
@@ -253,7 +237,7 @@ export function StatsScreen({
         {/* Coluna A: Distribuição Dinâmica por Domínio */}
         <section
           aria-label={copy.distributionAria}
-          className="rounded-xl border border-line bg-card p-4 space-y-3"
+          className="rounded-[16px] border border-line bg-card p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -267,11 +251,14 @@ export function StatsScreen({
               )}
             </div>
 
-            <div className="inline-flex rounded-lg border border-line bg-app p-0.5">
+            <div className="inline-flex rounded-[10px] border border-line bg-app p-0.5">
               <button
                 type="button"
-                onClick={() => setBreakdownTab('primary')}
-                className={`min-h-[44px] rounded-[6px] px-3 text-xs font-semibold transition-colors ${
+                onClick={() => {
+                  hapticTap();
+                  setBreakdownTab('primary');
+                }}
+                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   breakdownTab === 'primary'
                     ? 'bg-accent text-accent-ink'
                     : 'text-muted hover:text-ink'
@@ -281,8 +268,11 @@ export function StatsScreen({
               </button>
               <button
                 type="button"
-                onClick={() => setBreakdownTab('secondary')}
-                className={`min-h-[44px] rounded-[6px] px-3 text-xs font-semibold transition-colors ${
+                onClick={() => {
+                  hapticTap();
+                  setBreakdownTab('secondary');
+                }}
+                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   breakdownTab === 'secondary'
                     ? 'bg-accent text-accent-ink'
                     : 'text-muted hover:text-ink'
@@ -302,7 +292,7 @@ export function StatsScreen({
               {activeDistributionRows.map((row) => (
                 <div
                   key={row.key}
-                  className="rounded-lg border border-line bg-app px-3 py-2 space-y-1.5"
+                  className="rounded-[10px] border border-line bg-app px-3 py-2 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
                     <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
@@ -332,7 +322,7 @@ export function StatsScreen({
         {/* Coluna B: Top 5 Dinâmico (Diretores / Estúdios / Autores / Franquias / Artistas & Gêneros) */}
         <section
           aria-label={copy.rankingAria}
-          className="rounded-xl border border-line bg-card p-4 space-y-3"
+          className="rounded-[16px] border border-line bg-card p-4 space-y-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -342,11 +332,14 @@ export function StatsScreen({
               </h2>
             </div>
 
-            <div className="inline-flex rounded-lg border border-line bg-app p-0.5">
+            <div className="inline-flex rounded-[10px] border border-line bg-app p-0.5">
               <button
                 type="button"
-                onClick={() => setRankingMode('primary')}
-                className={`min-h-[44px] rounded-[6px] px-3 text-xs font-semibold transition-colors ${
+                onClick={() => {
+                  hapticTap();
+                  setRankingMode('primary');
+                }}
+                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   rankingMode === 'primary'
                     ? 'bg-accent text-accent-ink'
                     : 'text-muted hover:text-ink'
@@ -356,8 +349,11 @@ export function StatsScreen({
               </button>
               <button
                 type="button"
-                onClick={() => setRankingMode('secondary')}
-                className={`min-h-[44px] rounded-[6px] px-3 text-xs font-semibold transition-colors ${
+                onClick={() => {
+                  hapticTap();
+                  setRankingMode('secondary');
+                }}
+                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   rankingMode === 'secondary'
                     ? 'bg-accent text-accent-ink'
                     : 'text-muted hover:text-ink'
@@ -416,7 +412,7 @@ export function StatsScreen({
         />
 
         {onOpenWrapped && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] border border-line bg-card px-4 py-2.5">
             <div className="flex items-center gap-2 text-xs text-muted">
               <Sparkles className="h-4 w-4 text-accent" strokeWidth={1.5} />
               <span>{copy.wrappedDescription}</span>
@@ -424,7 +420,7 @@ export function StatsScreen({
             <button
               type="button"
               onClick={handleOpenWrappedScoped}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>Gerar Omni Wrapped (PNG)</span>

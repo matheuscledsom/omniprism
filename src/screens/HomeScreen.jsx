@@ -13,6 +13,8 @@ import { BackupReminderBanner } from '../components/BackupReminderBanner';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { InstallAppBanner } from '../components/InstallAppBanner';
+import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeSkeleton } from '../components/native/NativeSkeleton';
 
 const OfflineBookPickerModal = lazy(() =>
   import('../components/OfflineBookPickerModal').then((m) => ({
@@ -37,6 +39,7 @@ import {
 } from '../config/domainConfig';
 import { CODICE_RELEASE } from '../config/versioning';
 import { useToast } from '../context/ToastContext';
+import { hapticSuccess, hapticTap } from '../lib/haptics';
 import {
   buildHomeInProgressStrip,
   buildHomeNextInQueue,
@@ -77,6 +80,7 @@ export function HomeScreen({
   const advanceLockRef = useRef(new Map());
 
   const handleSelectHomeDomain = (nextDomain) => {
+    hapticTap();
     if (nextDomain === 'all') {
       setHomeFilterDomain('all');
       return;
@@ -157,6 +161,7 @@ export function HomeScreen({
 
     advanceLockRef.current.set(work.id, now + 500);
     setAdvancingWorkId(work.id);
+    hapticTap();
     onQuickAdvanceWork(work, { allowCompletion, actionType });
     setTimeout(() => {
       setAdvancingWorkId((curr) => (curr === work.id ? null : curr));
@@ -171,6 +176,8 @@ export function HomeScreen({
     const now = Date.now();
     advanceLockRef.current.set(work.id, now + 500);
     setAdvancingWorkId(work.id);
+    if (markCompleted) hapticSuccess();
+    else hapticTap();
     onQuickAdvanceWork?.(work, {
       allowCompletion: markCompleted,
       actionType: 'cinema_episode',
@@ -211,14 +218,16 @@ export function HomeScreen({
         <section
           aria-label="Carregando painel"
           aria-busy="true"
-          className="h-44 w-full animate-pulse rounded-[6px] border border-line bg-card"
-        />
+          className="space-y-3"
+        >
+          <NativeSkeleton variant="card" count={2} />
+        </section>
       ) : filteredBacklog.length === 0 ? (
         /* Estado vazio de domínio: campo de busca direto sem cartão de ícone/título/botão */
         <form
           onSubmit={handleEmptySearchSubmit}
           aria-label={activeVocab.homeEmptySearchPlaceholder}
-          className="flex items-center gap-2 rounded-[6px] border border-line bg-card p-2"
+          className="flex items-center gap-2 rounded-[12px] border border-line bg-card p-2"
         >
           <div className="relative min-w-0 flex-1">
             <Search
@@ -231,12 +240,12 @@ export function HomeScreen({
               onChange={(e) => setEmptySearchQuery(e.target.value)}
               placeholder={activeVocab.homeEmptySearchPlaceholder}
               aria-label={activeVocab.homeEmptySearchPlaceholder}
-              className="min-h-[44px] w-full rounded-[4px] bg-app pl-9 pr-3 text-sm text-ink placeholder:text-subtle focus:outline-none focus:ring-1 focus:ring-accent"
+              className="min-h-[44px] w-full rounded-[8px] bg-app pl-9 pr-3 text-sm text-ink placeholder:text-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
           </div>
           <button
             type="submit"
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[4px] bg-accent px-4 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] bg-accent px-4 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Plus className="h-4 w-4" strokeWidth={1.5} />
             <span>Buscar</span>
@@ -258,8 +267,11 @@ export function HomeScreen({
               {onNavigateList && (
                 <button
                   type="button"
-                  onClick={onNavigateList}
-                  className="inline-flex min-h-[44px] items-center gap-1 px-2 text-xs font-medium text-muted hover:text-ink"
+                  onClick={() => {
+                    hapticTap();
+                    onNavigateList();
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2 text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <span>Catálogo</span>
                   <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -268,23 +280,23 @@ export function HomeScreen({
             </div>
 
             {inProgressEntries.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-y border-line py-4 text-xs text-muted">
-                <span>
-                  {activeVocab.emptyDescription || 'Nada em andamento agora.'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
+              <div className="rounded-[12px] border border-line bg-card">
+                <NativeEmptyState
+                  icon={Play}
+                  title="Nada em andamento agora"
+                  description={
+                    activeVocab.emptyDescription ||
+                    'Escolha uma obra da fila abaixo ou catalogue algo novo.'
+                  }
+                  actionLabel={activeVocab.emptyCta || 'Catalogar'}
+                  onAction={() => {
+                    hapticTap();
                     onNavigateAdd?.(
                       '',
                       homeFilterDomain === 'all' ? activeDomain : homeFilterDomain
-                    )
-                  }
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
-                >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  <span>{activeVocab.emptyCta || 'Catalogar'}</span>
-                </button>
+                    );
+                  }}
+                />
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -308,19 +320,19 @@ export function HomeScreen({
                   return (
                     <article
                       key={entry.id}
-                      className="flex flex-col justify-between gap-3 rounded-[6px] border border-line bg-card p-3.5"
+                      className="flex flex-col justify-between gap-3 rounded-[12px] border border-line bg-card p-3.5"
                     >
                       <div className="flex items-start gap-3">
                         <button
                           type="button"
                           onClick={() => onSelectItem?.(work)}
                           aria-label={`Abrir ficha de ${work.title}`}
-                          className={`${isMusic ? 'w-16' : 'w-16'} shrink-0 overflow-hidden rounded-[6px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
+                          className="w-16 shrink-0 overflow-hidden rounded-[8px] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <CoverArt
                             item={work}
                             compact
-                            className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] object-cover`}
+                            className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[8px] object-cover`}
                           />
                         </button>
 
@@ -334,7 +346,7 @@ export function HomeScreen({
                           <button
                             type="button"
                             onClick={() => onSelectItem?.(work)}
-                            className="block w-full text-left"
+                            className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
                           >
                             <h2 className="font-editorial line-clamp-2 text-base font-semibold leading-snug text-ink hover:text-accent">
                               {titles.primary}
@@ -383,7 +395,7 @@ export function HomeScreen({
                                 allowCompletion: true,
                               })
                             }
-                            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[6px] px-3 text-xs font-semibold tabular-nums transition-opacity disabled:opacity-60 ${
+                            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[8px] px-3 text-xs font-semibold tabular-nums transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 ${
                               idx === 0
                                 ? 'bg-accent text-accent-ink hover:opacity-90'
                                 : 'border border-line bg-app text-ink hover:border-muted'
@@ -396,7 +408,7 @@ export function HomeScreen({
                         <button
                           type="button"
                           onClick={() => onSelectItem?.(work)}
-                          className="ml-auto inline-flex min-h-[44px] items-center rounded-[6px] px-3 text-xs font-medium text-muted hover:text-ink"
+                          className="ml-auto inline-flex min-h-[44px] items-center rounded-[8px] px-3 text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           Ficha
                         </button>
@@ -414,7 +426,7 @@ export function HomeScreen({
               role="dialog"
               aria-modal="false"
               aria-label="Confirmar conclusão da série"
-              className="rounded-[6px] border border-accent bg-card p-3.5 text-xs text-ink space-y-2.5"
+              className="rounded-[12px] border border-accent bg-card p-3.5 text-xs text-ink space-y-2.5"
             >
               <p className="font-semibold">
                 {completionPrompt.plan?.passesTotal
@@ -428,21 +440,21 @@ export function HomeScreen({
                 <button
                   type="button"
                   onClick={() => confirmEpisodeAdvance(true)}
-                  className="inline-flex min-h-[44px] items-center rounded-[4px] bg-accent px-3.5 text-xs font-semibold text-accent-ink"
+                  className="inline-flex min-h-[44px] items-center rounded-[8px] bg-accent px-3.5 text-xs font-semibold text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   Concluir obra
                 </button>
                 <button
                   type="button"
                   onClick={() => confirmEpisodeAdvance(false)}
-                  className="inline-flex min-h-[44px] items-center rounded-[4px] border border-line bg-app px-3.5 text-xs font-medium text-ink hover:border-accent"
+                  className="inline-flex min-h-[44px] items-center rounded-[8px] border border-line bg-app px-3.5 text-xs font-medium text-ink hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   Só avançar (+1 Ep)
                 </button>
                 <button
                   type="button"
                   onClick={() => setCompletionPrompt(null)}
-                  className="inline-flex min-h-[44px] items-center rounded-[4px] border border-line bg-card px-3 text-xs text-muted hover:text-ink"
+                  className="inline-flex min-h-[44px] items-center rounded-[8px] border border-line bg-card px-3 text-xs text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   Cancelar
                 </button>
@@ -457,8 +469,11 @@ export function HomeScreen({
           >
             <button
               type="button"
-              onClick={() => setRouletteOpen(true)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+              onClick={() => {
+                hapticTap();
+                setRouletteOpen(true);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
               <span>{activeVocab.rouletteButtonLabel}</span>
@@ -466,8 +481,11 @@ export function HomeScreen({
             {lastActiveWork && (
               <button
                 type="button"
-                onClick={() => onSelectItem?.(lastActiveWork)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                onClick={() => {
+                  hapticTap();
+                  onSelectItem?.(lastActiveWork);
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <Play className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
                 <span>{activeVocab.continueLastLabel}</span>
@@ -498,25 +516,25 @@ export function HomeScreen({
                   return (
                     <div
                       key={entry.id}
-                      className="flex items-center gap-3 rounded-[6px] border border-line bg-card p-2.5"
+                      className="flex items-center gap-3 rounded-[12px] border border-line bg-card p-2.5"
                     >
                       <button
                         type="button"
                         onClick={() => onSelectItem?.(work)}
                         aria-label={`Abrir ficha de ${work.title}`}
-                        className="w-12 shrink-0 overflow-hidden rounded-[6px]"
+                        className="w-12 shrink-0 overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                       >
                         <CoverArt
                           item={work}
                           compact
-                          className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] object-cover`}
+                          className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[8px] object-cover`}
                         />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => onSelectItem?.(work)}
-                        className="min-w-0 flex-1 text-left"
+                        className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
                       >
                         <p className="text-[11px] text-subtle">
                           {domainMeta.tabLabel || domainMeta.shortLabel} · {queueLabel}
@@ -536,8 +554,11 @@ export function HomeScreen({
                       {onStartPickedWork && (
                         <button
                           type="button"
-                          onClick={() => onStartPickedWork(work)}
-                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted"
+                          onClick={() => {
+                            hapticSuccess();
+                            onStartPickedWork(work);
+                          }}
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
                           <span>Começar</span>
@@ -565,7 +586,10 @@ export function HomeScreen({
                 </span>
               </div>
 
-              <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
+              <div
+                data-horizontal-carousel="true"
+                className="flex gap-3 overflow-x-auto pb-1 no-scrollbar"
+              >
                 {recentlyCompletedEntries.map((entry) => {
                   const {
                     work,
@@ -581,13 +605,13 @@ export function HomeScreen({
                       key={entry.id}
                       type="button"
                       onClick={() => onSelectItem?.(work)}
-                      className="group flex w-36 shrink-0 flex-col justify-between text-left"
+                      className="group flex w-36 shrink-0 flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[8px]"
                     >
-                      <div className="relative w-full overflow-hidden rounded-[6px]">
+                      <div className="relative w-full overflow-hidden rounded-[8px]">
                         <CoverArt
                           item={work}
                           compact
-                          className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] object-cover`}
+                          className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[8px] object-cover`}
                         />
                       </div>
                       <div className="mt-2 space-y-0.5">
@@ -611,7 +635,7 @@ export function HomeScreen({
             </section>
           )}
           {/* Curador (OracleWidget) adaptado ao domínio ativo — v2.4.0 Fase 5 */}
-          <Suspense fallback={null}>
+          <Suspense fallback={<NativeSkeleton variant="card" count={1} />}>
             <OracleWidget
               items={items}
               activeDomain={homeFilterDomain === 'all' ? activeDomain : homeFilterDomain}

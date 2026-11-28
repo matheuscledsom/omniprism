@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   BookOpen,
   Check,
   Film,
@@ -52,7 +53,75 @@ const DEMO_TABS = [
   { id: 'profile', label: 'Perfil', icon: User },
 ];
 
-export function NativeGalleryDev({ onClose = null, initialMode = 'dark', initialDomain = 'cinema' }) {
+export const GALLERY_SCREEN_STATE_MODES = [
+  { value: 'empty', label: 'Vazio' },
+  { value: 'loading', label: 'Carregando' },
+  { value: 'error', label: 'Erro' },
+];
+
+const GALLERY_SCREEN_SAMPLES = [
+  {
+    id: 'home',
+    label: 'Início',
+    emptyTitle: 'Nada em andamento agora',
+    emptyDescription: 'Escolha uma obra da fila ou busque algo novo para começar.',
+    errorTitle: 'Não foi possível atualizar o painel',
+    errorDescription: 'Seus registros locais continuam disponíveis offline.',
+    skeletonVariant: 'card',
+  },
+  {
+    id: 'list',
+    label: 'Estante',
+    emptyTitle: 'Nenhuma obra encontrada neste filtro',
+    emptyDescription: 'Limpe os filtros ativos ou salve uma nova visão da estante.',
+    errorTitle: 'Falha ao sincronizar a estante',
+    errorDescription: 'As alterações locais permanecem seguras e na fila de sincronização.',
+    skeletonVariant: 'cover',
+  },
+  {
+    id: 'add',
+    label: 'Catalogar',
+    emptyTitle: 'Busque por título, criador ou ISBN',
+    emptyDescription: 'O catálogo local responde primeiro, mesmo sem conexão.',
+    errorTitle: 'Busca online indisponível no momento',
+    errorDescription: 'Você ainda pode cadastrar manualmente ou usar resultados locais.',
+    skeletonVariant: 'row',
+  },
+  {
+    id: 'detail',
+    label: 'Ficha da Obra',
+    emptyTitle: 'Sem notas nem sessões registradas ainda',
+    emptyDescription: 'Toque em Editar para registrar avaliação, progresso ou citações.',
+    errorTitle: 'Não foi possível carregar dados externos',
+    errorDescription: 'Sua ficha local continua intacta e editável.',
+    skeletonVariant: 'row',
+  },
+  {
+    id: 'stats',
+    label: 'Métricas',
+    emptyTitle: 'Sem métricas neste mundo ainda',
+    emptyDescription: 'Catalogue e conclua obras para acompanhar horas, médias e rankings.',
+    errorTitle: 'Não foi possível gerar o resumo visual',
+    errorDescription: 'Tente novamente para exportar o card em PNG.',
+    skeletonVariant: 'card',
+  },
+  {
+    id: 'profile',
+    label: 'Perfil',
+    emptyTitle: 'Nenhuma obra fixada na vitrine Top 4',
+    emptyDescription: 'Escolha seus quatro títulos favoritos de cada mundo.',
+    errorTitle: 'Não foi possível verificar atualizações',
+    errorDescription: 'Verifique a conexão e tente novamente em Configurações.',
+    skeletonVariant: 'row',
+  },
+];
+
+export function NativeGalleryDev({
+  onClose = null,
+  initialMode = 'dark',
+  initialDomain = 'cinema',
+  initialScreenState = 'empty',
+}) {
   const [surfaceMode, setSurfaceMode] = useState(initialMode);
   const [worldId, setWorldId] = useState(initialDomain);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
@@ -63,6 +132,13 @@ export function NativeGalleryDev({ onClose = null, initialMode = 'dark', initial
   const [swipeFeedback, setSwipeFeedback] = useState('');
   const [toastOpen, setToastOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [screenStateMode, setScreenStateMode] = useState(initialScreenState);
+  const [sampleScreenId, setSampleScreenId] = useState('home');
+
+  const activeScreenSample = useMemo(
+    () => GALLERY_SCREEN_SAMPLES.find((s) => s.id === sampleScreenId) || GALLERY_SCREEN_SAMPLES[0],
+    [sampleScreenId]
+  );
 
   const domainMeta = useMemo(
     () => OMNIPRISM_DOMAINS.find((d) => d.id === worldId) || OMNIPRISM_DOMAINS[0],
@@ -294,6 +370,101 @@ export function NativeGalleryDev({ onClose = null, initialMode = 'dark', initial
             onUndo={() => setStepperValue((v) => Math.max(0, v - 1))}
             onDismiss={() => {}}
           />
+        </section>
+
+        {/* Estados das Telas Principais (Vazio, Carregando e Erro com dados de exemplo) */}
+        <section
+          aria-label="Estados das telas principais"
+          data-gallery-screen-states="true"
+          className="space-y-3"
+        >
+          <h2
+            className="native-footnote px-4 font-semibold uppercase tracking-wider"
+            style={{ fontFamily: 'var(--native-font-sans)', color: 'var(--native-text-secondary)' }}
+          >
+            Estados das Telas (Vazio · Carregando · Erro)
+          </h2>
+
+          <NativeSegmentedControl
+            ariaLabel="Estado visual de exemplo"
+            options={GALLERY_SCREEN_STATE_MODES}
+            value={screenStateMode}
+            onChange={setScreenStateMode}
+          />
+
+          <div
+            role="group"
+            aria-label="Escolher tela de exemplo"
+            className="flex flex-wrap gap-2 px-1"
+          >
+            {GALLERY_SCREEN_SAMPLES.map((screen) => {
+              const selected = screen.id === activeScreenSample.id;
+              return (
+                <button
+                  key={screen.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setSampleScreenId(screen.id)}
+                  className="native-touch-target native-footnote inline-flex min-h-[44px] items-center justify-center rounded-[10px] px-3 font-medium"
+                  style={{
+                    backgroundColor: selected
+                      ? 'var(--native-accent)'
+                      : 'var(--native-surface-grouped)',
+                    color: selected
+                      ? 'var(--native-accent-contrast)'
+                      : 'var(--native-text-primary)',
+                    border: 'var(--native-divider-width) solid var(--native-separator)',
+                  }}
+                >
+                  {screen.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <NativeGroupedList
+            header={`${activeScreenSample.label} · ${
+              screenStateMode === 'empty'
+                ? 'Estado Vazio'
+                : screenStateMode === 'loading'
+                  ? 'Carregando'
+                  : 'Estado de Erro'
+            }`}
+          >
+            {screenStateMode === 'empty' && (
+              <NativeEmptyState
+                icon={Search}
+                title={activeScreenSample.emptyTitle}
+                description={activeScreenSample.emptyDescription}
+                actionLabel="Simular ação com Desfazer"
+                onAction={() =>
+                  showUndoToast(`Ação executada em ${activeScreenSample.label}`)
+                }
+              />
+            )}
+
+            {screenStateMode === 'loading' && (
+              <div className="p-4" aria-busy="true">
+                <NativeSkeleton
+                  variant={activeScreenSample.skeletonVariant}
+                  count={activeScreenSample.skeletonVariant === 'cover' ? 3 : 2}
+                  aspect={worldId === 'music' ? '1/1' : '2/3'}
+                />
+              </div>
+            )}
+
+            {screenStateMode === 'error' && (
+              <NativeEmptyState
+                icon={AlertCircle}
+                title={activeScreenSample.errorTitle}
+                description={activeScreenSample.errorDescription}
+                actionLabel="Tentar novamente"
+                onAction={() =>
+                  showUndoToast(`Nova tentativa iniciada em ${activeScreenSample.label}`)
+                }
+              />
+            )}
+          </NativeGroupedList>
         </section>
 
         {/* NativeTabBar inline preview */}

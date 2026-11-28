@@ -23,6 +23,7 @@ import {
   inferDomainFromWork,
 } from '../config/domainConfig';
 import { DNA_DIMENSIONS } from '../services/dnaScoring';
+import { NativeStepper } from './native/NativeStepper';
 import {
   advanceEpisodeProgress,
   advanceMovieSeconds,
@@ -173,26 +174,27 @@ function MovieProgressPanel({ item, onChange }) {
           </div>
         </label>
 
-        <label className="block">
-          <span className="mb-1 block text-[11px] text-muted">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted">
             Duração total (minutos)
           </span>
-          <input
-            type="number"
-            min="1"
-            max="1200"
-            value={item.durationMinutes || (totalSec > 0 ? Math.round(totalSec / 60) : '')}
-            onChange={(e) => {
-              const mins = e.target.value ? Math.max(1, Number(e.target.value)) : null;
+          <NativeStepper
+            label="Duração total em minutos"
+            value={Number(item.durationMinutes) || (totalSec > 0 ? Math.round(totalSec / 60) : 0)}
+            min={0}
+            max={1200}
+            step={5}
+            largeStep={15}
+            formatValue={(v) => (v > 0 ? `${v} min` : '—')}
+            onChange={(val) => {
+              const mins = val > 0 ? val : null;
               onChange({
                 durationMinutes: mins,
                 totalSeconds: mins ? mins * 60 : null,
               });
             }}
-            placeholder="Ex: 148"
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2.5 py-1.5 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
           />
-        </label>
+        </div>
       </div>
     </div>
   );
@@ -367,66 +369,59 @@ function EpisodicProgressPanel({ item, onChange }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <label className="block">
-          <span className="mb-1 block text-[10px] text-muted">Temp. atual</span>
-          <input
-            type="number"
-            min="1"
-            value={item.currentSeason || 1}
-            onChange={(e) => {
-              const nextCur = Math.max(1, Number(e.target.value) || 1);
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+          <span className="text-[10px] text-muted">Temp. atual</span>
+          <NativeStepper
+            label="Temporada atual"
+            value={Number(item.currentSeason) || 1}
+            min={1}
+            max={150}
+            step={1}
+            onChange={(nextCur) =>
               onChange({
                 currentSeason: nextCur,
                 ...(nextCur > totalSeasons ? { totalSeasons: nextCur } : {}),
-              });
-            }}
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 py-1 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[10px] text-muted">Total temps.</span>
-          <input
-            type="number"
-            min="1"
-            value={item.totalSeasons || 1}
-            onChange={(e) =>
-              onChange({
-                totalSeasons: Math.max(1, Number(e.target.value) || 1),
               })
             }
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 py-1 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
           />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[10px] text-muted">Ep. assistidos</span>
-          <input
-            type="number"
-            min="0"
-            value={item.currentEpisode ?? 0}
-            onChange={(e) =>
-              onChange({
-                currentEpisode: Math.max(0, Number(e.target.value) || 0),
-              })
-            }
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 py-1 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+          <span className="text-[10px] text-muted">Total temps.</span>
+          <NativeStepper
+            label="Total de temporadas"
+            value={Number(item.totalSeasons) || 1}
+            min={1}
+            max={150}
+            step={1}
+            onChange={(val) => onChange({ totalSeasons: val })}
           />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[10px] text-muted">Total eps.</span>
-          <input
-            type="number"
-            min="1"
-            value={item.totalEpisodes || ''}
-            onChange={(e) =>
-              onChange({
-                totalEpisodes: e.target.value ? Math.max(1, Number(e.target.value)) : null,
-              })
-            }
-            placeholder="Ex: 24"
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-2 py-1 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+          <span className="text-[10px] text-muted">Ep. assistidos</span>
+          <NativeStepper
+            label="Episódios assistidos"
+            value={Number(item.currentEpisode) || 0}
+            min={0}
+            max={5000}
+            step={1}
+            largeStep={5}
+            onChange={(val) => onChange({ currentEpisode: val })}
           />
-        </label>
+        </div>
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+          <span className="text-[10px] text-muted">Total eps.</span>
+          <NativeStepper
+            label="Total de episódios"
+            value={Number(item.totalEpisodes) || 0}
+            min={0}
+            max={5000}
+            step={1}
+            largeStep={5}
+            formatValue={(v) => (v > 0 ? String(v) : '—')}
+            onChange={(val) => onChange({ totalEpisodes: val > 0 ? val : null })}
+          />
+        </div>
       </div>
 
       {/* Seletor de Temporada & Grade de Episódios */}
@@ -526,25 +521,25 @@ function EpisodicProgressPanel({ item, onChange }) {
                 placeholder={`Nome do arco (T${selectedSeason})`}
                 className="min-h-[38px] sm:col-span-2 rounded-[4px] border border-line bg-app px-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
               />
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min="1"
+              <div className="flex flex-wrap items-center gap-1.5">
+                <NativeStepper
+                  label="Episódio inicial do arco"
+                  value={Number(arcStart) || 1}
+                  min={1}
                   max={seasonEpCount}
-                  value={arcStart}
-                  onChange={(e) => setArcStart(e.target.value)}
-                  aria-label="Episódio inicial do arco"
-                  className="min-h-[38px] w-full rounded-[4px] border border-line bg-app px-2 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+                  step={1}
+                  largeStep={5}
+                  onChange={(val) => setArcStart(String(val))}
                 />
                 <span className="text-xs text-subtle">-</span>
-                <input
-                  type="number"
-                  min="1"
+                <NativeStepper
+                  label="Episódio final do arco"
+                  value={Number(arcEnd) || 1}
+                  min={1}
                   max={seasonEpCount}
-                  value={arcEnd}
-                  onChange={(e) => setArcEnd(e.target.value)}
-                  aria-label="Episódio final do arco"
-                  className="min-h-[38px] w-full rounded-[4px] border border-line bg-app px-2 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+                  step={1}
+                  largeStep={5}
+                  onChange={(val) => setArcEnd(String(val))}
                 />
               </div>
               <button
@@ -765,39 +760,41 @@ export function TactileStatusFields({
 
           <div className="grid grid-cols-2 gap-2">
             {episodic ? (
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-muted">Total de episódios</span>
-                <input
-                  type="number"
-                  min="1"
-                  value={item.totalEpisodes || ''}
-                  onChange={(e) =>
-                    onChange({
-                      totalEpisodes: e.target.value ? Math.max(1, Number(e.target.value)) : null,
-                    })
+              <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+                <span className="text-[11px] text-muted">Total de episódios</span>
+                <NativeStepper
+                  label="Total de episódios"
+                  value={Number(item.totalEpisodes) || 0}
+                  min={0}
+                  max={5000}
+                  step={1}
+                  largeStep={5}
+                  formatValue={(v) => (v > 0 ? String(v) : '—')}
+                  onChange={(val) =>
+                    onChange({ totalEpisodes: val > 0 ? val : null })
                   }
-                  placeholder="Ex: 12"
-                  className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
                 />
-              </label>
+              </div>
             ) : (
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-muted">Duração (min)</span>
-                <input
-                  type="number"
-                  min="1"
-                  value={item.durationMinutes || ''}
-                  onChange={(e) => {
-                    const mins = e.target.value ? Math.max(1, Number(e.target.value)) : null;
+              <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-2.5 py-1.5">
+                <span className="text-[11px] text-muted">Duração (min)</span>
+                <NativeStepper
+                  label="Duração em minutos"
+                  value={Number(item.durationMinutes) || 0}
+                  min={0}
+                  max={1200}
+                  step={5}
+                  largeStep={15}
+                  formatValue={(v) => (v > 0 ? `${v} min` : '—')}
+                  onChange={(val) => {
+                    const mins = val > 0 ? val : null;
                     onChange({
                       durationMinutes: mins,
                       totalSeconds: mins ? mins * 60 : null,
                     });
                   }}
-                  placeholder="Ex: 120"
-                  className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
                 />
-              </label>
+              </div>
             )}
             <div className="flex items-end">
               <button
@@ -1052,26 +1049,22 @@ export function TactileStatusFields({
               <span className="text-[11px] text-muted">
                 Ajuste os 8 critérios para calcular a nota ponderada pelo seu DNA:
               </span>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                aria-label="Nota final de 0 a 100"
-                value={item.rating ?? ''}
-                onChange={(e) => {
-                  const val =
-                    e.target.value === ''
-                      ? null
-                      : Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
-                  const verdict = val !== null ? getVerdictForScore(val) : null;
+              <NativeStepper
+                label="Nota final de 0 a 100"
+                value={Number(item.rating) || 0}
+                min={0}
+                max={100}
+                step={5}
+                largeStep={10}
+                formatValue={(v) => `${v}/100`}
+                onChange={(val) => {
+                  const verdict = getVerdictForScore(val);
                   onChange({
                     rating: val,
-                    ratingSource: val !== null ? 'manual' : null,
+                    ratingSource: 'manual',
                     ...(verdict ? { verdict } : { verdict: null }),
                   });
                 }}
-                placeholder="0–100"
-                className="min-h-[38px] w-20 rounded-[4px] border border-line bg-card px-2 text-center text-xs font-semibold tabular-nums text-ink focus:border-accent focus:outline-none"
               />
             </div>
 

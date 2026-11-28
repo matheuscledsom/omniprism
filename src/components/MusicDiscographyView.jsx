@@ -10,6 +10,7 @@ import { formatTrackDuration } from '../services/multiDomainSearchService.js';
 import { computeAlbumTrackRatingPatch } from '../utils/catalogDraftHelpers.js';
 import { CoverArt } from './CoverArt';
 import { StarRatingDisplay } from './StarRatingPicker';
+import { NativeStepper } from './native/NativeStepper';
 
 const MB_EXCLUDED_STORAGE_KEY = 'omniprism_mb_excluded_albums_v1';
 
@@ -320,30 +321,32 @@ export function MusicDiscographyView({
                     onSubmit={(e) => handleSaveArtistManualTotal(e, artist)}
                     className="grid grid-cols-1 gap-2 rounded-[6px] border border-line bg-app p-3 sm:grid-cols-2"
                   >
-                    <label className="block space-y-1">
+                    <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-3 py-2">
                       <span className="text-[11px] text-muted">Total Álbuns de Estúdio</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="999"
-                        value={artistMainTotalInput}
-                        onChange={(e) => setArtistMainTotalInput(e.target.value)}
-                        placeholder="Ex.: 17"
-                        className="min-h-[44px] w-full rounded-[6px] border border-line bg-card px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+                      <NativeStepper
+                        label="Total Álbuns de Estúdio"
+                        value={Number(artistMainTotalInput) || 0}
+                        min={0}
+                        max={999}
+                        step={1}
+                        largeStep={5}
+                        formatValue={(v) => (v > 0 ? String(v) : '—')}
+                        onChange={(val) => setArtistMainTotalInput(val > 0 ? String(val) : '')}
                       />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] text-muted">Total Discografia Completa (opcional)</span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="9999"
-                        value={artistUniTotalInput}
-                        onChange={(e) => setArtistUniTotalInput(e.target.value)}
-                        placeholder="Ex.: 30"
-                        className="min-h-[44px] w-full rounded-[6px] border border-line bg-card px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-card px-3 py-2">
+                      <span className="text-[11px] text-muted">Total Discografia Completa</span>
+                      <NativeStepper
+                        label="Total Discografia Completa"
+                        value={Number(artistUniTotalInput) || 0}
+                        min={0}
+                        max={9999}
+                        step={1}
+                        largeStep={5}
+                        formatValue={(v) => (v > 0 ? String(v) : '—')}
+                        onChange={(val) => setArtistUniTotalInput(val > 0 ? String(val) : '')}
                       />
-                    </label>
+                    </div>
                     <div className="flex items-center gap-2 sm:col-span-2">
                       <button
                         type="submit"
