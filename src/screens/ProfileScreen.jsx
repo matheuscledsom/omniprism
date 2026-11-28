@@ -158,6 +158,9 @@ export function ProfileScreen({
   pwaRemoteVersion = '',
   onCheckPwaUpdate,
   onApplyPwaUpdate,
+  requestedSettingsTab = null,
+  onConsumeRequestedSettingsTab = null,
+  onOpenNativeGallery = null,
 }) {
   const { showToast } = useToast();
   const { ui, cardFields } = domainConfig;
@@ -194,6 +197,13 @@ export function ProfileScreen({
       setSystemDrawerOpen(true);
     }
   }, [pwaCheckState]);
+
+  useEffect(() => {
+    if (!requestedSettingsTab) return;
+    setSettingsInitialTab(requestedSettingsTab);
+    setSettingsOpen(true);
+    onConsumeRequestedSettingsTab?.();
+  }, [requestedSettingsTab, onConsumeRequestedSettingsTab]);
 
   // Estado da edição inline suave do Hero de Identidade
   const [inlineEditing, setInlineEditing] = useState(false);
@@ -1976,6 +1986,7 @@ export function ProfileScreen({
             onOpenImportCatalog={onOpenImportCatalog}
             onOpenShortcuts={onOpenShortcuts}
             onOpenAboutCredits={onOpenAboutCredits}
+            onOpenNativeGallery={onOpenNativeGallery}
             aiPanelSlot={
               <Suspense fallback={null}>
                 <AiProvidersPanel

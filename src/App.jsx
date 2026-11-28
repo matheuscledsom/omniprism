@@ -13,6 +13,10 @@ import {
   inferDomainFromWork,
   normalizeDomainId,
 } from './config/domainConfig';
+import {
+  getFeatureFlags,
+  subscribeFeatureFlags,
+} from './config/featureFlags';
 import { useToast } from './context/ToastContext';
 import { GraphicFilters } from './design/GraphicFilters';
 import { useAiConfig } from './hooks/useAiConfig';
@@ -175,6 +179,16 @@ const OmniCloudModal = lazy(() =>
     default: m.OmniCloudModal,
   }))
 );
+const NativeShell = lazy(() =>
+  import('./components/native/NativeShell').then((m) => ({
+    default: m.NativeShell,
+  }))
+);
+const NativeGalleryDev = lazy(() =>
+  import('./components/native/NativeGalleryDev').then((m) => ({
+    default: m.NativeGalleryDev,
+  }))
+);
 
 function readRawWorkspaceSnapshotForMigration() {
   if (typeof localStorage === 'undefined') {
@@ -292,6 +306,10 @@ export function App() {
   const [requestedCollectionId, setRequestedCollectionId] = useState(null);
   const [requestedCreatorQuery, setRequestedCreatorQuery] = useState('');
   const [requestedAddQuery, setRequestedAddQuery] = useState('');
+  const [requestedSettingsTab, setRequestedSettingsTab] = useState(null);
+  const [featureFlags, setFeatureFlags] = useState(getFeatureFlags);
+  const [nativeGalleryOpen, setNativeGalleryOpen] = useState(false);
+  const previousTabRef = useRef('home');
   const [privateStorageMode, setPrivateStorageMode] = useState(false);
   const [onboardingReopened, setOnboardingReopened] = useState(false);
   const [backendReady, setBackendReady] = useState(false);
@@ -360,6 +378,57 @@ export function App() {
       setBgTintColor(getDomainMeta(activeDomain).tintHex);
     }
   }, [activeDomain, bgTintColor, setBgTintColor, setCustomAccentColor]);
+
+  useEffect(() => {
+    return subscribeFeatureFlags((nextFlags) => {
+      setFeatureFlags(nextFlags);
+      if (!nextFlags.nativeGallery) {
+        setNativeGalleryOpen(false);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-domain', activeDomain);
+    }
+  }, [activeDomain]);
+
+  const handleChangeTabWithHistory = useCallback(
+    (nextTab) => {
+      setActiveTab((prev) => {
+        if (prev && prev !== nextTab) {
+          previousTabRef.current = prev;
+        }
+        return nextTab;
+      });
+    },
+    []
+  );
+
+  const handleNavigateBack = useCallback(() => {
+    if (selectedItemId) {
+      setSelectedItemId(null);
+      return;
+    }
+    if (nativeGalleryOpen) {
+      setNativeGalleryOpen(false);
+      return;
+    }
+    if (activeTab !== 'home') {
+      const target =
+        previousTabRef.current && previousTabRef.current !== activeTab
+          ? previousTabRef.current
+          : 'home';
+      previousTabRef.current = 'home';
+      setActiveTab(target);
+    }
+  }, [selectedItemId, nativeGalleryOpen, activeTab]);
+
+  const handleOpenDiagnostics = useCallback(() => {
+    setRequestedSettingsTab('diagnostics');
+    handleChangeTabWithHistory('profile');
+  }, [handleChangeTabWithHistory]);
 
   const handleSelectDomain = useCallback(
     (nextDomain) => {
@@ -2229,154 +2298,135 @@ export function App() {
           ? 'app-texture-glow'
           : '';
 
-  return (
-    <div className="relative min-h-screen bg-app text-ink transition-colors duration-200">
-      <GraphicFilters />
-      {textureClass && (
+  const shellAlertsElement = (
+    <>
+      {migrationState.warning && (
         <div
-          aria-hidden="true"
-          className={`app-texture-overlay ${textureClass}`}
-        />
-      )}
-      <div className="relative z-10 mx-auto min-h-screen max-w-md md:max-w-2xl lg:max-w-4xl bg-transparent sm:border-x sm:border-line/60">
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-[4px] focus:bg-accent focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-accent-ink"
+          role="alert"
+          className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-accent bg-card px-3 py-2.5 text-xs text-ink"
         >
-          Ir para o conteúdo principal
-        </a>
-        <div role="status" aria-live="polite" className="sr-only">
-          Tela ativa: {
-            {
-              home: 'Início',
-              stats: 'Métricas',
-              add: 'Catalogar',
-              list: 'Catálogo',
-              community: 'Rede',
-              profile: 'Perfil',
-            }[activeTab] || activeTab
-          }
+          <span className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+            <span>{migrationState.warning}</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleSaveBackupCopyNow}
+            className="min-h-[44px] rounded-[4px] border border-accent bg-accent/10 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
+          >
+            Salvar Cópia
+          </button>
         </div>
-        <header
-          aria-label="Barra superior OmniPrism"
-          className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-line/70 bg-app/90 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur-md sm:px-6"
+      )}
+      {privateStorageMode && (
+        <div
+          role="status"
+          className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-line bg-card px-3 py-2 text-xs text-muted"
         >
+          <span>
+            Modo privado ou IndexedDB indisponível. Exporte uma cópia de segurança antes de fechar.
+          </span>
           <button
             type="button"
-            onClick={() => setActiveTab('home')}
-            className="inline-flex min-h-[44px] items-center gap-2 text-left text-ink transition-opacity hover:opacity-85"
+            onClick={handleSaveBackupCopyNow}
+            className="min-h-[44px] rounded-[4px] border border-accent bg-accent/10 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
           >
-            <OmniLogo size={22} className="text-ink" />
-            <span className="text-sm font-semibold tracking-tight text-ink">
-              {domainConfig.appName}
-            </span>
-            <span className="hidden sm:inline rounded-full border border-line bg-card px-2 py-0.5 text-[10px] font-medium text-accent">
-              {activeDomainMeta.tabLabel || activeDomainMeta.shortLabel}
-            </span>
+            Salvar Cópia
           </button>
+        </div>
+      )}
+    </>
+  );
 
-          <button
-            type="button"
-            onClick={() => setCloudModalOpen(true)}
-            aria-label="Status de sincronização na nuvem OmniPrism"
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
-              cloudSyncState.sessionExpired || cloudSyncState.error || cloudSyncState.firstSyncPreview
-                ? 'border-accent bg-accent/10 text-ink hover:border-accent'
-                : cloudSyncState.authenticated
-                  ? cloudSyncState.offline
-                    ? 'border-line bg-card text-muted hover:border-accent'
-                    : 'border-accent/45 bg-accent/10 text-ink hover:border-accent'
-                  : 'border-line bg-card text-muted hover:border-accent hover:text-ink'
-            }`}
-          >
-            {cloudSyncState.syncing ? (
-              <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-accent" strokeWidth={1.5} />
-                <span>Sincronizando...</span>
-              </>
-            ) : cloudSyncState.firstSyncPreview ? (
-              <>
-                <Cloud className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                <span>Confirmar 1ª sincronização</span>
-              </>
-            ) : cloudSyncState.sessionExpired ? (
-              <>
-                <AlertTriangle className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                <span>Sessão Expirada</span>
-              </>
-            ) : cloudSyncState.authenticated ? (
-              cloudSyncState.offline ? (
-                <>
-                  <WifiOff className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} />
-                  <span>
-                    {cloudSyncState.pendingCount > 0
-                      ? `Offline (${cloudSyncState.pendingCount})`
-                      : 'Offline (Salvo local)'}
-                  </span>
-                </>
-              ) : cloudSyncState.error ? (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                  <span>
-                    {cloudSyncState.pendingCount > 0
-                      ? `Pendente (${cloudSyncState.pendingCount})`
-                      : 'Erro no sync'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Cloud className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                  <span>
-                    {cloudSyncState.pendingCount > 0
-                      ? `Na fila (${cloudSyncState.pendingCount})`
-                      : 'Sincronizado Supabase'}
-                  </span>
-                </>
-              )
-            ) : (
-              <>
-                <CloudOff className="h-3.5 w-3.5 text-subtle" strokeWidth={1.5} />
-                <span>Local Offline</span>
-              </>
-            )}
-          </button>
-        </header>
-        {migrationState.warning && (
-          <div
-            role="alert"
-            className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-accent bg-card px-3 py-2.5 text-xs text-ink"
-          >
-            <span className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-              <span>{migrationState.warning}</span>
-            </span>
-            <button
-              type="button"
-              onClick={handleSaveBackupCopyNow}
-              className="min-h-[44px] rounded-[4px] border border-accent bg-accent/10 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
-            >
-              Salvar Cópia
-            </button>
-          </div>
+  const legacyHeaderElement = (
+    <header
+      aria-label="Barra superior OmniPrism"
+      className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-line/70 bg-app/90 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur-md sm:px-6"
+    >
+      <button
+        type="button"
+        onClick={() => handleChangeTabWithHistory('home')}
+        className="inline-flex min-h-[44px] items-center gap-2 text-left text-ink transition-opacity hover:opacity-85"
+      >
+        <OmniLogo size={22} className="text-ink" />
+        <span className="text-sm font-semibold tracking-tight text-ink">
+          {domainConfig.appName}
+        </span>
+        <span className="hidden sm:inline rounded-full border border-line bg-card px-2 py-0.5 text-[10px] font-medium text-accent">
+          {activeDomainMeta.tabLabel || activeDomainMeta.shortLabel}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setCloudModalOpen(true)}
+        aria-label="Status de sincronização na nuvem OmniPrism"
+        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
+          cloudSyncState.sessionExpired || cloudSyncState.error || cloudSyncState.firstSyncPreview
+            ? 'border-accent bg-accent/10 text-ink hover:border-accent'
+            : cloudSyncState.authenticated
+              ? cloudSyncState.offline
+                ? 'border-line bg-card text-muted hover:border-accent'
+                : 'border-accent/45 bg-accent/10 text-ink hover:border-accent'
+              : 'border-line bg-card text-muted hover:border-accent hover:text-ink'
+        }`}
+      >
+        {cloudSyncState.syncing ? (
+          <>
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-accent" strokeWidth={1.5} />
+            <span>Sincronizando...</span>
+          </>
+        ) : cloudSyncState.firstSyncPreview ? (
+          <>
+            <Cloud className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+            <span>Confirmar 1ª sincronização</span>
+          </>
+        ) : cloudSyncState.sessionExpired ? (
+          <>
+            <AlertTriangle className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+            <span>Sessão Expirada</span>
+          </>
+        ) : cloudSyncState.authenticated ? (
+          cloudSyncState.offline ? (
+            <>
+              <WifiOff className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} />
+              <span>
+                {cloudSyncState.pendingCount > 0
+                  ? `Offline (${cloudSyncState.pendingCount})`
+                  : 'Offline (Salvo local)'}
+              </span>
+            </>
+          ) : cloudSyncState.error ? (
+            <>
+              <AlertTriangle className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+              <span>
+                {cloudSyncState.pendingCount > 0
+                  ? `Pendente (${cloudSyncState.pendingCount})`
+                  : 'Erro no sync'}
+              </span>
+            </>
+          ) : (
+            <>
+              <Cloud className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+              <span>
+                {cloudSyncState.pendingCount > 0
+                  ? `Na fila (${cloudSyncState.pendingCount})`
+                  : 'Sincronizado Supabase'}
+              </span>
+            </>
+          )
+        ) : (
+          <>
+            <CloudOff className="h-3.5 w-3.5 text-subtle" strokeWidth={1.5} />
+            <span>Local Offline</span>
+          </>
         )}
-        {privateStorageMode && (
-          <div
-            role="status"
-            className="mx-4 sm:mx-6 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-line bg-card px-3 py-2 text-xs text-muted"
-          >
-            <span>
-              Modo privado ou IndexedDB indisponível. Exporte uma cópia de segurança antes de fechar.
-            </span>
-            <button
-              type="button"
-              onClick={handleSaveBackupCopyNow}
-              className="min-h-[44px] rounded-[4px] border border-accent bg-accent/10 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
-            >
-              Salvar Cópia
-            </button>
-          </div>
-        )}
-        <main
+      </button>
+    </header>
+  );
+
+  const mainContentElement = (
+    <main
           id="main-content"
           tabIndex={-1}
           onTouchStart={(e) => {
@@ -2682,18 +2732,99 @@ export function App() {
                   pwaRemoteVersion={pwaRemoteVersion}
                   onCheckPwaUpdate={handleCheckPwaUpdate}
                   onApplyPwaUpdate={handleApplyPwaUpdate}
+                  requestedSettingsTab={requestedSettingsTab}
+                  onConsumeRequestedSettingsTab={() => setRequestedSettingsTab(null)}
+                  onOpenNativeGallery={
+                    featureFlags.nativeGallery
+                      ? () => setNativeGalleryOpen(true)
+                      : null
+                  }
                 />
               )}
             </Suspense>
           </ErrorBoundary>
         </main>
+  );
 
-        <BottomNav
-          activeTab={activeTab}
-          onChangeTab={setActiveTab}
+  return (
+    <div className="relative min-h-screen bg-app text-ink transition-colors duration-200">
+      <GraphicFilters />
+      {textureClass && (
+        <div
+          aria-hidden="true"
+          className={`app-texture-overlay ${textureClass}`}
         />
+      )}
 
-        <Suspense fallback={null}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-[4px] focus:bg-accent focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-accent-ink"
+      >
+        Ir para o conteúdo principal
+      </a>
+      <div role="status" aria-live="polite" className="sr-only">
+        Tela ativa: {
+          {
+            home: 'Início',
+            stats: 'Métricas',
+            add: 'Catalogar',
+            list: 'Catálogo',
+            community: 'Rede',
+            profile: 'Perfil',
+          }[activeTab] || activeTab
+        }
+      </div>
+
+      {featureFlags.nativeGallery && nativeGalleryOpen ? (
+        <Suspense fallback={<SkeletonScreen variant="home" />}>
+          <NativeGalleryDev
+            initialMode={mode}
+            initialDomain={activeDomain}
+            onClose={() => setNativeGalleryOpen(false)}
+          />
+        </Suspense>
+      ) : featureFlags.nativeShell ? (
+        <Suspense fallback={<SkeletonScreen variant={activeTab} />}>
+          <NativeShell
+            activeTab={activeTab}
+            onChangeTab={handleChangeTabWithHistory}
+            activeDomain={activeDomain}
+            activeDomainMeta={activeDomainMeta}
+            onSelectDomain={handleSelectDomain}
+            cloudSyncState={cloudSyncState}
+            onOpenCloudModal={() => setCloudModalOpen(true)}
+            onOpenBackupModal={() => setBackupModalOpen(true)}
+            onOpenDiagnostics={handleOpenDiagnostics}
+            onCheckPwaUpdate={handleCheckPwaUpdate}
+            onOpenThemeStudio={() => setThemeModalOpen(true)}
+            onOpenCommandPalette={
+              featureFlags.commandPalette ? () => setPaletteOpen(true) : null
+            }
+            showCommandPaletteButton={Boolean(featureFlags.commandPalette)}
+            canGoBack={Boolean(selectedItemId || activeTab !== 'home')}
+            onNavigateBack={handleNavigateBack}
+            pwaCheckState={pwaCheckState}
+            headerAlerts={shellAlertsElement}
+          >
+            {mainContentElement}
+          </NativeShell>
+        </Suspense>
+      ) : (
+        <div
+          data-legacy-shell="true"
+          className="relative z-10 mx-auto min-h-screen max-w-md md:max-w-2xl lg:max-w-4xl bg-transparent sm:border-x sm:border-line/60"
+        >
+          {legacyHeaderElement}
+          {shellAlertsElement}
+          {mainContentElement}
+          <BottomNav
+            activeTab={activeTab}
+            onChangeTab={handleChangeTabWithHistory}
+          />
+        </div>
+      )}
+
+      <Suspense fallback={null}>
           {Boolean(selectedItem) && (
             <WorkDetailPage
               key={selectedItem.id}
@@ -2923,7 +3054,6 @@ export function App() {
           onUpdate={handleApplyPwaUpdate}
           onDismiss={() => setPwaUpdateAvailable(false)}
         />
-      </div>
     </div>
   );
 }
