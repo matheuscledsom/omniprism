@@ -1,0 +1,394 @@
+/* ==========================================================================
+   OMNIPRISM Native UI Foundation (v2.8.0 — Fase 3A)
+   Coexiste com src/design/tokens.css (tokens e raios legados 6px/14px).
+   Estes tokens regem exclusivamente os primitivos em src/components/native/
+   e o shell nativo, mantendo derivacao direta do motor OKLCH (Dark/White/Sepia).
+   ========================================================================== */
+
+@layer tokens {
+  :root {
+    /* 1. Escala de Espaco (base 4/8) */
+    --native-space-0: 0px;
+    --native-space-1: 4px;
+    --native-space-2: 8px;
+    --native-space-3: 12px;
+    --native-space-4: 16px;
+    --native-space-5: 20px;
+    --native-space-6: 24px;
+    --native-space-8: 32px;
+    --native-space-10: 40px;
+    --native-space-12: 48px;
+
+    /* 2. Raios Nativos (8, 12, 16, 20) */
+    --native-radius-sm: 8px;
+    --native-radius-md: 12px;
+    --native-radius-lg: 16px;
+    --native-radius-xl: 20px;
+    --native-radius-full: 9999px;
+
+    /* 3. Divisores de 0,5px (hairline real em telas HiDPI, 1px fallback) */
+    --native-divider-hairline: 0.5px;
+    --native-divider-width: 1px;
+
+    /* 4. Alvos de Toque e Safe Areas */
+    --native-touch-min: 44px;
+    --native-row-py: 12px;
+    --native-safe-top: env(safe-area-inset-top, 0px);
+    --native-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --native-safe-left: env(safe-area-inset-left, 0px);
+    --native-safe-right: env(safe-area-inset-right, 0px);
+
+    /* 5. Familias Tipograficas (pilha de sistema na UI; serifa so em titulos de obra) */
+    --native-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Roboto", "Segoe UI", sans-serif;
+    --native-font-editorial: "Newsreader Variable", "Codice Serif Fallback", Georgia, serif;
+    --native-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    /* 6. Escala Tipografica em rem (Large Title 34 -> Caption 12) */
+    --native-type-large-title-size: 2.125rem;   /* 34px */
+    --native-type-large-title-leading: 1.18;
+    --native-type-large-title-weight: 700;
+    --native-type-large-title-tracking: -0.022em;
+
+    --native-type-title-size: 1.375rem;         /* 22px */
+    --native-type-title-leading: 1.27;
+    --native-type-title-weight: 700;
+    --native-type-title-tracking: -0.016em;
+
+    --native-type-headline-size: 1.0625rem;     /* 17px semibold */
+    --native-type-headline-leading: 1.3;
+    --native-type-headline-weight: 600;
+    --native-type-headline-tracking: -0.012em;
+
+    --native-type-body-size: 1.0625rem;         /* 17px */
+    --native-type-body-leading: 1.41;
+    --native-type-body-weight: 400;
+    --native-type-body-tracking: -0.008em;
+
+    --native-type-callout-size: 1rem;           /* 16px */
+    --native-type-callout-leading: 1.38;
+    --native-type-callout-weight: 400;
+    --native-type-callout-tracking: -0.006em;
+
+    --native-type-subhead-size: 0.9375rem;      /* 15px */
+    --native-type-subhead-leading: 1.33;
+    --native-type-subhead-weight: 400;
+    --native-type-subhead-tracking: -0.004em;
+
+    --native-type-footnote-size: 0.8125rem;     /* 13px */
+    --native-type-footnote-leading: 1.38;
+    --native-type-footnote-weight: 400;
+    --native-type-footnote-tracking: 0em;
+
+    --native-type-caption-size: 0.75rem;        /* 12px */
+    --native-type-caption-leading: 1.33;
+    --native-type-caption-weight: 400;
+    --native-type-caption-tracking: 0.005em;
+
+    /* 7. Movimento (150 / 250 / 350 ms e curvas de mola) */
+    --native-dur-fast: 150ms;
+    --native-dur-normal: 250ms;
+    --native-dur-slow: 350ms;
+    --native-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --native-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --native-ease-spring-snappy: cubic-bezier(0.18, 0.95, 0.32, 1);
+    --native-ease-spring-gentle: cubic-bezier(0.25, 0.9, 0.3, 1);
+
+    /* 8. Tokens Semanticos derivados do motor OKLCH */
+    --native-surface-canvas: var(--bg-canvas, var(--bg-app));
+    --native-surface-grouped: var(--bg-surface, var(--bg-card));
+    --native-surface-elevated: var(--bg-elevated);
+    --native-surface-fill: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    --native-surface-fill-strong: color-mix(in srgb, var(--text-primary) 13%, transparent);
+    --native-surface-chrome-solid: var(--bg-canvas, var(--bg-app));
+    --native-surface-chrome-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 82%, transparent);
+
+    --native-text-primary: var(--text-primary);
+    --native-text-secondary: var(--text-muted);
+    --native-text-tertiary: var(--text-subtle);
+    --native-text-on-accent: var(--accent-contrast);
+
+    --native-separator: color-mix(in srgb, var(--border-hairline, var(--border-subtle)) 88%, transparent);
+    --native-separator-opaque: var(--border-hairline, var(--border-subtle));
+    --native-focus-ring: var(--accent-primary, var(--accent-color));
+
+    /* Acento ativo (herda motor OKLCH) */
+    --native-accent: var(--accent-primary, var(--accent-color));
+    --native-accent-contrast: var(--accent-contrast);
+    --native-accent-soft: color-mix(in srgb, var(--accent-primary, var(--accent-color)) 14%, transparent);
+
+    /* Paletas calibradas OKLCH (WCAG AA) por mundo — Modo Dark (padrao) */
+    --native-domain-cinema-accent: #EC8829;
+    --native-domain-cinema-contrast: #09090B;
+    --native-domain-reading-accent: #34BF8B;
+    --native-domain-reading-contrast: #09090B;
+    --native-domain-games-accent: #AD84FF;
+    --native-domain-games-contrast: #09090B;
+    --native-domain-music-accent: #FF6477;
+    --native-domain-music-contrast: #09090B;
+
+    /* Semantica de estado (contraste AA garantido) */
+    --native-danger: #EF4444;
+    --native-danger-contrast: #09090B;
+    --native-success: #34BF8B;
+    --native-success-contrast: #09090B;
+    --native-warning: #EC8829;
+    --native-warning-contrast: #09090B;
+
+    /* Sombra discreta para folhas e menus contextuais */
+    --native-shadow-sheet: 0 -8px 20px rgba(0, 0, 0, 0.28);
+    --native-shadow-popover: 0 8px 20px rgba(0, 0, 0, 0.24);
+  }
+
+  /* Modo Claro (White) e Sepia — recalibracao AA dos acentos por mundo e estados */
+  :root[data-theme-style="white"],
+  :root[data-theme-style="sepia"] {
+    --native-surface-fill: color-mix(in srgb, var(--text-primary) 5%, transparent);
+    --native-surface-fill-strong: color-mix(in srgb, var(--text-primary) 10%, transparent);
+    --native-surface-chrome-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 84%, transparent);
+
+    --native-domain-cinema-accent: #9B3E00;
+    --native-domain-cinema-contrast: #FFFFFF;
+    --native-domain-reading-accent: #007446;
+    --native-domain-reading-contrast: #FFFFFF;
+    --native-domain-games-accent: #6834C6;
+    --native-domain-games-contrast: #FFFFFF;
+    --native-domain-music-accent: #B20033;
+    --native-domain-music-contrast: #FFFFFF;
+
+    --native-danger: #B91C1C;
+    --native-danger-contrast: #FFFFFF;
+    --native-success: #007446;
+    --native-success-contrast: #FFFFFF;
+    --native-warning: #9B3E00;
+    --native-warning-contrast: #FFFFFF;
+
+    --native-shadow-sheet: 0 -6px 18px rgba(15, 23, 42, 0.14);
+    --native-shadow-popover: 0 8px 18px rgba(15, 23, 42, 0.14);
+  }
+
+  /* Escopo explicito por mundo (usado em containers isolados ou galeria) */
+  [data-native-domain="cinema"] {
+    --native-accent: var(--native-domain-cinema-accent);
+    --native-accent-contrast: var(--native-domain-cinema-contrast);
+    --native-accent-soft: color-mix(in srgb, var(--native-domain-cinema-accent) 14%, transparent);
+  }
+
+  [data-native-domain="reading"] {
+    --native-accent: var(--native-domain-reading-accent);
+    --native-accent-contrast: var(--native-domain-reading-contrast);
+    --native-accent-soft: color-mix(in srgb, var(--native-domain-reading-accent) 14%, transparent);
+  }
+
+  [data-native-domain="games"] {
+    --native-accent: var(--native-domain-games-accent);
+    --native-accent-contrast: var(--native-domain-games-contrast);
+    --native-accent-soft: color-mix(in srgb, var(--native-domain-games-accent) 14%, transparent);
+  }
+
+  [data-native-domain="music"] {
+    --native-accent: var(--native-domain-music-accent);
+    --native-accent-contrast: var(--native-domain-music-contrast);
+    --native-accent-soft: color-mix(in srgb, var(--native-domain-music-accent) 14%, transparent);
+  }
+
+  /* Curvas fisicas de mola com linear() quando suportado */
+  @supports (animation-timing-function: linear(0, 1)) {
+    :root {
+      --native-ease-spring: linear(
+        0,
+        0.008 1.5%,
+        0.032 3.2%,
+        0.12 6.8%,
+        0.54 19%,
+        0.74 26%,
+        0.87 33%,
+        0.95 40%,
+        0.99 48%,
+        1.01 57%,
+        1.012 67%,
+        1.002 82%,
+        1
+      );
+      --native-ease-spring-snappy: linear(
+        0,
+        0.015 1.4%,
+        0.06 3%,
+        0.22 6.8%,
+        0.68 18%,
+        0.88 28%,
+        0.97 39%,
+        1.008 52%,
+        1.004 68%,
+        1
+      );
+    }
+  }
+
+  /* Hairline real de 0,5px em telas Retina / HiDPI */
+  @media (min-resolution: 2dppx), (-webkit-min-device-pixel-ratio: 2) {
+    :root {
+      --native-divider-width: 0.5px;
+    }
+  }
+
+  /* Densidade compacta preserva alvos >= 44px reduzindo apenas respiro vertical */
+  :root[data-density="compact"] {
+    --native-row-py: 8px;
+  }
+
+  /* Preferencia de movimento reduzido */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --native-dur-fast: 0.01ms;
+      --native-dur-normal: 0.01ms;
+      --native-dur-slow: 0.01ms;
+    }
+  }
+
+  :root[data-motion="reduced"] {
+    --native-dur-fast: 0.01ms;
+    --native-dur-normal: 0.01ms;
+    --native-dur-slow: 0.01ms;
+  }
+}
+
+@layer components {
+  .native-ui {
+    font-family: var(--native-font-sans);
+    color: var(--native-text-primary);
+  }
+
+  .native-large-title {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-large-title-size);
+    line-height: var(--native-type-large-title-leading);
+    font-weight: var(--native-type-large-title-weight);
+    letter-spacing: var(--native-type-large-title-tracking);
+  }
+
+  .native-title {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-title-size);
+    line-height: var(--native-type-title-leading);
+    font-weight: var(--native-type-title-weight);
+    letter-spacing: var(--native-type-title-tracking);
+  }
+
+  .native-work-title {
+    font-family: var(--native-font-editorial);
+  }
+
+  .native-headline {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-headline-size);
+    line-height: var(--native-type-headline-leading);
+    font-weight: var(--native-type-headline-weight);
+    letter-spacing: var(--native-type-headline-tracking);
+  }
+
+  .native-body {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-body-size);
+    line-height: var(--native-type-body-leading);
+    font-weight: var(--native-type-body-weight);
+    letter-spacing: var(--native-type-body-tracking);
+  }
+
+  .native-callout {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-callout-size);
+    line-height: var(--native-type-callout-leading);
+    font-weight: var(--native-type-callout-weight);
+    letter-spacing: var(--native-type-callout-tracking);
+  }
+
+  .native-subhead {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-subhead-size);
+    line-height: var(--native-type-subhead-leading);
+    font-weight: var(--native-type-subhead-weight);
+    letter-spacing: var(--native-type-subhead-tracking);
+  }
+
+  .native-footnote {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-footnote-size);
+    line-height: var(--native-type-footnote-leading);
+    font-weight: var(--native-type-footnote-weight);
+    letter-spacing: var(--native-type-footnote-tracking);
+  }
+
+  .native-caption {
+    font-family: var(--native-font-sans);
+    font-size: var(--native-type-caption-size);
+    line-height: var(--native-type-caption-leading);
+    font-weight: var(--native-type-caption-weight);
+    letter-spacing: var(--native-type-caption-tracking);
+  }
+
+  .native-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .native-touch-target {
+    min-width: var(--native-touch-min);
+    min-height: var(--native-touch-min);
+  }
+
+  .native-divider {
+    height: var(--native-divider-width);
+    background-color: var(--native-separator);
+    border: 0;
+  }
+
+  /* Materiais: translucidez PERMITIDA SOMENTE em barra de abas e cabecalhos fixos */
+  .native-chrome-header,
+  .native-chrome-tabbar {
+    background-color: var(--native-surface-chrome-solid);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .native-chrome-header,
+    .native-chrome-tabbar {
+      background-color: var(--native-surface-chrome-translucent);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .native-chrome-header,
+    .native-chrome-tabbar {
+      background-color: var(--native-surface-chrome-solid);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+
+  @keyframes native-skeleton-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 0.85;
+    }
+  }
+
+  .native-skeleton-block {
+    background-color: var(--native-surface-fill-strong);
+    animation: native-skeleton-pulse 1.5s var(--native-ease-standard) infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .native-skeleton-block {
+      animation: none;
+      opacity: 0.65;
+    }
+  }
+
+  :root[data-motion="reduced"] .native-skeleton-block {
+    animation: none;
+    opacity: 0.65;
+  }
+}

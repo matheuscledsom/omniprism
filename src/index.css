@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./design/tokens.css";
+@import "./design/native-tokens.css";
 
 :root {
   --bg-app: #000000;
@@ -174,9 +175,7 @@
 }
 
 :root[data-theme-style="glass-pastel"] :is(section.bg-card, article.bg-card, div.bg-card:not(.fixed)) {
-  background-color: color-mix(in srgb, var(--pastel-card-1, var(--bg-card)) 74%, rgba(255, 255, 255, 0.72));
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  background-color: color-mix(in srgb, var(--pastel-card-1, var(--bg-card)) 88%, #FFFFFF);
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 14px;
   box-shadow:
@@ -324,17 +323,7 @@
 }
 
 :root[data-theme-style="win-7"] :is(section.bg-card, article.bg-card, div.bg-card:not(.fixed)) {
-  background-color: var(--win7-glass, rgba(19, 30, 46, 0.72));
-  background-image: linear-gradient(
-    130deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.03) 34%,
-    transparent 35%,
-    rgba(56, 189, 248, 0.05) 76%,
-    rgba(255, 255, 255, 0.07) 100%
-  );
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: var(--win7-glass, rgba(19, 30, 46, 0.92));
   border: 1px solid rgba(3, 8, 15, 0.92);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.28),
@@ -371,16 +360,7 @@
 }
 
 :root[data-theme-style="frutiger-aero"] :is(section.bg-card, article.bg-card, div.bg-card:not(.fixed)) {
-  background-color: rgba(246, 252, 255, 0.86);
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.95) 0%,
-    rgba(255, 255, 255, 0.62) 45%,
-    rgba(224, 244, 253, 0.68) 48%,
-    rgba(246, 252, 255, 0.92) 100%
-  );
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-color: #F6FCFF;
   border-color: rgba(14, 165, 233, 0.42);
   border-radius: 14px;
   box-shadow:
