@@ -660,12 +660,14 @@ describe('OMNIPRISM v2.6.0 — FASE 1: Hierarquia de Fontes + Games Reais', () =
     assert.match(statusPanelSrc, /Sem chave/);
 
     const addSrc = readText('src/screens/AddScreen.jsx');
-    const detailSrc = readText('src/components/WorkDetailPage.jsx');
+    const detailsSecSrc = readText(
+      'src/components/work/sections/WorkDetailsAndAttributionSection.jsx'
+    );
     const creditsSrc = readText('src/components/AboutCreditsModal.jsx');
     assert.match(addSrc, /GAME_ATTRIBUTION_LINKS\.igdb/);
     assert.match(addSrc, /GAME_ATTRIBUTION_LINKS\.rawg/);
-    assert.match(detailSrc, /GAME_ATTRIBUTION_LINKS\.igdb/);
-    assert.match(detailSrc, /GAME_ATTRIBUTION_LINKS\.rawg/);
+    assert.match(detailsSecSrc, /GAME_ATTRIBUTION_LINKS\.igdb/);
+    assert.match(detailsSecSrc, /GAME_ATTRIBUTION_LINKS\.rawg/);
     assert.match(creditsSrc, /GAME_ATTRIBUTION_LINKS\.igdb/);
     assert.match(creditsSrc, /GAME_ATTRIBUTION_LINKS\.rawg/);
   });

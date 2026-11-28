@@ -6,6 +6,7 @@ const ROOT_DIR = process.cwd();
 
 const HEX_ALLOWLIST_FILES = new Set([
   'src/design/tokens.css',
+  'src/design/native-tokens.css',
   'src/index.css',
   'src/utils/themeTokens.js',
   'src/data/themePresets.js',
@@ -89,6 +90,64 @@ for (const file of files) {
         }
       }
     });
+  }
+
+  // Regras exclusivas da camada nativa (Fase 3A — somente src/components/native/)
+  if (rel.startsWith('src/components/native/')) {
+    // 1. Sem input numerico cru (use NativeStepper)
+    if (/<input\b[^>]*\btype\s*=\s*["'{`]*number\b/i.test(content)) {
+      errors.push(
+        `${rel}: uso de <input type="number"> cru proibido em src/components/native/ (use NativeStepper)`
+      );
+    }
+
+    // 2. Sem gradiente decorativo
+    if (
+      /(?:bg-gradient-to-|bg-linear-to-|linear-gradient\s*\(|radial-gradient\s*\(|conic-gradient\s*\()/i.test(
+        content
+      )
+    ) {
+      errors.push(`${rel}: gradiente decorativo proibido em src/components/native/`);
+    }
+
+    // 3. Translucidez (backdrop-filter/backdrop-blur) permitida somente em barra de abas e cabecalhos fixos
+    const isChromeFile =
+      rel.endsWith('/NativeLargeTitleHeader.jsx') || rel.endsWith('/NativeTabBar.jsx');
+    if (!isChromeFile && /\bbackdrop-(?:blur|filter)\b/.test(content)) {
+      errors.push(
+        `${rel}: translucidez (backdrop-blur/backdrop-filter) permitida somente em NativeLargeTitleHeader e NativeTabBar`
+      );
+    }
+
+    // 4. Alvos de toque >= 44px em controles interativos
+    if (rel.endsWith('.jsx')) {
+      const interactiveTagRegex =
+        /<(?:button|a)\b[^>]*>|<[a-zA-Z0-9]+\b[^>]*\brole\s*=\s*["'](?:button|tab|menuitem|switch)["'][^>]*>/g;
+      const interactiveTags = content.match(interactiveTagRegex) || [];
+      if (interactiveTags.length > 0) {
+        const hasTouchTargetGuarantee =
+          /min-h-\[(?:4[4-9]|[5-9]\d|\d{3,})px\]|min-h-11|min-h-12|\bh-11\b|\bh-12\b|native-touch-target|--native-touch-min/.test(
+            content
+          );
+        if (!hasTouchTargetGuarantee) {
+          errors.push(
+            `${rel}: controles interativos em src/components/native/ devem garantir alvo >= 44px`
+          );
+        }
+
+        interactiveTags.forEach((tag) => {
+          const undersizedHeight =
+            /\bmin-h-\[(?:[1-3]?\d|4[0-3])px\]|\bh-\[(?:[1-3]?\d|4[0-3])px\]/.test(tag) ||
+            (/\bh-(?:[5-9]|10)\b/.test(tag) &&
+              !/min-h-\[(?:4[4-9]|[5-9]\d)px\]|native-touch-target/.test(tag));
+          if (undersizedHeight) {
+            errors.push(
+              `${rel}: alvo interativo menor que 44px detectado em src/components/native/`
+            );
+          }
+        });
+      }
+    }
   }
 
   // Checa excesso de cores hex soltas fora dos arquivos de tokens/gráficos

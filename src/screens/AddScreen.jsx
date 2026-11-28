@@ -19,11 +19,24 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
-import { StarRatingPicker } from '../components/StarRatingPicker';
-import { WorkTypeSelector } from '../components/WorkTypeSelector';
+import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
+import { NativeSkeleton } from '../components/native/NativeSkeleton';
+import { hapticSuccess } from '../lib/haptics';
+
+const QuickCatalogSheet = lazy(() =>
+  import('../components/catalog/QuickCatalogSheet').then((m) => ({
+    default: m.QuickCatalogSheet,
+  }))
+);
+const ManualCatalogSheet = lazy(() =>
+  import('../components/catalog/ManualCatalogSheet').then((m) => ({
+    default: m.ManualCatalogSheet,
+  }))
+);
 import {
   BOOK_FORMATS,
   EXTENDED_GAME_PLATFORMS,
@@ -128,26 +141,6 @@ function createMonogram(title) {
 
 function buildDraftWithStatus(baseDraft, nextStatus, options = {}) {
   return buildQuickCatalogDraftWithStatus(baseDraft, nextStatus, options);
-}
-
-function ResultSkeleton() {
-  return (
-    <div className="space-y-2.5" aria-hidden="true">
-      {Array.from({ length: 4 }).map((_, index) => (
-        <div
-          key={index}
-          className="flex animate-pulse items-center gap-3 rounded-2xl border border-line bg-card p-2.5"
-        >
-          <div className="h-20 w-14 shrink-0 rounded-[4px] bg-elevated" />
-          <div className="flex-1 space-y-2">
-            <div className="h-3.5 w-2/3 rounded bg-elevated" />
-            <div className="h-3 w-1/2 rounded bg-elevated/70" />
-          </div>
-          <div className="h-9 w-20 shrink-0 rounded-[4px] bg-elevated/80" />
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function loadSavedSearchFilter(domain = 'cinema') {
@@ -900,6 +893,7 @@ export function AddScreen({
     };
     const alreadyEnriched = enrichedDraftIdsRef.current.has(finalDraft.id);
     onAddItem(finalDraft);
+    hapticSuccess();
     setDraftItem(null);
     setShowDraftTypePicker(false);
     setSynopsisExpanded(false);
@@ -1102,6 +1096,25 @@ export function AddScreen({
       if (outcome.ok && outcome.results.length > 0) {
         setResults(outcome.results);
         setSourceStatusHint(outcome.sourceStatusHint || 'BrasilAPI (ISBN)');
+        const firstBook = outcome.results[0];
+        if (manualOpen && firstBook) {
+          setManualDraft((curr) =>
+            curr
+              ? {
+                  ...curr,
+                  title: firstBook.title || curr.title,
+                  director: firstBook.author || firstBook.creator || curr.director,
+                  creator: firstBook.author || firstBook.creator || curr.creator,
+                  author: firstBook.author || firstBook.creator || curr.author,
+                  releaseYear: firstBook.releaseYear || curr.releaseYear,
+                  totalPages: firstBook.totalPages || curr.totalPages,
+                  coverUrl: firstBook.coverUrl || curr.coverUrl,
+                  synopsis: firstBook.synopsis || curr.synopsis,
+                  isbnOrDoi: outcome.isbn || curr.isbnOrDoi,
+                }
+              : curr
+          );
+        }
         setIsbnFeedback({
           type: 'ok',
           message: `Livro encontrado pelo ${outcome.format} (${outcome.isbn}).`,
@@ -1122,7 +1135,7 @@ export function AddScreen({
   };
 
   const handleSaveManual = (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     if (!manualDraft?.title?.trim()) return;
     const genres = String(manualDraft.genresText || '')
       .split(',')
@@ -1180,6 +1193,7 @@ export function AddScreen({
     };
     delete payload.genresText;
     onAddItem(payload);
+    hapticSuccess();
     setManualOpen(false);
     setManualDraft(null);
   };
@@ -1539,49 +1553,34 @@ export function AddScreen({
 
       {/* Busca local primeiro (instantânea antes da rede responder) */}
       {query.trim().length >= 2 && localMatches.length > 0 && (
-        <section
-          className="space-y-2 border-b border-line pb-3"
-          data-testid="local-search-results"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-              No seu catálogo ({localMatches.length})
-            </h2>
-            <span className="text-[11px] text-subtle">Resultado instantâneo</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div data-testid="local-search-results">
+          <NativeGroupedList header={`No seu catálogo (${localMatches.length}) · Instantâneo`}>
             {localMatches.map((localItem) => {
               const stCfg = getStatusConfigForDomain(localItem.status, effectiveDomain);
               return (
-                <button
+                <NativeRow
                   key={localItem.id}
-                  type="button"
+                  icon={
+                    <CoverArt
+                      item={localItem}
+                      compact
+                      className={`w-8 shrink-0 rounded-[6px] ${
+                        effectiveDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'
+                      }`}
+                    />
+                  }
+                  title={localItem.title}
+                  detail={[localItem.creator || localItem.director, localItem.releaseYear, stCfg?.label]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  accessory="Abrir"
+                  showChevron
                   onClick={() => onSelectExisting?.(localItem)}
-                  className="flex min-h-[56px] items-center gap-3 rounded-[6px] border border-line bg-card p-2 text-left transition-colors hover:border-accent"
-                >
-                  <CoverArt
-                    item={localItem}
-                    compact
-                    className={`w-10 shrink-0 ${effectiveDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'}`}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-editorial text-sm font-semibold text-ink">
-                      {localItem.title}
-                    </p>
-                    <p className="truncate text-[11px] text-muted tabular-numerals">
-                      {[localItem.creator || localItem.director, localItem.releaseYear, stCfg?.label]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-[11px] font-medium text-accent">
-                    Abrir
-                  </span>
-                </button>
+                />
               );
             })}
-          </div>
-        </section>
+          </NativeGroupedList>
+        </div>
       )}
 
       {isStreamingMore && (
@@ -1670,47 +1669,57 @@ export function AddScreen({
           </p>
         </div>
       ) : isLoading ? (
-        <ResultSkeleton />
+        <NativeSkeleton
+          variant="cover"
+          count={6}
+          aspect={effectiveDomain === 'music' ? '1/1' : '2/3'}
+          ariaLabel="Buscando obras..."
+        />
       ) : allFailed ? (
-        <div className="border-y border-line py-6 space-y-3">
-          <p className="text-sm text-muted">
-            Fontes externas indisponíveis no momento. Você pode tentar novamente ou cadastrar manualmente.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                executeSearch(query.trim(), searchFilter, activeSources, { skipCache: true })
-              }
-              className="min-h-[44px] rounded-[6px] border border-line bg-card px-4 text-xs font-medium text-ink"
-            >
-              Tentar Novamente
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenManualModal}
-              className="min-h-[44px] rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink"
-            >
-              Cadastro Manual
-            </button>
-          </div>
-        </div>
+        <NativeEmptyState
+          icon={AlertCircle}
+          title="Fontes externas indisponíveis"
+          description="Você pode tentar novamente ou cadastrar manualmente agora."
+          actionLabel="Cadastro Manual"
+          onAction={() => handleOpenManualModal()}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              executeSearch(query.trim(), searchFilter, activeSources, { skipCache: true })
+            }
+            className="native-touch-target native-footnote mt-1 inline-flex min-h-[44px] items-center justify-center rounded-[12px] px-4 font-medium"
+            style={{
+              backgroundColor: 'var(--native-surface-fill)',
+              color: 'var(--native-text-primary)',
+            }}
+          >
+            Tentar Novamente
+          </button>
+        </NativeEmptyState>
       ) : results.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-y border-line py-6">
-          <p className="text-sm text-muted">
-            {effectiveDomain !== 'cinema' && query.trim().length < 2
+        <NativeEmptyState
+          icon={EmptyDomainIcon}
+          title={
+            effectiveDomain !== 'cinema' && query.trim().length < 2
               ? domainVocab.emptyDescription
-              : add.emptySearchTitle}
-          </p>
+              : add.emptySearchTitle
+          }
+          description={`Busque por título ou cadastre manualmente em ${domainMeta.shortLabel}.`}
+        >
           <button
             type="button"
             data-testid="empty-results-manual-btn"
             onClick={() => handleOpenManualModal()}
-            className="min-h-[44px] rounded-[6px] border border-line bg-card px-4 text-xs font-semibold text-ink hover:border-accent"
+            className="native-touch-target native-footnote inline-flex min-h-[44px] items-center justify-center rounded-[12px] px-4 font-semibold"
+            style={{
+              backgroundColor: 'var(--native-surface-fill)',
+              color: 'var(--native-text-primary)',
+            }}
           >
             Não achou? Cadastrar manualmente ({domainMeta.shortLabel})
           </button>
-        </div>
+        </NativeEmptyState>
       ) : (
         <section aria-label={add.resultsLabel} className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-subtle tabular-nums">
@@ -1862,1138 +1871,60 @@ export function AddScreen({
         </section>
       )}
 
-      {/* Folha Curta Enxuta de Catalogação Rápida (v2.4.0 Fase 4.1 + v2.7.0 Fase 1) */}
-      {draftItem && draftLeanFields && (
-        <div
-          key={`draft-drawer-${draftItem.id}`}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
-          onClick={() => {
-            enrichAbortRef.current?.abort();
-            setDraftItem(null);
-            setShowDraftTypePicker(false);
-            setSynopsisExpanded(false);
-            setOtherPlatformOpen(false);
-            setCustomPlatformText('');
-            setConfirmFillFullPages(false);
-          }}
-          role="dialog"
-          aria-modal="true"
-          aria-label={add.drawerTitle}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-t-[14px] border border-line bg-card sm:rounded-[14px]"
-          >
-            <div className="flex-1 overflow-y-auto p-5 space-y-3.5 no-scrollbar">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <CoverArt
-                    item={draftItem}
-                    compact
-                    className={`${draftDomain === 'music' ? 'w-16 aspect-square' : 'w-16 aspect-[2/3]'} shrink-0 rounded-[6px]`}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-medium text-muted">
-                        {getWorkTypeLabel(draftItem, draftDomain)}
-                        {draftExtraInfo.isExtra ? ` · ${draftExtraInfo.label}` : ''}
-                        {enrichingCandidate ? ' · Carregando...' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowDraftTypePicker((v) => !v)}
-                        className="text-[11px] font-medium text-muted underline underline-offset-2 hover:text-ink"
-                      >
-                        {showDraftTypePicker ? 'ocultar tipo' : 'alterar tipo'}
-                      </button>
-                    </div>
-                    <h2 className="font-editorial mt-0.5 line-clamp-2 text-base font-semibold text-ink">
-                      {draftItem.title}
-                    </h2>
-                    <p className="mt-0.5 text-xs tabular-nums text-muted">
-                      {[
-                        draftItem.creator || draftItem.director || draftItem.studio,
-                        draftItem.releaseYear,
-                        draftDomain === 'reading' && draftItem.totalPages
-                          ? `${draftItem.totalPages} págs`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    enrichAbortRef.current?.abort();
-                    setDraftItem(null);
-                    setShowDraftTypePicker(false);
-                    setSynopsisExpanded(false);
-                    setOtherPlatformOpen(false);
-                    setCustomPlatformText('');
-                    setConfirmFillFullPages(false);
-                  }}
-                  aria-label={add.drawerCancelLabel}
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] text-muted hover:text-ink"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.5} />
-                </button>
-              </div>
+      {/* Folha Nativa Enxuta de Catalogação Rápida e Cadastro Manual (Fase 4A — lazy-load) */}
+      <Suspense fallback={null}>
+        {draftItem && draftLeanFields && (
+          <QuickCatalogSheet
+            key={`draft-drawer-${draftItem.id}`}
+            draftItem={draftItem}
+            effectiveDomain={effectiveDomain}
+            enrichingCandidate={enrichingCandidate}
+            draftDuplicate={draftDuplicate}
+            onClose={() => {
+              enrichAbortRef.current?.abort();
+              setDraftItem(null);
+              setShowDraftTypePicker(false);
+              setSynopsisExpanded(false);
+              setOtherPlatformOpen(false);
+              setCustomPlatformText('');
+              setConfirmFillFullPages(false);
+            }}
+            onSave={handleSaveDraft}
+            onPatchDraft={setDraftItem}
+            onSelectExisting={onSelectExisting}
+            otherPlatformOpen={otherPlatformOpen}
+            setOtherPlatformOpen={setOtherPlatformOpen}
+            customPlatformText={customPlatformText}
+            setCustomPlatformText={setCustomPlatformText}
+            confirmFillFullPages={confirmFillFullPages}
+            setConfirmFillFullPages={setConfirmFillFullPages}
+          />
+        )}
 
-              {draftDuplicate && (
-                <div
-                  role="alert"
-                  data-testid="duplicate-warning-banner"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-line bg-app px-3 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-ink">Possível duplicata no catálogo</p>
-                    <p className="text-[11px] text-muted">{draftDuplicate.label}</p>
-                  </div>
-                  {onSelectExisting && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = draftDuplicate.match;
-                        setDraftItem(null);
-                        setSynopsisExpanded(false);
-                        onSelectExisting(target);
-                      }}
-                      className="min-h-[44px] shrink-0 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-muted"
-                    >
-                      Abrir existente
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {showDraftTypePicker && (
-                <WorkTypeSelector
-                  key={`wt-${draftItem.id}-${draftDomain}`}
-                  domain={draftDomain}
-                  label={draftVocab.workTypeLabel}
-                  value={draftItem.workType}
-                  onChange={(nextType) =>
-                    setDraftItem((curr) => ({ ...curr, workType: nextType }))
-                  }
-                />
-              )}
-
-              {draftDisplayGenres.length > 0 && (
-                <p className="text-xs text-muted">{draftDisplayGenres.join(' · ')}</p>
-              )}
-
-              {draftDisplaySynopsis && (
-                <div className="space-y-0.5" data-testid="quick-sheet-synopsis">
-                  <p
-                    className={`${
-                      synopsisExpanded ? '' : 'line-clamp-2'
-                    } text-xs leading-relaxed text-muted`}
-                  >
-                    {draftDisplaySynopsis}
-                  </p>
-                  {draftShowSynopsisToggle && (
-                    <button
-                      type="button"
-                      onClick={() => setSynopsisExpanded((v) => !v)}
-                      aria-expanded={synopsisExpanded}
-                      data-testid="quick-sheet-synopsis-toggle"
-                      className="-my-2 inline-flex min-h-[44px] items-center text-[11px] font-medium text-muted underline underline-offset-2 hover:text-ink"
-                    >
-                      {synopsisExpanded ? 'Ler menos' : 'Ler mais'}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Status sem pré-seleção */}
-              <div>
-                <p className="mb-1.5 text-xs font-medium text-muted">{add.drawerStatusLabel}</p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {addFlowStatuses.map((statusId) => {
-                    const cfg = getStatusConfigForDomain(statusId, draftDomain);
-                    const active = draftItem.status === statusId;
-                    return (
-                      <button
-                        key={statusId}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setConfirmFillFullPages(false);
-                          setDraftItem((curr) => buildDraftWithStatus(curr, statusId));
-                        }}
-                        className={`min-h-[44px] rounded-[6px] border px-2 text-xs font-medium transition-colors ${
-                          active
-                            ? 'border-accent bg-accent text-accent-ink'
-                            : 'border-line bg-app text-muted hover:text-ink'
-                        }`}
-                      >
-                        {cfg.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Games (Jogando ou Zerado): chips compactos de Plataforma + Edição ao lado de Tipo de Conclusão */}
-              {draftLeanFields.showQuickGameMetaChips && (
-                <div
-                  className="space-y-2.5 border-t border-line pt-3"
-                  data-testid="quick-sheet-game-chips"
-                >
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-semibold text-ink">
-                      {draftItem.status === 'completed'
-                        ? 'Onde você jogou?'
-                        : 'Onde você está jogando?'}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {draftGamePlatformChips.map(({ label: plat, isOriginal }) => {
-                        const active = draftItem.platform === plat && !otherPlatformOpen;
-                        return (
-                          <button
-                            key={plat}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => {
-                              setOtherPlatformOpen(false);
-                              setCustomPlatformText('');
-                              setDraftItem((curr) => ({
-                                ...curr,
-                                platform: curr.platform === plat ? '' : plat,
-                              }));
-                            }}
-                            className={`inline-flex min-h-[44px] items-center gap-1 rounded-[6px] border px-2.5 text-xs font-medium transition-colors ${
-                              active
-                                ? 'border-accent bg-accent text-accent-ink'
-                                : isOriginal
-                                  ? 'border-muted bg-elevated font-semibold text-ink hover:border-ink'
-                                  : 'border-line bg-app text-muted hover:text-ink'
-                            }`}
-                          >
-                            <span>{plat}</span>
-                            {isOriginal && (
-                              <span className="rounded-[3px] border border-current/30 px-1 py-0.5 text-[9px] uppercase tracking-wide">
-                                Original
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        aria-pressed={otherPlatformOpen}
-                        onClick={() => setOtherPlatformOpen((v) => !v)}
-                        className={`min-h-[44px] rounded-[6px] border px-2.5 text-xs font-medium transition-colors ${
-                          otherPlatformOpen
-                            ? 'border-accent bg-accent text-accent-ink'
-                            : 'border-line bg-app text-muted hover:text-ink'
-                        }`}
-                      >
-                        Outra plataforma
-                      </button>
-                    </div>
-                  </div>
-
-                  {otherPlatformOpen && (
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        value={customPlatformText}
-                        onChange={(e) => {
-                          setCustomPlatformText(e.target.value);
-                          setDraftItem((curr) => ({ ...curr, platform: e.target.value.trim() }));
-                        }}
-                        placeholder="Digite ou escolha a plataforma..."
-                        aria-label="Outra plataforma"
-                        className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                      />
-                      <div className="flex flex-wrap gap-1.5">
-                        {EXTENDED_GAME_PLATFORMS.filter(
-                          (p) => !draftGamePlatformChips.some((c) => c.label === p)
-                        ).map((plat) => (
-                          <button
-                            key={plat}
-                            type="button"
-                            onClick={() => {
-                              setCustomPlatformText(plat);
-                              setDraftItem((curr) => ({ ...curr, platform: plat }));
-                            }}
-                            className={`min-h-[44px] rounded-[6px] border px-2.5 text-xs ${
-                              draftItem.platform === plat
-                                ? 'border-accent bg-accent text-accent-ink'
-                                : 'border-line bg-app text-muted hover:text-ink'
-                            }`}
-                          >
-                            {plat}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 gap-2.5 pt-0.5 sm:grid-cols-2">
-                    <div className="space-y-1.5" data-testid="quick-sheet-game-edition">
-                      <p className="text-[11px] font-medium text-muted">Edição</p>
-                      <div className="flex flex-wrap gap-1">
-                        {draftGameEditionOptions.map((ed) => {
-                          const isSelected = normalizeGameEditionType(draftItem.editionType) === ed;
-                          return (
-                            <button
-                              key={ed}
-                              type="button"
-                              aria-pressed={isSelected}
-                              onClick={() =>
-                                setDraftItem((curr) => ({ ...curr, editionType: ed }))
-                              }
-                              className={`min-h-[44px] rounded-[6px] border px-2 text-xs font-medium transition-colors ${
-                                isSelected
-                                  ? 'border-accent bg-accent text-accent-ink'
-                                  : 'border-line bg-app text-muted hover:text-ink'
-                              }`}
-                            >
-                              {ed}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5" data-testid="quick-sheet-game-completion">
-                      <p className="text-[11px] font-medium text-muted">Tipo de conclusão</p>
-                      <div className="flex flex-wrap gap-1">
-                        {QUICK_GAME_COMPLETION_OPTIONS.map((opt) => {
-                          const active = draftItem.completionType === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() =>
-                                setDraftItem((curr) => ({
-                                  ...curr,
-                                  completionType:
-                                    curr.completionType === opt.value ? '' : opt.value,
-                                }))
-                              }
-                              className={`min-h-[44px] rounded-[6px] border px-2 text-xs font-medium transition-colors ${
-                                active
-                                  ? 'border-accent bg-accent text-accent-ink'
-                                  : 'border-line bg-app text-muted hover:text-ink'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {draftLeanFields.askGamePlatform && (
-                    <label className="block pt-0.5">
-                      <span className="mb-1 block text-[11px] font-medium text-muted">
-                        Origem / Loja (opcional)
-                      </span>
-                      <select
-                        value={draftItem.storeOrLauncher || ''}
-                        onChange={(e) =>
-                          setDraftItem((curr) => ({ ...curr, storeOrLauncher: e.target.value }))
-                        }
-                        className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                      >
-                        <option value="">Não informar</option>
-                        {GAME_STORES_LAUNCHERS.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </div>
-              )}
-
-              {/* Leitura ("Lendo"): pergunta página atual */}
-              {draftLeanFields.askCurrentPage && (
-                <label className="block border-t border-line pt-3">
-                  <span className="mb-1.5 block text-xs font-semibold text-ink">
-                    Página atual
-                    {Number(draftItem.totalPages) > 0 ? ` (de ${draftItem.totalPages})` : ''}
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={draftItem.pagesRead ?? 0}
-                    onChange={(e) =>
-                      setDraftItem((curr) => ({
-                        ...curr,
-                        pagesRead: Math.max(0, Number(e.target.value) || 0),
-                      }))
-                    }
-                    className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-sm tabular-nums text-ink focus:border-accent focus:outline-none"
-                  />
-                </label>
-              )}
-
-              {/* Concluído / Lido / Zerado / Ouvido: 5 estrelas com meia estrela + botão discreto "Avaliar por 5 critérios" */}
-              {draftLeanFields.askStarRating && (
-                <div className="space-y-3 border-t border-line pt-3">
-                  <StarRatingPicker
-                    domain={draftDomain}
-                    rating={draftItem.rating}
-                    ratingSource={draftItem.ratingSource}
-                    reviewCriteria={draftItem.reviewCriteria}
-                    reviewCriteria5={draftItem.reviewCriteria5}
-                    ratingManualOverride={draftItem.ratingManualOverride}
-                    lifeWork={draftItem.lifeWork}
-                    gameRating11={draftItem.gameRating11}
-                    compact
-                    onChange={(patch) =>
-                      setDraftItem((curr) => ({
-                        ...curr,
-                        ...patch,
-                        verdict:
-                          patch.rating !== null && patch.rating !== undefined
-                            ? getVerdictForScore(patch.rating)
-                            : null,
-                      }))
-                    }
-                  />
-
-                  {draftLeanFields.showConfirmFullPages &&
-                    Number(draftItem.totalPages) > 0 &&
-                    Number(draftItem.pagesRead || 0) < Number(draftItem.totalPages) && (
-                      <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-xs text-muted">
-                        <input
-                          type="checkbox"
-                          checked={confirmFillFullPages}
-                          onChange={(e) => setConfirmFillFullPages(e.target.checked)}
-                          className="h-4 w-4 shrink-0 accent-[var(--accent-color)]"
-                        />
-                        <span>
-                          Confirmar páginas lidas ({draftItem.totalPages} págs)
-                        </span>
-                      </label>
-                    )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex shrink-0 gap-2 border-t border-line bg-card px-5 py-3">
-              <button
-                type="button"
-                onClick={() => {
-                  enrichAbortRef.current?.abort();
-                  setDraftItem(null);
-                  setShowDraftTypePicker(false);
-                  setSynopsisExpanded(false);
-                  setOtherPlatformOpen(false);
-                  setCustomPlatformText('');
-                  setConfirmFillFullPages(false);
-                }}
-                className="min-h-[44px] flex-1 rounded-[6px] border border-line bg-app text-xs font-medium text-muted hover:text-ink"
-              >
-                {add.drawerCancelLabel}
-              </button>
-              <button
-                type="button"
-                disabled={!draftItem.status}
-                onClick={handleSaveDraft}
-                className="min-h-[44px] flex-1 rounded-[6px] bg-accent text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-40"
-              >
-                {draftItem.status ? draftVocab.addButtonLabel : 'Escolha um status'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Cadastro Manual */}
-      {manualOpen && manualDraft && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
-          onClick={() => setManualOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={add.manualModalTitle}
-        >
-          <form
-            onSubmit={handleSaveManual}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-[8px] border border-line bg-card p-5 space-y-3.5 sm:rounded-[8px] no-scrollbar"
-          >
-            <div className="flex items-center justify-between border-b border-line pb-2.5">
-              <h2 className="text-sm font-semibold text-ink">
-                {add.manualModalTitle} · {manualDomainMeta.tabLabel || manualDomainMeta.shortLabel}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setManualOpen(false)}
-                aria-label="Fechar cadastro manual"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[4px] text-muted hover:text-ink"
-              >
-                <X className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </div>
-
-            {(manualDomain === 'reading' || manualDomain === 'cinema') && (
-              <WorkTypeSelector
-                domain={manualDomain}
-                label={manualVocab.workTypeLabel}
-                value={manualDraft.workType}
-                onChange={(nextType) =>
-                  setManualDraft((curr) => ({ ...curr, workType: nextType }))
-                }
-              />
-            )}
-
-            {manualDomain === 'music' && (
-              <div>
-                <p className="mb-1.5 text-xs font-medium text-muted">Tipo *</p>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[
-                    { id: 'album', label: 'Álbum', workType: 'album', releaseFormat: 'Álbum de Estúdio' },
-                    { id: 'ep', label: 'EP', workType: 'ep_single', releaseFormat: 'EP' },
-                    { id: 'single', label: 'Single', workType: 'ep_single', releaseFormat: 'Single' },
-                    { id: 'live', label: 'Ao Vivo', workType: 'live_show', releaseFormat: 'Ao Vivo' },
-                  ].map((opt) => {
-                    const active =
-                      (manualDraft.releaseFormat || MUSIC_RELEASE_FORMATS[0]) === opt.releaseFormat ||
-                      (opt.id === 'album' && !manualDraft.releaseFormat);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          setManualDraft((curr) => ({
-                            ...curr,
-                            workType: opt.workType,
-                            releaseFormat: opt.releaseFormat,
-                          }))
-                        }
-                        className={`min-h-[44px] rounded-[4px] border px-2 text-xs font-medium transition-colors ${
-                          active
-                            ? 'border-accent bg-accent/15 text-ink'
-                            : 'border-line bg-app text-muted hover:text-ink'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-muted">
-                {add.manualTitleLabel} *
-              </span>
-              <input
-                type="text"
-                required
-                value={manualDraft.title}
-                onChange={(e) =>
-                  setManualDraft((curr) => ({ ...curr, title: e.target.value }))
-                }
-                placeholder={manualVocab.manualTitlePlaceholder}
-                className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-              />
-            </label>
-
-            {manualDomain !== 'cinema' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">
-                    {manualDomain === 'reading'
-                      ? 'Autor(es)'
-                      : manualDomain === 'games'
-                        ? 'Desenvolvedor'
-                        : 'Artista / Banda'}
-                  </span>
-                  <input
-                    type="text"
-                    value={manualDraft.director || manualDraft.creator || ''}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({
-                        ...curr,
-                        director: e.target.value,
-                        creator: e.target.value,
-                        author: e.target.value,
-                      }))
-                    }
-                    placeholder={
-                      manualDomain === 'reading'
-                        ? 'Ex.: Machado de Assis, Maria Silva'
-                        : manualDomain === 'games'
-                          ? 'Ex.: FromSoftware'
-                          : 'Ex.: Iron Maiden'
-                    }
-                    className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">
-                    {add.manualYearLabel}
-                  </span>
-                  <input
-                    type="number"
-                    min="1500"
-                    max="2099"
-                    value={manualDraft.releaseYear || ''}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({
-                        ...curr,
-                        releaseYear: e.target.value ? Number(e.target.value) : null,
-                      }))
-                    }
-                    className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                  />
-                </label>
-              </div>
-            )}
-
-            {manualDomain === 'cinema' && (
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-muted">
-                  {add.manualYearLabel}
-                </span>
-                <input
-                  type="number"
-                  min="1888"
-                  max="2099"
-                  value={manualDraft.releaseYear || ''}
-                  onChange={(e) =>
-                    setManualDraft((curr) => ({
-                      ...curr,
-                      releaseYear: e.target.value ? Number(e.target.value) : null,
-                    }))
-                  }
-                  className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                />
-              </label>
-            )}
-
-            {manualDomain === 'reading' && (
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">Formato</span>
-                  <select
-                    value={manualDraft.bookFormat || BOOK_FORMATS[0]}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({ ...curr, bookFormat: e.target.value }))
-                    }
-                    className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                  >
-                    {BOOK_FORMATS.map((fmt) => (
-                      <option key={fmt} value={fmt}>
-                        {fmt}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">Páginas</span>
-                  <input
-                    type="number"
-                    min="1"
-                    value={manualDraft.totalPages || ''}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({
-                        ...curr,
-                        totalPages: e.target.value ? Number(e.target.value) : null,
-                      }))
-                    }
-                    placeholder="Opcional"
-                    className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                  />
-                </label>
-              </div>
-            )}
-
-            {manualDomain === 'games' && (
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-muted">
-                  Plataforma
-                </span>
-                <select
-                  value={manualDraft.platform || ''}
-                  onChange={(e) =>
-                    setManualDraft((curr) => ({ ...curr, platform: e.target.value }))
-                  }
-                  className="min-h-[44px] w-full rounded-[4px] border border-line bg-app px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                >
-                  <option value="">{GAME_PLATFORM_UNSET_LABEL}</option>
-                  {EXTENDED_GAME_PLATFORMS.map((plat) => (
-                    <option key={plat} value={plat}>
-                      {plat}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            {/* Capa (enviar arquivo da galeria/câmera OU colar URL) */}
-            <div className="space-y-2 rounded-[6px] border border-line bg-app p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted">Capa (opcional)</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setManualCoverMode('upload')}
-                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium ${
-                      manualCoverMode === 'upload'
-                        ? 'border-accent bg-accent/15 text-ink'
-                        : 'border-line bg-card text-muted'
-                    }`}
-                  >
-                    <Upload className="h-3 w-3" strokeWidth={1.5} />
-                    <span>Enviar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManualCoverMode('url')}
-                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border px-2 text-[11px] font-medium ${
-                      manualCoverMode === 'url'
-                        ? 'border-accent bg-accent/15 text-ink'
-                        : 'border-line bg-card text-muted'
-                    }`}
-                  >
-                    <Link2 className="h-3 w-3" strokeWidth={1.5} />
-                    <span>Colar URL</span>
-                  </button>
-                </div>
-              </div>
-
-              {manualCoverMode === 'upload' ? (
-                <div className="flex items-center gap-2.5">
-                  {manualDraft.manualCoverDataUrl && (
-                    <img
-                      src={manualDraft.manualCoverDataUrl}
-                      alt="Prévia da capa enviada"
-                      className={`w-12 shrink-0 rounded-[4px] object-cover border border-line ${
-                        manualDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'
-                      }`}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-line bg-card px-3 text-xs font-medium text-ink hover:border-accent">
-                      <Upload className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                      <span>
-                        {manualCoverBusy
-                          ? 'Comprimindo...'
-                          : manualDraft.manualCoverDataUrl
-                            ? 'Trocar imagem'
-                            : 'Escolher da galeria / câmera'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="sr-only"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) handleManualCoverFile(file);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                    {manualDraft.manualCoverDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setManualDraft((curr) => ({
-                            ...curr,
-                            coverUrl: '',
-                            manualCoverDataUrl: '',
-                          }))
-                        }
-                        className="ml-2 text-[11px] text-muted underline underline-offset-2 hover:text-ink"
-                      >
-                        Remover
-                      </button>
-                    )}
-                    {manualCoverError && (
-                      <p className="text-[11px] text-rose-400">{manualCoverError}</p>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <input
-                  type="url"
-                  value={manualDraft.manualCoverDataUrl ? '' : manualDraft.coverUrl || ''}
-                  onChange={(e) =>
-                    setManualDraft((curr) => ({
-                      ...curr,
-                      coverUrl: e.target.value,
-                      manualCoverDataUrl: '',
-                    }))
-                  }
-                  placeholder="https://..."
-                  aria-label="URL da capa"
-                  className="min-h-[44px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                />
-              )}
-            </div>
-
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted">{add.drawerStatusLabel}</p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {addFlowStatuses.map((statusId) => {
-                  const cfg = getStatusConfigForDomain(statusId, manualDomain);
-                  const active = manualDraft.status === statusId;
-                  return (
-                    <button
-                      key={statusId}
-                      type="button"
-                      onClick={() =>
-                        setManualDraft((curr) => buildDraftWithStatus(curr, statusId))
-                      }
-                      className={`min-h-[44px] rounded-[4px] border px-2 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-accent bg-accent/15 text-ink'
-                          : 'border-line bg-app text-muted hover:text-ink'
-                      }`}
-                    >
-                      {cfg.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setManualMoreDetailsOpen((v) => !v)}
-              aria-expanded={manualMoreDetailsOpen}
-              className="flex min-h-[44px] w-full items-center justify-between rounded-[4px] border border-line bg-app px-3 text-xs font-medium text-muted hover:border-accent hover:text-ink"
-            >
-              <span>Mais detalhes (opcional)</span>
-              {manualMoreDetailsOpen ? (
-                <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.5} />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} />
-              )}
-            </button>
-
-            {manualMoreDetailsOpen && (
-              <div className="space-y-3 rounded-[6px] border border-line bg-app p-3">
-                {manualDomain === 'reading' && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-medium text-muted">
-                          Saga / Série
-                        </span>
-                        <input
-                          type="text"
-                          value={manualDraft.franchiseName || ''}
-                          onChange={(e) =>
-                            setManualDraft((curr) => ({ ...curr, franchiseName: e.target.value }))
-                          }
-                          placeholder="Ex.: Crônicas do Sul"
-                          className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-medium text-muted">Volume</span>
-                        <input
-                          type="text"
-                          value={manualDraft.seriesVolume || ''}
-                          onChange={(e) =>
-                            setManualDraft((curr) => ({ ...curr, seriesVolume: e.target.value }))
-                          }
-                          placeholder="Ex.: 1 ou Livro I"
-                          className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        ISBN (opcional)
-                      </span>
-                      <input
-                        type="text"
-                        value={manualDraft.isbnOrDoi || ''}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({ ...curr, isbnOrDoi: e.target.value }))
-                        }
-                        placeholder="Se possuir"
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        Link da obra (Amazon, Wattpad, site do autor)
-                      </span>
-                      <input
-                        type="url"
-                        value={manualDraft.workUrl || ''}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({ ...curr, workUrl: e.target.value }))
-                        }
-                        placeholder="https://..."
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        Título Original
-                      </span>
-                      <input
-                        type="text"
-                        value={manualDraft.originalTitle || ''}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({ ...curr, originalTitle: e.target.value }))
-                        }
-                        placeholder="Opcional"
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
-                  </>
-                )}
-
-                {manualDomain === 'games' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        Tipo de Edição
-                      </span>
-                      <select
-                        value={manualDraft.editionType || GAME_EDITION_TYPES[0]}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({ ...curr, editionType: e.target.value }))
-                        }
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                      >
-                        {GAME_EDITION_TYPES.map((ed) => (
-                          <option key={ed} value={ed}>
-                            {ed}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        Origem / Loja
-                      </span>
-                      <select
-                        value={manualDraft.storeOrLauncher || ''}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({
-                            ...curr,
-                            storeOrLauncher: e.target.value,
-                          }))
-                        }
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                      >
-                        <option value="">A definir</option>
-                        {GAME_STORES_LAUNCHERS.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block col-span-2">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        Tipo de conclusão
-                      </span>
-                      <select
-                        value={manualDraft.completionType || GAME_COMPLETION_TYPES[0]}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({
-                            ...curr,
-                            completionType: e.target.value,
-                          }))
-                        }
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                      >
-                        {GAME_COMPLETION_TYPES.map((ct) => (
-                          <option key={ct} value={ct}>
-                            {ct}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                )}
-
-                {manualDomain === 'music' && (
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-medium text-muted">Subgênero</span>
-                    <input
-                      type="text"
-                      value={manualDraft.subgenre || ''}
-                      onChange={(e) =>
-                        setManualDraft((curr) => ({ ...curr, subgenre: e.target.value }))
-                      }
-                      placeholder="MPB, Heavy Metal..."
-                      className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                    />
-                  </label>
-                )}
-
-                {manualDomain === 'cinema' && (
-                  <>
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-muted">
-                        {manualVocab.creatorLabel}
-                      </span>
-                      <input
-                        type="text"
-                        value={manualDraft.director || manualDraft.creator || ''}
-                        onChange={(e) =>
-                          setManualDraft((curr) => ({
-                            ...curr,
-                            director: e.target.value,
-                            creator: e.target.value,
-                          }))
-                        }
-                        placeholder="Opcional"
-                        className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
-                      />
-                    </label>
-                    {manualDraft.workType === 'movie' ? (
-                      <label className="block">
-                        <span className="mb-1 block text-xs font-medium text-muted">
-                          {add.manualDurationLabel}
-                        </span>
-                        <input
-                          type="number"
-                          min="1"
-                          max="1200"
-                          value={manualDraft.durationMinutes || ''}
-                          onChange={(e) =>
-                            setManualDraft((curr) => ({
-                              ...curr,
-                              durationMinutes: e.target.value ? Number(e.target.value) : null,
-                            }))
-                          }
-                          placeholder="Ex: 148"
-                          className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                        />
-                      </label>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <label className="block">
-                          <span className="mb-1 block text-xs font-medium text-muted">
-                            Temporadas
-                          </span>
-                          <input
-                            type="number"
-                            min="1"
-                            value={manualDraft.totalSeasons || 1}
-                            onChange={(e) =>
-                              setManualDraft((curr) => ({
-                                ...curr,
-                                totalSeasons: Math.max(1, Number(e.target.value) || 1),
-                              }))
-                            }
-                            className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="mb-1 block text-xs font-medium text-muted">
-                            Total de episódios
-                          </span>
-                          <input
-                            type="number"
-                            min="1"
-                            value={manualDraft.totalEpisodes || ''}
-                            onChange={(e) =>
-                              setManualDraft((curr) => ({
-                                ...curr,
-                                totalEpisodes: e.target.value ? Number(e.target.value) : null,
-                              }))
-                            }
-                            className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
-                          />
-                        </label>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">
-                    Sinopse (opcional)
-                  </span>
-                  <textarea
-                    rows={3}
-                    value={manualDraft.synopsis || ''}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({ ...curr, synopsis: e.target.value }))
-                    }
-                    placeholder="Breve descrição da obra..."
-                    className="w-full rounded-[4px] border border-line bg-card p-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-muted">
-                    {add.manualGenresLabel}
-                  </span>
-                  <input
-                    type="text"
-                    value={manualDraft.genresText || ''}
-                    onChange={(e) =>
-                      setManualDraft((curr) => ({ ...curr, genresText: e.target.value }))
-                    }
-                    placeholder={manualVocab.manualGenresPlaceholder}
-                    className="min-h-[40px] w-full rounded-[4px] border border-line bg-card px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                  />
-                </label>
-
-                {manualDomain === 'cinema' && (
-                  <div className="flex flex-wrap gap-1">
-                    {GENRE_OPTIONS.slice(0, 6).map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() =>
-                          setManualDraft((curr) => {
-                            const current = String(curr.genresText || '')
-                              .split(',')
-                              .map((x) => x.trim())
-                              .filter(Boolean);
-                            if (current.includes(g)) return curr;
-                            return {
-                              ...curr,
-                              genresText: [...current, g].slice(0, 3).join(', '),
-                            };
-                          })
-                        }
-                        className="rounded-[3px] border border-line bg-card px-2 py-1 text-[10px] text-muted hover:border-accent hover:text-ink"
-                      >
-                        + {g}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex gap-2 border-t border-line pt-3">
-              <button
-                type="button"
-                onClick={() => setManualOpen(false)}
-                className="min-h-[44px] flex-1 rounded-[4px] border border-line bg-app text-xs font-medium text-muted"
-              >
-                {add.drawerCancelLabel}
-              </button>
-              <button
-                type="submit"
-                className="min-h-[44px] flex-1 rounded-[4px] bg-accent text-xs font-semibold text-accent-ink hover:opacity-90"
-              >
-                {manualVocab.addButtonLabel}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+        {manualOpen && manualDraft && (
+          <ManualCatalogSheet
+            isOpen={manualOpen}
+            manualDraft={manualDraft}
+            effectiveDomain={effectiveDomain}
+            onClose={() => setManualOpen(false)}
+            onSave={handleSaveManual}
+            onPatchManual={setManualDraft}
+            manualCoverMode={manualCoverMode}
+            setManualCoverMode={setManualCoverMode}
+            manualCoverBusy={manualCoverBusy}
+            manualCoverError={manualCoverError}
+            onManualCoverFile={handleManualCoverFile}
+            isbnInput={isbnInput}
+            setIsbnInput={(val) => {
+              setIsbnInput(val);
+              if (isbnFeedback) setIsbnFeedback(null);
+            }}
+            isbnLoading={isbnLoading}
+            isbnFeedback={isbnFeedback}
+            onIsbnLookup={handleIsbnLookup}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

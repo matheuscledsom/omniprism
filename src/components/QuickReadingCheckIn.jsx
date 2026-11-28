@@ -6,6 +6,7 @@ import {
   isEpisodicWork,
 } from '../utils/backlogHelpers';
 import { formatShortPtBrDate } from '../utils/readingCheckIn';
+import { NativeStepper } from './native/NativeStepper';
 
 export function QuickReadingCheckIn({
   items = [],
@@ -239,23 +240,22 @@ export function QuickReadingCheckIn({
           </button>
         )}
 
-        <div className="flex min-w-[140px] flex-1 items-center gap-1.5">
-          <input
-            type="number"
-            min="1"
-            max="1200"
-            inputMode="numeric"
-            value={customMinutes}
-            onChange={(e) => setCustomMinutes(e.target.value)}
-            placeholder="Minutos..."
-            aria-label="Minutos personalizados assistidos hoje"
-            className="min-h-[44px] w-full min-w-0 rounded-[4px] border border-line bg-app px-2.5 py-2 text-xs tabular-nums text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+        <div className="flex min-w-[200px] flex-1 items-center justify-end gap-1.5">
+          <NativeStepper
+            label="Minutos personalizados assistidos hoje"
+            value={Number(customMinutes) || 0}
+            min={0}
+            max={1200}
+            step={5}
+            largeStep={15}
+            formatValue={(v) => (v > 0 ? `${v} min` : '0 min')}
+            onChange={(val) => setCustomMinutes(val > 0 ? String(val) : '')}
           />
           <button
             type="button"
             disabled={!customMinutes || Number(customMinutes) <= 0}
             onClick={() => handleSubmitMinutes(customMinutes)}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[4px] bg-accent px-3 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-45"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[10px] bg-accent px-3 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-45"
           >
             Marcar
           </button>

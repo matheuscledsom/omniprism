@@ -311,14 +311,16 @@ describe('OMNIPRISM v2.7.0 — Fase 1.2: Folha Rapida de Catalogacao compacta (G
 
   it('wiring de AddScreen exibe badge discreto de Extra, chips compactos de Games e sinopse 2 linhas com Ler mais', () => {
     const addSrc = readSrc('src/screens/AddScreen.jsx');
+    const quickSheetSrc = readSrc('src/components/catalog/QuickCatalogSheet.jsx');
+    const gamesQuickSrc = readSrc('src/components/catalog/GamesQuickFields.jsx');
     assert.match(addSrc, /data-testid="cinema-extra-badge"/);
-    assert.match(addSrc, /data-testid="quick-sheet-synopsis-toggle"/);
-    assert.match(addSrc, /Ler mais/);
-    assert.match(addSrc, /Ler menos/);
-    assert.match(addSrc, /data-testid="quick-sheet-game-chips"/);
-    assert.match(addSrc, /data-testid="quick-sheet-game-edition"/);
-    assert.match(addSrc, /data-testid="quick-sheet-game-completion"/);
-    assert.match(addSrc, /buildQuickGamePlatformOptions/);
+    assert.match(quickSheetSrc, /data-testid="quick-sheet-synopsis-toggle"/);
+    assert.match(quickSheetSrc, /Ler mais/);
+    assert.match(quickSheetSrc, /Ler menos/);
+    assert.match(gamesQuickSrc, /data-testid="quick-sheet-game-chips"/);
+    assert.match(gamesQuickSrc, /data-testid="quick-sheet-game-edition"/);
+    assert.match(gamesQuickSrc, /data-testid="quick-sheet-game-completion"/);
+    assert.match(gamesQuickSrc, /buildQuickGamePlatformOptions/);
     assert.match(addSrc, /hasRealPosterUrl/);
   });
 });

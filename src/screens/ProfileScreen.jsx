@@ -34,6 +34,8 @@ import {
   AVATAR_EMBLEM_COMPONENTS,
   ProfileEditModal,
 } from '../components/ProfileEditModal';
+import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeSkeleton } from '../components/native/NativeSkeleton';
 
 const AiProvidersPanel = lazy(() =>
   import('../components/AiProvidersPanel').then((m) => ({ default: m.AiProvidersPanel }))
@@ -70,6 +72,7 @@ import {
 import { APP_BUILD_LABEL, CODICE_RELEASE } from '../config/versioning';
 import { useToast } from '../context/ToastContext';
 import { useAiConfig } from '../hooks/useAiConfig';
+import { hapticTap } from '../lib/haptics';
 import {
   buildProfilePersonalFeed,
   computeCollectorMilestones,
@@ -158,6 +161,9 @@ export function ProfileScreen({
   pwaRemoteVersion = '',
   onCheckPwaUpdate,
   onApplyPwaUpdate,
+  requestedSettingsTab = null,
+  onConsumeRequestedSettingsTab = null,
+  onOpenNativeGallery = null,
 }) {
   const { showToast } = useToast();
   const { ui, cardFields } = domainConfig;
@@ -194,6 +200,13 @@ export function ProfileScreen({
       setSystemDrawerOpen(true);
     }
   }, [pwaCheckState]);
+
+  useEffect(() => {
+    if (!requestedSettingsTab) return;
+    setSettingsInitialTab(requestedSettingsTab);
+    setSettingsOpen(true);
+    onConsumeRequestedSettingsTab?.();
+  }, [requestedSettingsTab, onConsumeRequestedSettingsTab]);
 
   // Estado da edição inline suave do Hero de Identidade
   const [inlineEditing, setInlineEditing] = useState(false);
@@ -902,10 +915,11 @@ export function ProfileScreen({
                     type="button"
                     data-testid={`world-progress-card-${dom.domainId}`}
                     onClick={() => {
+                      hapticTap();
                       onSelectDomain?.(dom.domainId);
                       setFavoritesDomain(dom.domainId);
                     }}
-                    className={`flex min-h-[44px] flex-col justify-between gap-2.5 rounded-[6px] border p-3.5 text-left transition-colors ${
+                    className={`flex min-h-[44px] flex-col justify-between gap-2.5 rounded-[12px] border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       isActive
                         ? 'border-ink/40 bg-elevated'
                         : 'border-line bg-card hover:border-muted'
@@ -999,11 +1013,12 @@ export function ProfileScreen({
                     role="tab"
                     aria-selected={isFavTabActive}
                     onClick={() => {
+                      hapticTap();
                       setFavoritesDomain(dom.id);
                       setPickerSlot(null);
                       setPickerQuery('');
                     }}
-                    className={`min-h-[44px] rounded-[6px] border px-2 text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] rounded-[10px] border px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       isFavTabActive
                         ? 'border-accent bg-accent text-accent-ink'
                         : 'border-line bg-card text-muted hover:text-ink'
@@ -1644,9 +1659,13 @@ export function ProfileScreen({
         {resolvedActiveTab === 'shelf' && (
           <div className="px-4 sm:px-6 pt-4">
             {backlogItems.length === 0 ? (
-              <p className="border-y border-line py-6 text-xs text-muted">
-                Nenhuma obra catalogada no catálogo ainda.
-              </p>
+              <div className="rounded-[12px] border border-line bg-card">
+                <NativeEmptyState
+                  icon={Layers}
+                  title="Nenhuma obra catalogada ainda"
+                  description="Catalogue obras em Cinema, Leitura, Games ou Música para vê-las aqui."
+                />
+              </div>
             ) : (
               <div className="space-y-3">
                 <div className="divide-y divide-line border-y border-line">
@@ -1713,7 +1732,13 @@ export function ProfileScreen({
 
         {/* ABA 3: INSÍGNIAS & PASSAPORTE */}
         {resolvedActiveTab === 'badges' && (
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              <div className="px-4 sm:px-6 pt-4">
+                <NativeSkeleton variant="row" count={3} />
+              </div>
+            }
+          >
             <div className="px-4 sm:px-6 pt-4 space-y-4">
               <ReaderPassportWidget
                 items={items}
@@ -1782,9 +1807,12 @@ export function ProfileScreen({
         <button
           type="button"
           data-testid="profile-system-drawer-toggle"
-          onClick={() => setSystemDrawerOpen((v) => !v)}
+          onClick={() => {
+            hapticTap();
+            setSystemDrawerOpen((v) => !v);
+          }}
           aria-expanded={systemDrawerOpen}
-          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[6px] border border-line bg-card px-3.5 py-2.5 text-left transition-colors hover:border-muted"
+          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[12px] border border-line bg-card px-3.5 py-2.5 text-left transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <div className="min-w-0">
             <p className="flex items-center gap-2 text-xs font-semibold text-ink">
@@ -1806,7 +1834,7 @@ export function ProfileScreen({
         </button>
 
         {systemDrawerOpen && (
-          <div className="divide-y divide-line rounded-[6px] border border-line bg-card">
+          <div className="overflow-hidden divide-y divide-line rounded-[12px] border border-line bg-card">
             <button
               type="button"
               data-testid="profile-open-settings-btn"
@@ -1976,6 +2004,7 @@ export function ProfileScreen({
             onOpenImportCatalog={onOpenImportCatalog}
             onOpenShortcuts={onOpenShortcuts}
             onOpenAboutCredits={onOpenAboutCredits}
+            onOpenNativeGallery={onOpenNativeGallery}
             aiPanelSlot={
               <Suspense fallback={null}>
                 <AiProvidersPanel

@@ -25,6 +25,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { domainConfig } from '../config/domainConfig';
 import { OmniLogo } from './OmniLogo';
+import { NativeStepper } from './native/NativeStepper';
 import {
   CRITERION_OPTIONS,
   getOrderedGenreGroups,
@@ -315,20 +316,21 @@ export function OnboardingFlow({
                   />
                 </label>
 
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-medium text-muted">
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-card px-3.5 py-2.5">
+                  <span className="text-xs font-medium text-muted">
                     Idade (opcional)
                   </span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="120"
-                    value={age}
-                    onChange={(e) => setAge(e.target.value)}
-                    placeholder="Ex: 24"
-                    className="w-full rounded-2xl border border-line bg-card px-3.5 py-3 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                  <NativeStepper
+                    label="Idade"
+                    value={Number(age) || 0}
+                    min={0}
+                    max={120}
+                    step={1}
+                    largeStep={5}
+                    formatValue={(v) => (v > 0 ? String(v) : '—')}
+                    onChange={(nextVal) => setAge(nextVal > 0 ? String(nextVal) : '')}
                   />
-                </label>
+                </div>
               </div>
 
               <div className="rounded-2xl border border-dashed border-line bg-card p-3.5">

@@ -68,7 +68,21 @@ THEME_MODES.forEach((mode) => {
   });
 });
 
-// 3. Valida cores livres extremas (input type="color") em cada modo base (18 combinações)
+// 3. Valida as 4 paletas calibradas dos mundos (Cinema, Leitura, Games, Música) nos 3 modos
+const DOMAIN_WORLD_TINTS = [
+  ['cinema', '#D97706'],
+  ['reading', '#059669'],
+  ['games', '#7C3AED'],
+  ['music', '#BE123C'],
+];
+THEME_MODES.forEach((mode) => {
+  DOMAIN_WORLD_TINTS.forEach(([domainId, tintHex]) => {
+    const built = buildHarmonizedThemeVars(mode.id, tintHex);
+    checkThemeEntry(`Mundo:${mode.id}:${domainId}`, built.vars, built.accentColor);
+  });
+});
+
+// 4. Valida cores livres extremas (input type="color") em cada modo base (18 combinações)
 const FREE_CUSTOM_SAMPLES = [
   '#FF0055',
   '#00FFCC',

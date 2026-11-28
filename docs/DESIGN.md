@@ -60,3 +60,15 @@ Este documento define as diretrizes visuais oficiais do OMNIPRISM a partir da v2
 ### Feedback e Reversibilidade
 - Toda ação rápida de progresso (`+1 ep`, `+10 págs`, `+1 cap`, `+30 min`, `+1h`, `+1 escuta`) e operação em lote oferece **Desfazer** imediato via toast discreto.
 - Atualizações do PWA usam aviso sutil não-bloqueante (`"Nova versão disponível"` + botão `"Atualizar"`).
+
+---
+
+## 3. Coexistência com a Fundação Nativa (v2.8.0 — Fase 3)
+
+A partir da v2.8.0, o OMNIPRISM introduz uma **camada de fundação nativa** (`src/design/native-tokens.css` e `src/components/native/`) descrita em detalhes em [docs/NATIVE_UI.md](./NATIVE_UI.md).
+
+- **Coexistência rigorosa:** os tokens e raios legados (`--radius-card: 6px`, `--radius-sheet: 14px`) em `src/design/tokens.css` continuam ativos e válidos para todas as telas legadas. Os novos tokens nativos (`--native-*`, raios `8 / 12 / 16 / 20 px`, divisores `0,5 px`, escala tipográfica em `rem`) aplicam-se exclusivamente aos novos primitivos em `src/components/native/` e ao shell nativo controlado pela flag `nativeShell`.
+- **Auditoria de fontes (zero Google Fonts externos):** as 9 famílias externas do Google Fonts que eram carregadas no `index.html` (`Crimson Pro`, `EB Garamond`, `IBM Plex Mono`, `JetBrains Mono`, `Libre Baskerville`, `Lora`, `Merriweather`, `Plus Jakarta Sans`, `Space Grotesk`) foram auditadas e removidas por não serem utilizadas no fluxo padrão e quebrarem o funcionamento offline. A interface nativa adota a pilha de sistema (`-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Roboto", sans-serif`), preservando `Newsreader Variable` (self-hosted latino com `font-display: swap`) apenas para títulos de obra e `Source Sans 3 Variable` (self-hosted latino) para retrocompatibilidade das telas legadas offline no PWA.
+- **Materiais:** translucidez (`backdrop-filter`) é restrita exclusivamente à barra de abas e aos cabeçalhos fixos (`.native-chrome-header` / `.native-chrome-tabbar`), sempre com fallback sólido e desligamento automático em `prefers-reduced-transparency: reduce` e `forced-colors: active`.
+- **Motor OKLCH preservado:** todos os tokens nativos derivam dos 3 modos de superfície (`dark`, `white`, `sepia`), das cores de ambiente e das paletas calibradas dos 4 mundos (Cinema, Leitura, Games, Música), validados em WCAG 2.2 AA.
+

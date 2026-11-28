@@ -1,14 +1,13 @@
 import {
-  ArrowDown,
-  ArrowUp,
+  Bookmark,
   Check,
   CheckSquare,
   Command,
   Copy,
   Dices,
   Disc3,
+  ExternalLink,
   FolderPlus,
-  GitMerge,
   LayoutGrid,
   LayoutList,
   Library,
@@ -32,18 +31,102 @@ import {
   useRef,
   useState,
 } from 'react';
-import { CollectionCreatorBar } from '../components/CollectionCreatorBar';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
-import { ResponsiveSheet } from '../components/ResponsiveSheet';
 import { StarRatingDisplay } from '../components/StarRatingPicker';
 import { StatusBadge } from '../components/StatusBadge';
 import { WorkCard } from '../components/WorkCard';
+import { NativeContextMenu } from '../components/native/NativeContextMenu';
+import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeLargeTitleHeader } from '../components/native/NativeLargeTitleHeader';
+import { NativePullToRefresh } from '../components/native/NativePullToRefresh';
+import { NativeSkeleton } from '../components/native/NativeSkeleton';
+import { NativeSwipeActions } from '../components/native/NativeSwipeActions';
+import {
+  OMNIPRISM_DOMAINS,
+  domainConfig,
+  getDomainMeta,
+  getDomainVocabulary,
+  getMediaTypesForDomain,
+  getStatusConfigForDomain,
+  getStatusListForDomain,
+  getWorkTypeLabel,
+  inferDomainFromWork,
+  normalizeDomainId,
+  normalizeWorkTypeForDomain,
+} from '../config/domainConfig';
+import {
+  getFeatureFlags,
+  subscribeFeatureFlags,
+} from '../config/featureFlags';
+import { isFlagEnabled } from '../config/flags';
+import { useToast } from '../context/ToastContext';
+import { buildEditionLinkPatch } from '../lib/bookEditions';
 import {
   CATALOG_PAGE_BATCH_SIZE,
   computeCatalogVisibleSlice,
 } from '../lib/catalogPagination';
+import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics';
+import {
+  createSavedView,
+  deleteSavedView,
+  loadSavedViews,
+  registerSavedViewCommands,
+  renameSavedView,
+  restoreSavedView,
+} from '../lib/savedViews';
+import { searchCinemaMedia } from '../services/cinemaApi';
+import {
+  detectCatalogDuplicates,
+  mergeDuplicateWorksManual,
+} from '../services/relationalDb';
+import {
+  formatCatalogCardFormatBadge,
+  formatFlexibleProgressMetric,
+  getDisplayTitles,
+  getHypeMeta,
+  getTodayLocalISO,
+  getWatchedMinutes,
+} from '../utils/backlogHelpers';
+import {
+  filterWorksByCollection,
+  sortWorksInCollection,
+} from '../utils/collections';
+import {
+  WORKER_ITEM_THRESHOLD,
+  queryLibraryIndex,
+} from '../workers/searchIndexClient';
 
+const CollectionManagerSheet = lazy(() =>
+  import('../components/list/CollectionManagerSheet').then((m) => ({
+    default: m.CollectionManagerSheet,
+  }))
+);
+const DuplicatesComparisonSheet = lazy(() =>
+  import('../components/list/DuplicatesComparisonSheet').then((m) => ({
+    default: m.DuplicatesComparisonSheet,
+  }))
+);
+const ListFilterSheet = lazy(() =>
+  import('../components/list/ListFilterSheet').then((m) => ({
+    default: m.ListFilterSheet,
+  }))
+);
+const SavedViewsSheet = lazy(() =>
+  import('../components/list/SavedViewsSheet').then((m) => ({
+    default: m.SavedViewsSheet,
+  }))
+);
+const SpineRenderer = lazy(() =>
+  import('../graphics/SpineRenderer').then((m) => ({
+    default: m.SpineRenderer,
+  }))
+);
+const WorkQuickContextSheet = lazy(() =>
+  import('../components/list/WorkQuickContextSheet').then((m) => ({
+    default: m.WorkQuickContextSheet,
+  }))
+);
 const EntitySheetModal = lazy(() =>
   import('../components/EntitySheetModal').then((m) => ({
     default: m.EntitySheetModal,
@@ -59,41 +142,6 @@ const OfflineBookPickerModal = lazy(() =>
     default: m.OfflineBookPickerModal,
   }))
 );
-import {
-  OMNIPRISM_DOMAINS,
-  domainConfig,
-  getDomainMeta,
-  getDomainVocabulary,
-  getMediaTypesForDomain,
-  getStatusConfigForDomain,
-  getStatusListForDomain,
-  getWorkTypeLabel,
-  inferDomainFromWork,
-  normalizeDomainId,
-  normalizeWorkTypeForDomain,
-} from '../config/domainConfig';
-import { isFlagEnabled } from '../config/flags';
-import { useToast } from '../context/ToastContext';
-import { SpineRenderer } from '../graphics/SpineRenderer';
-import { buildEditionLinkPatch } from '../lib/bookEditions';
-import { searchCinemaMedia } from '../services/cinemaApi';
-import {
-  detectCatalogDuplicates,
-  mergeDuplicateWorksManual,
-} from '../services/relationalDb';
-import {
-  formatCatalogCardFormatBadge,
-  formatFlexibleProgressMetric,
-  getDisplayTitles,
-  getHypeMeta,
-  getWatchedMinutes,
-} from '../utils/backlogHelpers';
-import {
-  buildCollectionMosaicCoverDataUri,
-  filterWorksByCollection,
-  sortWorksInCollection,
-} from '../utils/collections';
-import { WORKER_ITEM_THRESHOLD, queryLibraryIndex } from '../workers/searchIndexClient';
 
 const VIEW_MODE_STORAGE_KEY = 'cine_codice_list_view_mode_v1';
 const TITLE_MODE_STORAGE_KEY = 'cine_codice_list_title_mode_v1';
@@ -152,19 +200,33 @@ export function ListScreen({
   onSelectItem,
   onOpenCommandPalette,
   onNavigateAdd,
+  onSyncNow,
+  isSyncing = false,
   requestedCollectionId = null,
   onConsumeRequestedCollection,
   requestedCreatorQuery = '',
   onConsumeRequestedCreatorQuery,
+  requestedSavedView = null,
+  onConsumeRequestedSavedView,
   tmdbKey = '',
   onAddItem,
 }) {
   const { showToast } = useToast();
-  const [selectedDomain, setSelectedDomain] = useState(() => normalizeDomainId(activeDomain));
+  const [featureFlags, setFeatureFlags] = useState(() => getFeatureFlags());
+  useEffect(() => subscribeFeatureFlags(setFeatureFlags), []);
+
+  const swipeActionsEnabled = Boolean(featureFlags.swipeActions);
+  const contextMenuEnabled = Boolean(featureFlags.contextMenu);
+  const savedViewsEnabled = Boolean(featureFlags.savedViews);
+
+  const [selectedDomain, setSelectedDomain] = useState(() =>
+    normalizeDomainId(activeDomain)
+  );
   useEffect(() => {
     setSelectedDomain(normalizeDomainId(activeDomain));
     setSelectedWorkType('all');
   }, [activeDomain]);
+
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [batchColTarget, setBatchColTarget] = useState('');
@@ -178,11 +240,15 @@ export function ListScreen({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
   const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
+  const [savedViewsSheetOpen, setSavedViewsSheetOpen] = useState(false);
+  const [contextTargetWork, setContextTargetWork] = useState(null);
   const [chosenPrimaryByGroup, setChosenPrimaryByGroup] = useState({});
   const [rouletteOpen, setRouletteOpen] = useState(false);
   const [activeEntity, setActiveEntity] = useState(null);
   const [localQuery, setLocalQuery] = useState('');
   const [creatorFilterBanner, setCreatorFilterBanner] = useState('');
+  const [savedViews, setSavedViews] = useState(() => loadSavedViews());
+  const [activeSavedViewId, setActiveSavedViewId] = useState(null);
   const [moreCreatorState, setMoreCreatorState] = useState({
     open: false,
     query: '',
@@ -226,6 +292,11 @@ export function ListScreen({
     [selectedDomain]
   );
 
+  const domainHeadingTitle = useMemo(() => {
+    if (selectedDomain === 'all') return list.title;
+    return getDomainMeta(selectedDomain)?.label || list.title;
+  }, [selectedDomain, list.title]);
+
   const backlogItems = useMemo(
     () => items.filter((item) => item && item.inBacklog !== false),
     [items]
@@ -233,8 +304,50 @@ export function ListScreen({
 
   const domainScopedItems = useMemo(() => {
     if (selectedDomain === 'all') return backlogItems;
-    return backlogItems.filter((item) => inferDomainFromWork(item) === selectedDomain);
+    return backlogItems.filter(
+      (item) => inferDomainFromWork(item) === selectedDomain
+    );
   }, [backlogItems, selectedDomain]);
+
+  const applySavedView = useCallback(
+    (view) => {
+      if (!view) return;
+      const targetDomain = view.domain || 'all';
+      setSelectedDomain(targetDomain);
+      if (targetDomain !== 'all') {
+        onSelectDomain?.(normalizeDomainId(targetDomain));
+      }
+      const f = view.filters || {};
+      setSelectedStatus(f.selectedStatus || 'all');
+      setSelectedWorkType(f.selectedWorkType || 'all');
+      setSelectedCollectionId(f.selectedCollectionId || 'all');
+      setSelectedGenre(f.selectedGenre || 'all');
+      setSelectedFormat(f.selectedFormat || 'all');
+      setSelectedAudioFormat(f.selectedAudioFormat || 'all');
+      setLocalQuery(f.query || '');
+      setSortBy(view.sortBy || 'recent');
+      setLayoutMode(view.layoutMode || 'grid');
+      setActiveSavedViewId(view.id);
+      hapticTap();
+      showToast?.({
+        message: `Visão "${view.name}" aplicada.`,
+        type: 'info',
+      });
+    },
+    [onSelectDomain, showToast]
+  );
+
+  // Registra visões salvas na Paleta de Comandos: "Abrir visão: <nome>"
+  useEffect(() => {
+    if (!savedViewsEnabled) return undefined;
+    return registerSavedViewCommands(savedViews, applySavedView);
+  }, [savedViewsEnabled, savedViews, applySavedView]);
+
+  useEffect(() => {
+    if (!requestedSavedView) return;
+    applySavedView(requestedSavedView);
+    onConsumeRequestedSavedView?.();
+  }, [requestedSavedView, applySavedView, onConsumeRequestedSavedView]);
 
   useEffect(() => {
     if (
@@ -318,20 +431,28 @@ export function ListScreen({
         } else if (selectedDomain === 'all') {
           if ((item.workType || 'movie') !== selectedWorkType) return false;
         } else if (
-          normalizeWorkTypeForDomain(item.workType, selectedDomain) !== selectedWorkType
+          normalizeWorkTypeForDomain(item.workType, selectedDomain) !==
+          selectedWorkType
         ) {
           return false;
         }
       }
       if (selectedCollectionId !== 'all') {
-        const cols = Array.isArray(item.collectionIds) ? item.collectionIds.map(String) : [];
+        const cols = Array.isArray(item.collectionIds)
+          ? item.collectionIds.map(String)
+          : [];
         if (!cols.includes(String(selectedCollectionId))) return false;
       }
       if (selectedGenre !== 'all') {
         const genres = Array.isArray(item.genres) ? item.genres : [];
-        if (!genres.some((g) => String(g || '').trim() === selectedGenre)) return false;
+        if (!genres.some((g) => String(g || '').trim() === selectedGenre)) {
+          return false;
+        }
       }
-      if (selectedFormat !== 'all' && String(item.format || '').trim() !== selectedFormat) {
+      if (
+        selectedFormat !== 'all' &&
+        String(item.format || '').trim() !== selectedFormat
+      ) {
         return false;
       }
       if (
@@ -385,12 +506,16 @@ export function ListScreen({
 
     return [...filtered].sort((a, b) => {
       if (sortBy === 'rating') {
-        const rA = typeof a[cardFields.rating] === 'number' ? a[cardFields.rating] : -1;
-        const rB = typeof b[cardFields.rating] === 'number' ? b[cardFields.rating] : -1;
+        const rA =
+          typeof a[cardFields.rating] === 'number' ? a[cardFields.rating] : -1;
+        const rB =
+          typeof b[cardFields.rating] === 'number' ? b[cardFields.rating] : -1;
         return rB - rA;
       }
       if (sortBy === 'hype') {
-        return (getHypeMeta(b.hype)?.weight ?? 0) - (getHypeMeta(a.hype)?.weight ?? 0);
+        return (
+          (getHypeMeta(b.hype)?.weight ?? 0) - (getHypeMeta(a.hype)?.weight ?? 0)
+        );
       }
       if (sortBy === 'duration' || sortBy === 'runtime') {
         const dA =
@@ -477,7 +602,8 @@ export function ListScreen({
   ]);
 
   const filteredAndSortedItems =
-    domainScopedItems.length > WORKER_ITEM_THRESHOLD && Array.isArray(workerResult)
+    domainScopedItems.length > WORKER_ITEM_THRESHOLD &&
+    Array.isArray(workerResult)
       ? workerResult
       : syncFilteredItems;
 
@@ -505,12 +631,18 @@ export function ListScreen({
 
   useEffect(() => {
     setSelectedIds((prev) =>
-      prev.filter((id) => backlogItems.some((item) => String(item.id) === String(id)))
+      prev.filter((id) =>
+        backlogItems.some((item) => String(item.id) === String(id))
+      )
     );
   }, [backlogItems]);
 
   useEffect(() => {
-    if (!hasMoreVisible || !loadMoreRef.current || typeof IntersectionObserver === 'undefined') {
+    if (
+      !hasMoreVisible ||
+      !loadMoreRef.current ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
       return undefined;
     }
     const observer = new IntersectionObserver(
@@ -538,13 +670,13 @@ export function ListScreen({
   }, []);
 
   const handleWorkCardClick = useCallback(
-    (item) => {
+    (item, coverEl = null) => {
       if (!item) return;
       if (selectionMode) {
         toggleSelectedId(item.id);
         return;
       }
-      onSelectItem(item);
+      onSelectItem?.(item, coverEl);
     },
     [selectionMode, toggleSelectedId, onSelectItem]
   );
@@ -552,6 +684,11 @@ export function ListScreen({
   const handleLongPressWork = useCallback(
     (item) => {
       if (!item) return;
+      if (!selectionMode && contextMenuEnabled) {
+        hapticTap();
+        setContextTargetWork(item);
+        return;
+      }
       if (!selectionMode) {
         setSelectionMode(true);
         setSelectedIds([String(item.id)]);
@@ -559,13 +696,107 @@ export function ListScreen({
         toggleSelectedId(item.id);
       }
     },
-    [selectionMode, toggleSelectedId]
+    [selectionMode, contextMenuEnabled, toggleSelectedId]
+  );
+
+  // Ações individuais com Desfazer (usadas por Swipe Actions e Menu de Contexto)
+  const handleQuickStatusChange = useCallback(
+    (work, nextStatus) => {
+      if (!work?.id || !onUpdateItem) return;
+      const prev = {
+        status: work.status,
+        completedDate: work.completedDate || null,
+        completedAt: work.completedAt || null,
+        progress: work.progress ?? 0,
+      };
+      const patch = {
+        status: nextStatus,
+        inBacklog: true,
+        ...(nextStatus === 'completed'
+          ? {
+              completedDate: getTodayLocalISO(),
+              completedAt: getTodayLocalISO(),
+              progress: 100,
+            }
+          : {}),
+      };
+      onUpdateItem(work.id, patch);
+      const dom = inferDomainFromWork(work);
+      const statusLabel =
+        getStatusConfigForDomain(nextStatus, dom)?.label || nextStatus;
+      hapticSuccess();
+      showToast?.({
+        message: `"${work.title}" marcada como ${statusLabel}.`,
+        type: 'success',
+        duration: 7000,
+        action: {
+          label: 'Desfazer',
+          onClick: () => onUpdateItem(work.id, prev),
+        },
+      });
+    },
+    [onUpdateItem, showToast]
+  );
+
+  const handleQuickAddCollection = useCallback(
+    (work, col) => {
+      if (!work?.id || !col?.id || !onUpdateItem) return;
+      const prevCols = Array.isArray(work.collectionIds)
+        ? [...work.collectionIds]
+        : [];
+      const hasCol = prevCols.map(String).includes(String(col.id));
+      const nextCols = hasCol
+        ? prevCols.filter((cid) => String(cid) !== String(col.id))
+        : [...prevCols, col.id];
+      onUpdateItem(work.id, { collectionIds: nextCols });
+      hapticSuccess();
+      showToast?.({
+        message: hasCol
+          ? `"${work.title}" removida de "${col.name}".`
+          : `"${work.title}" adicionada a "${col.name}".`,
+        type: 'success',
+        duration: 7000,
+        action: {
+          label: 'Desfazer',
+          onClick: () => onUpdateItem(work.id, { collectionIds: prevCols }),
+        },
+      });
+    },
+    [onUpdateItem, showToast]
+  );
+
+  const handleQuickDeleteSingleWork = useCallback(
+    (work) => {
+      if (!work?.id || !onBatchRemoveItems) return;
+      const snap = onBatchRemoveItems([work.id]);
+      hapticWarning();
+      showToast?.({
+        message: `"${work.title}" removida do catálogo.`,
+        type: 'info',
+        duration: 8000,
+        action:
+          onRestoreRemovedItems && snap?.removedItems?.length > 0
+            ? {
+                label: 'Desfazer',
+                onClick: () => {
+                  onRestoreRemovedItems(snap);
+                  showToast?.({
+                    message: `"${work.title}" restaurada no catálogo.`,
+                    type: 'success',
+                  });
+                },
+              }
+            : undefined,
+      });
+    },
+    [onBatchRemoveItems, onRestoreRemovedItems, showToast]
   );
 
   const toggleSelectAllVisible = () => {
     const visibleIdSet = visibleItems.map((i) => String(i.id));
     const allSelected =
-      visibleIdSet.length > 0 && visibleIdSet.every((id) => selectedIds.includes(id));
+      visibleIdSet.length > 0 &&
+      visibleIdSet.every((id) => selectedIds.includes(id));
     setSelectedIds(allSelected ? [] : visibleIdSet);
   };
 
@@ -589,6 +820,7 @@ export function ListScreen({
     onBatchUpdateItems(selectedIds, { status: nextStatus });
     const statusLabel =
       getStatusConfigForDomain(nextStatus, selectedDomain)?.label || nextStatus;
+    hapticSuccess();
     showToast({
       message: `${count} obra(s) movida(s) para ${statusLabel}.`,
       type: 'success',
@@ -622,11 +854,15 @@ export function ListScreen({
       .filter((it) => selectedIds.includes(String(it.id)))
       .map((it) => ({
         id: it.id,
-        collectionIds: Array.isArray(it.collectionIds) ? [...it.collectionIds] : [],
+        collectionIds: Array.isArray(it.collectionIds)
+          ? [...it.collectionIds]
+          : [],
       }));
     const count = selectedIds.length;
     onBatchUpdateItems(selectedIds, { addCollectionId: collectionId });
-    const colName = collections.find((c) => c.id === collectionId)?.name || 'Coleção';
+    const colName =
+      collections.find((c) => c.id === collectionId)?.name || 'Coleção';
+    hapticSuccess();
     showToast({
       message: `${count} obra(s) adicionada(s) a "${colName}".`,
       type: 'success',
@@ -656,6 +892,7 @@ export function ListScreen({
     const snap = onBatchRemoveItems(selectedIds);
     const removedCount = snap?.removedItems?.length || selectedIds.length;
     clearSelectionMode();
+    hapticWarning();
     showToast({
       message: `${removedCount} obra(s) removida(s) do catálogo.`,
       type: 'info',
@@ -721,11 +958,19 @@ export function ListScreen({
 
   const handleManualMergeDuplicates = useCallback(
     (primaryWork, secondaryWork) => {
-      if (!primaryWork?.id || !secondaryWork?.id || !onUpdateItem || !onBatchRemoveItems) return;
+      if (
+        !primaryWork?.id ||
+        !secondaryWork?.id ||
+        !onUpdateItem ||
+        !onBatchRemoveItems
+      ) {
+        return;
+      }
       const result = mergeDuplicateWorksManual(primaryWork, secondaryWork);
       if (!result) return;
       onUpdateItem(primaryWork.id, result.mergedWork);
       onBatchRemoveItems([result.removedWorkId]);
+      hapticSuccess();
       showToast?.({
         message: `"${result.mergedWork.title}" mesclada preservando os dados mais completos.`,
         type: 'success',
@@ -752,6 +997,7 @@ export function ListScreen({
         ? { ...secondaryWork.progress_data }
         : undefined;
       onUpdateItem(secondaryWork.id, patch);
+      hapticSuccess();
       showToast?.({
         message: `"${secondaryWork.title}" vinculada como edição sob a obra principal.`,
         type: 'info',
@@ -801,7 +1047,9 @@ export function ListScreen({
         ...OMNIPRISM_DOMAINS.map((dom) => ({
           id: `domain:${dom.id}`,
           label: dom.shortLabel,
-          count: domainScopedItems.filter((it) => inferDomainFromWork(it) === dom.id).length,
+          count: domainScopedItems.filter(
+            (it) => inferDomainFromWork(it) === dom.id
+          ).length,
         })),
       ];
     }
@@ -812,7 +1060,8 @@ export function ListScreen({
         id: wt.id,
         label: wt.pluralLabel || wt.label,
         count: domainScopedItems.filter(
-          (it) => normalizeWorkTypeForDomain(it.workType, selectedDomain) === wt.id
+          (it) =>
+            normalizeWorkTypeForDomain(it.workType, selectedDomain) === wt.id
         ).length,
       })),
     ];
@@ -820,6 +1069,7 @@ export function ListScreen({
 
   const handleDomainSelect = (nextDomain) => {
     setSelectedWorkType('all');
+    setActiveSavedViewId(null);
     if (nextDomain === 'all') {
       setSelectedDomain('all');
       return;
@@ -838,6 +1088,7 @@ export function ListScreen({
     setSelectedAudioFormat('all');
     setLocalQuery('');
     setCreatorFilterBanner('');
+    setActiveSavedViewId(null);
     setMoreCreatorState({
       open: false,
       query: '',
@@ -849,10 +1100,73 @@ export function ListScreen({
     setSortBy('recent');
   };
 
-  const handleSearchMoreByCreator = async (targetQuery = creatorFilterBanner || localQuery) => {
+  const handleSaveCurrentView = (name) => {
+    const res = createSavedView({
+      name,
+      domain: selectedDomain,
+      filters: {
+        selectedStatus,
+        selectedWorkType,
+        selectedCollectionId,
+        selectedGenre,
+        selectedFormat,
+        selectedAudioFormat,
+        query: localQuery,
+      },
+      sortBy,
+      layoutMode,
+    });
+    if (!res.ok) {
+      showToast?.({ message: res.error || 'Não foi possível salvar a visão.', type: 'info' });
+      return false;
+    }
+    setSavedViews(res.views);
+    setActiveSavedViewId(res.view.id);
+    showToast?.({
+      message: `Visão "${res.view.name}" salva neste aparelho.`,
+      type: 'success',
+    });
+    return true;
+  };
+
+  const handleRenameSavedView = (id, nextName) => {
+    const res = renameSavedView(id, nextName);
+    if (res.ok) {
+      setSavedViews(res.views);
+      showToast?.({ message: `Visão renomeada para "${res.view.name}".`, type: 'success' });
+    }
+  };
+
+  const handleDeleteSavedView = (view) => {
+    const res = deleteSavedView(view.id);
+    if (!res.ok) return;
+    setSavedViews(res.views);
+    if (activeSavedViewId === view.id) setActiveSavedViewId(null);
+    showToast?.({
+      message: `Visão "${view.name}" removida.`,
+      type: 'info',
+      duration: 7000,
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          const restored = restoreSavedView(res.undoSnapshot);
+          setSavedViews(restored);
+          showToast?.({
+            message: `Visão "${view.name}" restaurada.`,
+            type: 'success',
+          });
+        },
+      },
+    });
+  };
+
+  const handleSearchMoreByCreator = async (
+    targetQuery = creatorFilterBanner || localQuery
+  ) => {
     const cleanQuery = String(targetQuery || '').trim();
     if (!cleanQuery) return;
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isOffline =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
     setMoreCreatorState({
       open: true,
       query: cleanQuery,
@@ -921,967 +1235,867 @@ export function ListScreen({
     }
   };
 
+  const currentViewSummary = [
+    domainHeadingTitle,
+    selectedStatus !== 'all'
+      ? getStatusConfigForDomain(selectedStatus, selectedDomain)?.label ||
+        selectedStatus
+      : 'Todos os status',
+    list.sortOptions.find((o) => o.id === sortBy)?.label || sortBy,
+    layoutMode === 'detailed'
+      ? 'Lista'
+      : layoutMode === 'shelf'
+        ? 'Estante'
+        : layoutMode === 'discography'
+          ? 'Discografia'
+          : 'Grade',
+  ].join(' · ');
+
   return (
-    <div className="space-y-3.5 pb-24">
-      {/* Elemento 1: Cabeçalho compacto da Estante Direta */}
-      <header className="flex items-center justify-between gap-2 pt-2">
-        <div className="flex items-baseline gap-2 min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-ink">
-            {list.title}
-          </h1>
-          <span className="text-xs font-medium tabular-nums text-subtle">
-            {filteredAndSortedItems.length}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {onOpenCommandPalette && (
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              aria-label="Abrir busca global (Ctrl+K)"
-              title="Busca global (Ctrl+K)"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
-            >
-              <Command className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-              <span className="hidden sm:inline">Atalhos</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setRouletteOpen(true)}
-            aria-label={listVocab.rouletteTitle}
-            title={listVocab.rouletteTitle}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-2.5 text-xs font-medium text-accent transition-colors hover:border-accent"
-          >
-            <Dices className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="hidden sm:inline">Sortear</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCollectionManagerOpen(true)}
-            aria-label="Gerenciar coleções personalizadas"
-            title="Coleções personalizadas"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
-          >
-            <FolderPlus className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="hidden sm:inline">Coleções</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (selectionMode) clearSelectionMode();
-              else setSelectionMode(true);
-            }}
-            aria-pressed={selectionMode}
-            aria-label={selectionMode ? 'Sair da seleção em lote' : 'Selecionar obras em lote'}
-            title={selectionMode ? 'Sair da seleção em lote' : 'Selecionar em lote'}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-2.5 text-xs font-medium transition-colors ${
-              selectionMode
-                ? 'border-accent bg-accent text-accent-ink'
-                : 'border-line bg-card text-muted hover:border-accent hover:text-ink'
-            }`}
-          >
-            <CheckSquare className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="hidden sm:inline">Selecionar</span>
-          </button>
-        </div>
-      </header>
-
-      <DomainSwitcherBar
-        compact
-        includeAll
-        activeDomain={selectedDomain}
-        onSelectDomain={handleDomainSelect}
-        items={backlogItems}
-        themeMode={themeMode}
-      />
-
-      {/* Aviso discreto de possíveis duplicatas (nunca mescla automaticamente) */}
-      {duplicateReport.count > 0 && (
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setDuplicatesModalOpen(true)}
-            data-testid="duplicates-notice-button"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-[6px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-accent"
-          >
-            <Copy className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-            <span className="tabular-nums">
-              Possíveis duplicatas ({duplicateReport.count})
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* Elemento 2: Busca + Botão de Filtros + Seletor Grade/Lista/Estante */}
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle"
-            strokeWidth={1.5}
-          />
-          <input
-            type="search"
-            value={localQuery}
-            onChange={(e) => setLocalQuery(e.target.value)}
-            placeholder={listVocab.searchPlaceholder}
-            aria-label={listVocab.searchPlaceholder}
-            className="min-h-[44px] w-full rounded-[4px] border border-line bg-card py-1.5 pl-8 pr-8 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-          />
-          {localQuery && (
-            <button
-              type="button"
-              onClick={() => setLocalQuery('')}
-              aria-label="Limpar busca"
-              className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center text-subtle hover:text-ink"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setFiltersOpen(true)}
-          aria-expanded={filtersOpen}
-          aria-label="Filtrar e ordenar catálogo"
-          data-testid="list-filter-button"
-          className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-xs font-medium transition-colors ${
-            extraFilterCount > 0
-              ? 'border-accent bg-accent/15 text-ink'
-              : 'border-line bg-card text-muted hover:text-ink'
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-          <span className="hidden sm:inline">Filtrar</span>
-          {extraFilterCount > 0 && (
-            <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-accent-ink">
-              {extraFilterCount}
-            </span>
-          )}
-        </button>
-
-        <div
-          role="group"
-          aria-label="Modo de visualização"
-          className="flex shrink-0 items-center rounded-[4px] border border-line bg-card p-0.5"
-        >
-          {visibleViewModes.map((mode) => {
-            const Icon = mode.icon;
-            const isActive = layoutMode === mode.id;
-            return (
+    <NativePullToRefresh
+      onRefresh={async () => {
+        if (typeof onSyncNow === 'function') {
+          await onSyncNow();
+        }
+      }}
+      isRefreshing={isSyncing}
+      className="pb-24"
+    >
+      <div className="space-y-3.5">
+        {/* Elemento 1: Título Grande por Domínio (NativeLargeTitleHeader) */}
+        <NativeLargeTitleHeader
+          title={domainHeadingTitle}
+          subtitle={`${filteredAndSortedItems.length} ${filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}`}
+          className="-mx-1"
+          trailing={
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {onOpenCommandPalette && (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Abrir busca global (Ctrl+K)"
+                  title="Busca global (Ctrl+K)"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
+                >
+                  <Command className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span className="hidden sm:inline">Atalhos</span>
+                </button>
+              )}
               <button
-                key={mode.id}
                 type="button"
-                onClick={() => setLayoutMode(mode.id)}
-                aria-label={mode.label}
-                aria-pressed={isActive}
-                title={mode.label}
-                className={`flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[3px] transition-colors ${
-                  isActive
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-subtle hover:text-ink'
-                }`}
+                onClick={() => setRouletteOpen(true)}
+                aria-label={listVocab.rouletteTitle}
+                title={listVocab.rouletteTitle}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-accent transition-colors hover:border-accent"
               >
-                <Icon className="h-4 w-4" strokeWidth={1.5} />
+                <Dices className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span className="hidden sm:inline">Sortear</span>
               </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Elemento 3: Fita única de Status no vocabulário do domínio ativo (apenas 2 fileiras no topo) */}
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar" role="tablist" aria-label="Filtrar por status">
-        {filterTabs.map((tab) => {
-          const active = selectedStatus === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setSelectedStatus(tab.id)}
-              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
-                active
-                  ? 'border-accent bg-accent text-accent-ink'
-                  : 'border-line bg-card text-muted hover:text-ink'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className={`text-[10px] ${active ? 'opacity-90' : 'text-subtle'}`}>
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Filtro ativo por Diretor/Estúdio + Descoberta limitada a 6 */}
-      {creatorFilterBanner && (
-        <section
-          aria-label="Filtro por diretor ou estúdio"
-          className="rounded-[6px] border border-accent/40 bg-card p-3 space-y-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <User className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-ink">
-                  Criador / Estúdio: {creatorFilterBanner}
-                </p>
-                <p className="text-[11px] tabular-nums text-subtle">
-                  {filteredAndSortedItems.length} título(s) encontrado(s) no catálogo local
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => handleSearchMoreByCreator(creatorFilterBanner)}
-                disabled={moreCreatorState.loading}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-accent bg-accent px-3 text-xs font-semibold text-accent-ink disabled:opacity-60"
+                onClick={() => setCollectionManagerOpen(true)}
+                aria-label="Gerenciar coleções personalizadas"
+                title="Coleções personalizadas"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${moreCreatorState.loading ? 'animate-spin' : ''}`}
-                  strokeWidth={1.5}
-                />
-                <span>Buscar mais títulos</span>
+                <FolderPlus className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span className="hidden sm:inline">Coleções</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setCreatorFilterBanner('');
-                  setLocalQuery('');
-                  setMoreCreatorState({
-                    open: false,
-                    query: '',
-                    loading: false,
-                    results: [],
-                    error: '',
-                    offline: false,
-                  });
+                  if (selectionMode) clearSelectionMode();
+                  else setSelectionMode(true);
                 }}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-[4px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>Limpar</span>
-              </button>
-            </div>
-          </div>
-
-          {moreCreatorState.open && (
-            <div className="space-y-2 border-t border-line pt-2.5">
-              {moreCreatorState.loading ? (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" aria-busy="true">
-                  {[0, 1].map((idx) => (
-                    <div
-                      key={idx}
-                      className="h-16 animate-pulse rounded-[4px] border border-line bg-app"
-                    />
-                  ))}
-                </div>
-              ) : moreCreatorState.error && moreCreatorState.results.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-line bg-app px-3 py-2.5 text-xs text-muted">
-                  <span>{moreCreatorState.error}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleSearchMoreByCreator(creatorFilterBanner)}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-[4px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-accent"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    <span>Tentar novamente</span>
-                  </button>
-                </div>
-              ) : moreCreatorState.results.length === 0 ? (
-                <p className="rounded-[4px] border border-line bg-app px-3 py-2 text-xs text-muted">
-                  Nenhum outro título novo encontrado para {creatorFilterBanner} além do que já está no seu catálogo.
-                </p>
-              ) : (
-                <>
-                  {moreCreatorState.partialWarning && (
-                    <p className="text-[11px] text-subtle">
-                      Algumas fontes externas não responderam; exibindo os títulos disponíveis (máximo de 6).
-                    </p>
-                  )}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {moreCreatorState.results.slice(0, 6).map((cand, idx) => {
-                      const alreadyInLibrary = backlogItems.some(
-                        (work) =>
-                          (cand.tmdbId && work.tmdbId === cand.tmdbId) ||
-                          (cand.imdbId && work.imdbId === cand.imdbId) ||
-                          (cand.anilistId && work.anilistId === cand.anilistId) ||
-                          (cand.malId && work.malId === cand.malId) ||
-                          (cand.tvmazeId && work.tvmazeId === cand.tvmazeId) ||
-                          (cand.title &&
-                            String(work.title || '').trim().toLowerCase() ===
-                              String(cand.title || '').trim().toLowerCase())
-                      );
-                      return (
-                        <div
-                          key={`${cand.id || cand.tmdbId || cand.anilistId || cand.title}-${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-[4px] border border-line bg-app p-2.5"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-ink">
-                              {cand.title}
-                            </p>
-                            <p className="truncate text-[11px] tabular-nums text-subtle">
-                              {[cand.releaseYear, cand.director || cand.studio, cand.workType]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </p>
-                          </div>
-                          {alreadyInLibrary ? (
-                            <span className="inline-flex min-h-[44px] items-center rounded-[4px] border border-line bg-card px-2.5 text-[11px] font-medium text-muted">
-                              No catálogo
-                            </span>
-                          ) : (
-                            onAddItem && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onAddItem({
-                                    ...cand,
-                                    status: 'wishlist',
-                                    inBacklog: true,
-                                  })
-                                }
-                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[4px] border border-accent bg-accent/15 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
-                              >
-                                <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                                <span>+ Catalogar</span>
-                              </button>
-                            )
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Barra contextual de Seleção em Lote */}
-      {selectionMode && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-line bg-card p-3">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold tabular-nums text-ink">
-              {selectedIds.length} selecionada(s)
-            </span>
-            <button
-              type="button"
-              onClick={toggleSelectAllVisible}
-              className="min-h-[44px] rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-muted"
-            >
-              Marcar visíveis
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label="Mover seleção para status"
-              value=""
-              disabled={selectedIds.length === 0}
-              onChange={(e) => {
-                if (e.target.value) handleBatchStatusChange(e.target.value);
-              }}
-              className="min-h-[44px] rounded-[6px] border border-line bg-app px-2.5 text-xs text-ink disabled:opacity-45"
-            >
-              <option value="">Status...</option>
-              {statuses.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-
-            {collections.length > 0 && (
-              <select
-                aria-label="Adicionar seleção a uma coleção"
-                value={batchColTarget}
-                disabled={selectedIds.length === 0}
-                onChange={(e) => {
-                  if (e.target.value) handleBatchAssignCollection(e.target.value);
-                }}
-                className="min-h-[44px] rounded-[6px] border border-line bg-app px-2.5 text-xs text-ink disabled:opacity-45"
-              >
-                <option value="">Coleção...</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <button
-              type="button"
-              disabled={selectedIds.length === 0}
-              onClick={handleBatchDelete}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-rose-400 hover:border-rose-400 disabled:opacity-45"
-            >
-              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Excluir
-            </button>
-
-            <button
-              type="button"
-              onClick={clearSelectionMode}
-              className="min-h-[44px] rounded-[6px] px-3 text-xs text-muted hover:text-ink"
-            >
-              Cancelar
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Conteúdo Principal */}
-      {domainScopedItems.length === 0 ? (
-        <div className="flex flex-col items-start gap-3 border-y border-line py-8">
-          <p className="font-editorial text-lg font-semibold text-ink">
-            {listVocab.emptyTitle}
-          </p>
-          {onNavigateAdd && (
-            <button
-              type="button"
-              onClick={() =>
-                onNavigateAdd('', selectedDomain === 'all' ? activeDomain : selectedDomain)
-              }
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.5} />
-              {listVocab.emptyCta || list.emptyBacklogCta}
-            </button>
-          )}
-        </div>
-      ) : filteredAndSortedItems.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-y border-line py-6">
-          <p className="text-sm text-muted">{list.emptyMessage}</p>
-          <button
-            type="button"
-            onClick={clearAllFilters}
-            className="min-h-[44px] rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
-          >
-            Limpar filtros
-          </button>
-        </div>
-      ) : selectedDomain === 'music' && layoutMode === 'discography' ? (
-        <Suspense
-          fallback={
-            <div className="space-y-2 py-4">
-              <div className="h-24 animate-pulse rounded-[6px] border border-line bg-card" />
-              <div className="h-24 animate-pulse rounded-[6px] border border-line bg-card" />
-            </div>
-          }
-        >
-          <MusicDiscographyView
-            items={filteredAndSortedItems}
-            onSelectItem={handleWorkCardClick}
-            onUpdateItem={onUpdateItem}
-            onQuickCatalogItem={onAddItem}
-            onOpenEntity={(ent) => setActiveEntity(ent)}
-            onShowToast={showToast}
-          />
-        </Suspense>
-      ) : layoutMode === 'shelf' ? (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="text-xs text-subtle">
-              Lombadas pela cor dominante da capa
-            </span>
-            <button
-              type="button"
-              onClick={() => setShelfGroupByTheme((v) => !v)}
-              className="min-h-[44px] rounded-[6px] border border-line bg-card px-3 text-xs font-medium text-ink hover:border-muted"
-            >
-              {shelfGroupByTheme ? 'Agrupar: Por Gênero' : 'Agrupar: Contínuo'}
-            </button>
-          </div>
-          <SpineRenderer
-            items={visibleItems}
-            titleMode={titleMode}
-            groupByTheme={shelfGroupByTheme}
-            selectionMode={selectionMode}
-            selectedIds={selectedIds}
-            onSelectItem={handleWorkCardClick}
-            onLongPressItem={handleLongPressWork}
-          />
-        </div>
-      ) : layoutMode === 'detailed' ? (
-        <div className="divide-y divide-line rounded-[6px] border border-line bg-card">
-          {visibleItems.map((item) => {
-            const titles = getDisplayTitles(item, titleMode);
-            const itemDomain = inferDomainFromWork(item);
-            const formatBadge = formatCatalogCardFormatBadge(item);
-            const workLabel = getWorkTypeLabel(item, itemDomain);
-            const isSelected = selectedIds.includes(String(item.id));
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleWorkCardClick(item)}
-                className={`flex min-h-[76px] w-full items-center gap-3 p-3 text-left transition-colors hover:bg-app ${
-                  isSelected ? 'bg-accent/10' : ''
+                aria-pressed={selectionMode}
+                aria-label={
+                  selectionMode
+                    ? 'Sair da seleção em lote'
+                    : 'Selecionar obras em lote'
+                }
+                title={selectionMode ? 'Sair da seleção em lote' : 'Selecionar em lote'}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-medium transition-colors ${
+                  selectionMode
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-line bg-card text-muted hover:border-accent hover:text-ink'
                 }`}
               >
-                {selectionMode && (
-                  <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border ${
-                      isSelected
-                        ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line bg-app'
-                    }`}
-                  >
-                    {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={2} />}
-                  </span>
-                )}
-                <CoverArt
-                  item={item}
-                  compact
-                  className={
-                    itemDomain === 'music'
-                      ? 'h-12 w-12 shrink-0 rounded-[4px]'
-                      : 'h-16 w-11 shrink-0 rounded-[4px]'
-                  }
-                />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate font-editorial text-sm font-semibold text-ink">
-                        {titles.primary}
-                      </p>
-                      {titles.secondary && (
-                        <p className="truncate text-[10px] italic text-subtle">
-                          {titles.secondary}
-                        </p>
-                      )}
-                    </div>
-                    <StarRatingDisplay
-                      work={item}
-                      size="sm"
-                      showNumeric
-                      className="shrink-0"
-                    />
-                  </div>
+                <CheckSquare className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span className="hidden sm:inline">Selecionar</span>
+              </button>
+            </div>
+          }
+        />
 
-                  <p className="truncate text-[11px] text-muted">
-                    {[
-                      formatBadge?.label || workLabel,
-                      item.creator || item.director || item.studio || item.author,
-                      item.releaseYear,
-                      itemDomain === 'games'
-                        ? item.completionType || item.storeOrLauncher
-                        : itemDomain === 'reading'
-                          ? item.bookFormat
-                          : itemDomain === 'music'
-                            ? item.subgenre || item.releaseFormat
-                            : item.audioFormat,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
+        <DomainSwitcherBar
+          compact
+          includeAll
+          activeDomain={selectedDomain}
+          onSelectDomain={handleDomainSelect}
+          items={backlogItems}
+          themeMode={themeMode}
+        />
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge statusId={item.status} domain={itemDomain} size="xs" />
-                    <span className="text-[10px] font-medium tabular-nums text-muted">
-                      {formatFlexibleProgressMetric(item)}
-                    </span>
-                    {Number(item.rewatchCount) > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] tabular-nums text-accent">
-                        <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.5} />
-                        #{item.rewatchCount}
-                      </span>
-                    )}
-                  </div>
-                </div>
+        {/* SEMENTE — Visões Salvas (somente local em omniprism_saved_views_v1, flag savedViews) */}
+        {savedViewsEnabled && (
+          <div
+            data-testid="saved-views-bar"
+            data-horizontal-carousel="true"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            role="region"
+            aria-label="Visões salvas da Estante"
+          >
+            {savedViews.map((view) => {
+              const isActive = activeSavedViewId === view.id;
+              return (
+                <button
+                  key={view.id}
+                  type="button"
+                  onClick={() => applySavedView(view)}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'border-accent bg-accent/15 text-accent'
+                      : 'border-line bg-card text-ink hover:border-accent'
+                  }`}
+                >
+                  <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span>{view.name}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              data-testid="saved-views-manage-btn"
+              onClick={() => {
+                hapticTap();
+                setSavedViewsSheetOpen(true);
+              }}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border border-line bg-app px-3 text-xs font-medium text-muted hover:border-accent hover:text-ink"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.5} />
+              <span>
+                {savedViews.length > 0 ? 'Visões' : 'Salvar visão'}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Aviso discreto de possíveis duplicatas (nunca mescla automaticamente) */}
+        {duplicateReport.count > 0 && (
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setDuplicatesModalOpen(true)}
+              data-testid="duplicates-notice-button"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-accent"
+            >
+              <Copy className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+              <span className="tabular-nums">
+                Possíveis duplicatas ({duplicateReport.count})
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Elemento 2: Busca integrada + Botão único Filtrar + Seletor Grade/Lista/Estante */}
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle"
+              strokeWidth={1.5}
+            />
+            <input
+              type="search"
+              value={localQuery}
+              onChange={(e) => {
+                setLocalQuery(e.target.value);
+                setActiveSavedViewId(null);
+              }}
+              placeholder={listVocab.searchPlaceholder}
+              aria-label={listVocab.searchPlaceholder}
+              className="min-h-[44px] w-full rounded-[12px] border border-line bg-card py-1.5 pl-8 pr-8 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+            {localQuery && (
+              <button
+                type="button"
+                onClick={() => setLocalQuery('')}
+                aria-label="Limpar busca"
+                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-subtle hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            aria-expanded={filtersOpen}
+            aria-label="Filtrar e ordenar catálogo"
+            title="Filtrar"
+            data-testid="list-filter-button"
+            className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+              extraFilterCount > 0
+                ? 'border-accent bg-accent/15 text-ink'
+                : 'border-line bg-card text-muted hover:text-ink'
+            }`}
+          >
+            <SlidersHorizontal
+              className="h-3.5 w-3.5 text-accent"
+              strokeWidth={1.5}
+            />
+            <span className="hidden sm:inline">Filtrar</span>
+            {extraFilterCount > 0 && (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-accent-ink">
+                {extraFilterCount}
+              </span>
+            )}
+          </button>
+
+          <div
+            role="group"
+            aria-label="Modo de visualização"
+            className="flex shrink-0 items-center rounded-[12px] border border-line bg-card p-0.5"
+          >
+            {visibleViewModes.map((mode) => {
+              const Icon = mode.icon;
+              const isActive = layoutMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    setLayoutMode(mode.id);
+                  }}
+                  aria-label={mode.label}
+                  aria-pressed={isActive}
+                  title={mode.label}
+                  className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] transition-colors ${
+                    isActive
+                      ? 'bg-accent text-accent-ink'
+                      : 'text-subtle hover:text-ink'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Elemento 3: Fita segmentada de Status no vocabulário do domínio ativo */}
+        <div
+          data-horizontal-carousel="true"
+          className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
+          role="tablist"
+          aria-label="Filtrar por status"
+        >
+          {filterTabs.map((tab) => {
+            const active = selectedStatus === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  hapticTap();
+                  setSelectedStatus(tab.id);
+                  setActiveSavedViewId(null);
+                }}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                  active
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-line bg-card text-muted hover:text-ink'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`text-[10px] ${active ? 'opacity-90' : 'text-subtle'}`}
+                >
+                  {tab.count}
+                </span>
               </button>
             );
           })}
         </div>
-      ) : (
-        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
-          {visibleItems.map((item, idx) => (
-            <WorkCard
-              key={item.id}
-              item={item}
-              titleMode={titleMode}
-              priority={idx < 6}
-              selectionMode={selectionMode}
-              selected={selectedIds.includes(String(item.id))}
-              onSelectItem={handleWorkCardClick}
-              onLongPressItem={handleLongPressWork}
-            />
-          ))}
-        </div>
-      )}
 
-      {hasMoreVisible && (
-        <div ref={loadMoreRef} className="pt-2 text-center">
-          <button
-            type="button"
-            onClick={() => setVisibleLimit((prev) => prev + LIST_WINDOW_BATCH)}
-            className="min-h-[44px] rounded-[4px] border border-line bg-card px-4 text-xs font-medium text-ink hover:border-accent"
+        {/* Filtro ativo por Diretor/Estúdio + Descoberta limitada a 6 */}
+        {creatorFilterBanner && (
+          <section
+            aria-label="Filtro por diretor ou estúdio"
+            className="space-y-2.5 rounded-[12px] border border-accent/40 bg-card p-3"
           >
-            Carregar mais ({filteredAndSortedItems.length - visibleItems.length} restantes)
-          </button>
-        </div>
-      )}
-
-      {/* Folha única de Filtros e Ordenação ("Filtrar") */}
-      <ResponsiveSheet
-        isOpen={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-        title="Filtrar"
-      >
-        <div className="space-y-4 p-1">
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted">
-              Tipo {selectedDomain !== 'all' ? `· ${getDomainMeta(selectedDomain).shortLabel}` : '· Todos'}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {formatQuickTabs.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSelectedWorkType(opt.id)}
-                  className={`min-h-[40px] rounded-[4px] border px-3 text-xs font-medium ${
-                    selectedWorkType === opt.id
-                      ? 'border-accent bg-accent/15 text-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted">Ordenação</p>
-            <div className="flex flex-wrap gap-1.5">
-              {list.sortOptions.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSortBy(opt.id)}
-                  className={`min-h-[40px] rounded-[4px] border px-3 text-xs font-medium ${
-                    sortBy === opt.id
-                      ? 'border-accent bg-accent/15 text-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {collections.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted">Coleção</p>
-              <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <User className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-ink">
+                    Criador / Estúdio: {creatorFilterBanner}
+                  </p>
+                  <p className="text-[11px] tabular-nums text-subtle">
+                    {filteredAndSortedItems.length} título(s) encontrado(s) no
+                    catálogo local
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedCollectionId('all')}
-                  className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                    selectedCollectionId === 'all'
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
+                  onClick={() => handleSearchMoreByCreator(creatorFilterBanner)}
+                  disabled={moreCreatorState.loading}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-accent bg-accent px-3 text-xs font-semibold text-accent-ink disabled:opacity-60"
                 >
-                  Todas
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${moreCreatorState.loading ? 'animate-spin' : ''}`}
+                    strokeWidth={1.5}
+                  />
+                  <span>Buscar mais títulos</span>
                 </button>
-                {collections.map((col) => (
-                  <button
-                    key={col.id}
-                    type="button"
-                    onClick={() => setSelectedCollectionId(col.id)}
-                    className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                      selectedCollectionId === col.id
-                        ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line bg-app text-muted hover:text-ink'
-                    }`}
-                  >
-                    {col.name}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatorFilterBanner('');
+                    setLocalQuery('');
+                    setMoreCreatorState({
+                      open: false,
+                      query: '',
+                      loading: false,
+                      results: [],
+                      error: '',
+                      offline: false,
+                    });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Limpar</span>
+                </button>
               </div>
             </div>
-          )}
 
-          {availableGenres.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted">Gênero</p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedGenre('all')}
-                  className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                    selectedGenre === 'all'
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  Todos
-                </button>
-                {availableGenres.map((g) => (
-                  <button
-                    key={g.name}
-                    type="button"
-                    onClick={() => setSelectedGenre(g.name)}
-                    className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium tabular-nums ${
-                      selectedGenre === g.name
-                        ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line bg-app text-muted hover:text-ink'
-                    }`}
-                  >
-                    {g.name} ({g.count})
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {availableFormats.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted">Mídia / Exibição</p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFormat('all')}
-                  className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                    selectedFormat === 'all'
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  Todas
-                </button>
-                {availableFormats.map((f) => (
-                  <button
-                    key={f.name}
-                    type="button"
-                    onClick={() => setSelectedFormat(f.name)}
-                    className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                      selectedFormat === f.name
-                        ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line bg-app text-muted hover:text-ink'
-                    }`}
-                  >
-                    {f.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {availableAudioTags.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-muted">Áudio / Edição</p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedAudioFormat('all')}
-                  className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                    selectedAudioFormat === 'all'
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  Todos
-                </button>
-                {availableAudioTags.map((a) => (
-                  <button
-                    key={a.name}
-                    type="button"
-                    onClick={() => setSelectedAudioFormat(a.name)}
-                    className={`min-h-[44px] rounded-[6px] border px-3 text-xs font-medium ${
-                      selectedAudioFormat === a.name
-                        ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line bg-app text-muted hover:text-ink'
-                    }`}
-                  >
-                    {a.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-muted">Exibição dos Títulos</p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {TITLE_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setTitleMode(m.id)}
-                  className={`min-h-[44px] rounded-[6px] border text-xs font-medium ${
-                    titleMode === m.id
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-app text-muted hover:text-ink'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex gap-2 border-t border-line pt-3">
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="min-h-[44px] flex-1 rounded-[4px] border border-line bg-app text-xs font-medium text-ink"
-            >
-              Limpar Tudo
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltersOpen(false)}
-              className="min-h-[44px] flex-1 rounded-[4px] bg-accent text-xs font-semibold text-accent-ink"
-            >
-              Aplicar ({filteredAndSortedItems.length})
-            </button>
-          </div>
-        </div>
-      </ResponsiveSheet>
-
-      {/* Modal de Coleções Personalizadas */}
-      <ResponsiveSheet
-        isOpen={collectionManagerOpen}
-        onClose={() => setCollectionManagerOpen(false)}
-        title="Coleções Personalizadas"
-      >
-        <div className="space-y-4 p-1">
-          {onCreateCollection && (
-            <CollectionCreatorBar
-              collections={collections}
-              onCreateCollection={onCreateCollection}
-            />
-          )}
-
-          {collections.length === 0 ? (
-            <p className="border-y border-line py-5 text-xs text-muted">
-              Crie coleções temáticas reunindo obras de qualquer domínio.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {collections.map((col, idx) => {
-                const members = sortWorksInCollection(
-                  filterWorksByCollection(backlogItems, col.id),
-                  col
-                );
-                const mosaicUri = buildCollectionMosaicCoverDataUri(members, col.name);
-                return (
-                  <div
-                    key={col.id}
-                    className="flex items-center justify-between gap-2.5 rounded-[6px] border border-line bg-app p-2.5"
-                  >
+            {moreCreatorState.open && (
+              <div className="space-y-2 border-t border-line pt-2.5">
+                {moreCreatorState.loading ? (
+                  <NativeSkeleton variant="row" count={2} />
+                ) : moreCreatorState.error &&
+                  moreCreatorState.results.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-line bg-app px-3 py-2.5 text-xs text-muted">
+                    <span>{moreCreatorState.error}</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedCollectionId(col.id);
-                        setCollectionManagerOpen(false);
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      onClick={() => handleSearchMoreByCreator(creatorFilterBanner)}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-accent"
                     >
-                      <img
-                        src={mosaicUri}
-                        alt={col.name}
-                        className="h-11 w-11 shrink-0 rounded-[4px] border border-line object-cover"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-ink">
-                          {col.name}
-                        </p>
-                        <p className="text-[11px] tabular-nums text-subtle">
-                          {members.length} {members.length === 1 ? 'obra' : 'obras'}
-                        </p>
-                      </div>
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Tentar novamente</span>
                     </button>
-
-                    <div className="flex items-center gap-1">
-                      {onMoveCollection && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => onMoveCollection(col.id, -1)}
-                            aria-label={`Mover coleção ${col.name} para cima`}
-                            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] border border-line bg-card text-muted disabled:opacity-35"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === collections.length - 1}
-                            onClick={() => onMoveCollection(col.id, 1)}
-                            aria-label={`Mover coleção ${col.name} para baixo`}
-                            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] border border-line bg-card text-muted disabled:opacity-35"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
-                        </>
-                      )}
-                      {onDeleteCollection && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCollection(col.id)}
-                          aria-label={`Excluir coleção ${col.name}`}
-                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] border border-line bg-card text-rose-400 hover:border-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        </button>
-                      )}
-                    </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-
-          {activeCustomCollection && activeCollectionWorks.length > 1 && onMoveCollectionWork && (
-            <div className="space-y-1.5 border-t border-line pt-3">
-              <p className="text-xs font-semibold text-ink">
-                Ordenar obras em &quot;{activeCustomCollection.name}&quot;
-              </p>
-              <div className="max-h-40 space-y-1 overflow-y-auto">
-                {activeCollectionWorks.map((w, idx) => (
-                  <div
-                    key={w.id}
-                    className="flex items-center justify-between gap-2 rounded-[4px] border border-line bg-app px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="truncate text-ink">{w.title}</span>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => onMoveCollectionWork(activeCustomCollection.id, w.id, -1)}
-                        className="rounded border border-line bg-card p-1 text-muted disabled:opacity-35"
-                      >
-                        <ArrowUp className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === activeCollectionWorks.length - 1}
-                        onClick={() => onMoveCollectionWork(activeCustomCollection.id, w.id, 1)}
-                        className="rounded border border-line bg-card p-1 text-muted disabled:opacity-35"
-                      >
-                        <ArrowDown className="h-3 w-3" />
-                      </button>
+                ) : moreCreatorState.results.length === 0 ? (
+                  <p className="rounded-[10px] border border-line bg-app px-3 py-2 text-xs text-muted">
+                    Nenhum outro título novo encontrado para {creatorFilterBanner}{' '}
+                    além do que já está no seu catálogo.
+                  </p>
+                ) : (
+                  <>
+                    {moreCreatorState.partialWarning && (
+                      <p className="text-[11px] text-subtle">
+                        Algumas fontes externas não responderam; exibindo os títulos
+                        disponíveis (máximo de 6).
+                      </p>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {moreCreatorState.results.slice(0, 6).map((cand, idx) => {
+                        const alreadyInLibrary = backlogItems.some(
+                          (work) =>
+                            (cand.tmdbId && work.tmdbId === cand.tmdbId) ||
+                            (cand.imdbId && work.imdbId === cand.imdbId) ||
+                            (cand.anilistId && work.anilistId === cand.anilistId) ||
+                            (cand.malId && work.malId === cand.malId) ||
+                            (cand.tvmazeId && work.tvmazeId === cand.tvmazeId) ||
+                            (cand.title &&
+                              String(work.title || '').trim().toLowerCase() ===
+                                String(cand.title || '').trim().toLowerCase())
+                        );
+                        return (
+                          <div
+                            key={`${cand.id || cand.tmdbId || cand.anilistId || cand.title}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-app p-2.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-ink">
+                                {cand.title}
+                              </p>
+                              <p className="truncate text-[11px] tabular-nums text-subtle">
+                                {[
+                                  cand.releaseYear,
+                                  cand.director || cand.studio,
+                                  cand.workType,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
+                            </div>
+                            {alreadyInLibrary ? (
+                              <span className="inline-flex min-h-[44px] items-center rounded-[10px] border border-line bg-card px-2.5 text-[11px] font-medium text-muted">
+                                No catálogo
+                              </span>
+                            ) : (
+                              onAddItem && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onAddItem({
+                                      ...cand,
+                                      status: 'wishlist',
+                                      inBacklog: true,
+                                    })
+                                  }
+                                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[10px] border border-accent bg-accent/15 px-3 text-[11px] font-semibold text-accent hover:bg-accent hover:text-accent-ink"
+                                >
+                                  <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                  <span>+ Catalogar</span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  </div>
-                ))}
+                  </>
+                )}
               </div>
+            )}
+          </section>
+        )}
+
+        {/* Barra contextual de Seleção em Lote */}
+        {selectionMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-card p-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold tabular-nums text-ink">
+                {selectedIds.length} selecionada(s)
+              </span>
+              <button
+                type="button"
+                onClick={toggleSelectAllVisible}
+                className="min-h-[44px] rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-muted"
+              >
+                Marcar visíveis
+              </button>
             </div>
-          )}
-        </div>
-      </ResponsiveSheet>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Mover seleção para status"
+                value=""
+                disabled={selectedIds.length === 0}
+                onChange={(e) => {
+                  if (e.target.value) handleBatchStatusChange(e.target.value);
+                }}
+                className="min-h-[44px] rounded-[10px] border border-line bg-app px-2.5 text-xs text-ink disabled:opacity-45"
+              >
+                <option value="">Status...</option>
+                {statuses.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+
+              {collections.length > 0 && (
+                <select
+                  aria-label="Adicionar seleção a uma coleção"
+                  value={batchColTarget}
+                  disabled={selectedIds.length === 0}
+                  onChange={(e) => {
+                    if (e.target.value) handleBatchAssignCollection(e.target.value);
+                  }}
+                  className="min-h-[44px] rounded-[10px] border border-line bg-app px-2.5 text-xs text-ink disabled:opacity-45"
+                >
+                  <option value="">Coleção...</option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={handleBatchDelete}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-line bg-app px-3 text-xs font-semibold text-rose-400 hover:border-rose-400 disabled:opacity-45"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                Excluir
+              </button>
+
+              <button
+                type="button"
+                onClick={clearSelectionMode}
+                className="min-h-[44px] rounded-[10px] px-3 text-xs text-muted hover:text-ink"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Conteúdo Principal */}
+        {isSyncing && domainScopedItems.length === 0 ? (
+          <NativeSkeleton variant={layoutMode === 'detailed' ? 'row' : 'card'} count={6} />
+        ) : domainScopedItems.length === 0 ? (
+          <NativeEmptyState
+            icon={Library}
+            title={listVocab.emptyTitle}
+            message="Adicione a primeira obra deste mundo para começar sua estante."
+            actionLabel={
+              onNavigateAdd ? listVocab.emptyCta || list.emptyBacklogCta : ''
+            }
+            onAction={
+              onNavigateAdd
+                ? () =>
+                    onNavigateAdd(
+                      '',
+                      selectedDomain === 'all' ? activeDomain : selectedDomain
+                    )
+                : null
+            }
+          />
+        ) : filteredAndSortedItems.length === 0 ? (
+          <NativeEmptyState
+            icon={Search}
+            title="Nenhuma obra encontrada"
+            message={list.emptyMessage}
+            actionLabel="Limpar filtros"
+            onAction={clearAllFilters}
+          />
+        ) : selectedDomain === 'music' && layoutMode === 'discography' ? (
+          <Suspense fallback={<NativeSkeleton variant="card" count={2} />}>
+            <MusicDiscographyView
+              items={filteredAndSortedItems}
+              onSelectItem={handleWorkCardClick}
+              onUpdateItem={onUpdateItem}
+              onQuickCatalogItem={onAddItem}
+              onOpenEntity={(ent) => setActiveEntity(ent)}
+              onShowToast={showToast}
+            />
+          </Suspense>
+        ) : layoutMode === 'shelf' ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-xs text-subtle">
+                Lombadas pela cor dominante da capa
+              </span>
+              <button
+                type="button"
+                onClick={() => setShelfGroupByTheme((v) => !v)}
+                className="min-h-[44px] rounded-[10px] border border-line bg-card px-3 text-xs font-medium text-ink hover:border-muted"
+              >
+                {shelfGroupByTheme ? 'Agrupar: Por Gênero' : 'Agrupar: Contínuo'}
+              </button>
+            </div>
+            <Suspense fallback={<NativeSkeleton variant="card" count={2} />}>
+              <SpineRenderer
+                items={visibleItems}
+                titleMode={titleMode}
+                groupByTheme={shelfGroupByTheme}
+                selectionMode={selectionMode}
+                selectedIds={selectedIds}
+                onSelectItem={handleWorkCardClick}
+                onLongPressItem={handleLongPressWork}
+              />
+            </Suspense>
+          </div>
+        ) : layoutMode === 'detailed' ? (
+          <div className="divide-y divide-line overflow-hidden rounded-[16px] border border-line bg-card">
+            {visibleItems.map((item) => {
+              const titles = getDisplayTitles(item, titleMode);
+              const itemDomain = inferDomainFromWork(item);
+              const formatBadge = formatCatalogCardFormatBadge(item);
+              const workLabel = getWorkTypeLabel(item, itemDomain);
+              const isSelected = selectedIds.includes(String(item.id));
+
+              const rowBody = (
+                <button
+                  type="button"
+                  onClick={() => handleWorkCardClick(item)}
+                  className={`flex min-h-[76px] w-full items-center gap-3 p-3 text-left transition-colors hover:bg-app ${
+                    isSelected ? 'bg-accent/10' : ''
+                  }`}
+                >
+                  {selectionMode && (
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border ${
+                        isSelected
+                          ? 'border-accent bg-accent text-accent-ink'
+                          : 'border-line bg-app'
+                      }`}
+                    >
+                      {isSelected && <Check className="h-3.5 w-3.5" strokeWidth={2} />}
+                    </span>
+                  )}
+                  <CoverArt
+                    item={item}
+                    compact
+                    className={
+                      itemDomain === 'music'
+                        ? 'h-12 w-12 shrink-0 rounded-[8px]'
+                        : 'h-16 w-11 shrink-0 rounded-[8px]'
+                    }
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-editorial text-sm font-semibold text-ink">
+                          {titles.primary}
+                        </p>
+                        {titles.secondary && (
+                          <p className="truncate text-[10px] italic text-subtle">
+                            {titles.secondary}
+                          </p>
+                        )}
+                      </div>
+                      <StarRatingDisplay
+                        work={item}
+                        size="sm"
+                        showNumeric
+                        className="shrink-0"
+                      />
+                    </div>
+
+                    <p className="truncate text-[11px] text-muted">
+                      {[
+                        formatBadge?.label || workLabel,
+                        item.creator || item.director || item.studio || item.author,
+                        item.releaseYear,
+                        itemDomain === 'games'
+                          ? item.completionType || item.storeOrLauncher
+                          : itemDomain === 'reading'
+                            ? item.bookFormat
+                            : itemDomain === 'music'
+                              ? item.subgenre || item.releaseFormat
+                              : item.audioFormat,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        statusId={item.status}
+                        domain={itemDomain}
+                        size="xs"
+                      />
+                      <span className="text-[10px] font-medium tabular-nums text-muted">
+                        {formatFlexibleProgressMetric(item)}
+                      </span>
+                      {Number(item.rewatchCount) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] tabular-nums text-accent">
+                          <RotateCcw className="h-2.5 w-2.5" strokeWidth={1.5} />
+                          #{item.rewatchCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+
+              const rowWithMenu =
+                contextMenuEnabled && !selectionMode ? (
+                  <NativeContextMenu
+                    triggerLabel={`Mais ações para ${titles.primary}`}
+                    items={[
+                      {
+                        id: 'open',
+                        label: 'Abrir ficha',
+                        icon: ExternalLink,
+                        onSelect: () => handleWorkCardClick(item),
+                      },
+                      {
+                        id: 'status',
+                        label: 'Mudar status',
+                        icon: Check,
+                        onSelect: () => setContextTargetWork(item),
+                      },
+                      {
+                        id: 'collection',
+                        label: 'Adicionar à coleção',
+                        icon: FolderPlus,
+                        onSelect: () => setContextTargetWork(item),
+                      },
+                      {
+                        id: 'delete',
+                        label: 'Excluir',
+                        icon: Trash2,
+                        destructive: true,
+                        onSelect: () => handleQuickDeleteSingleWork(item),
+                      },
+                    ]}
+                  >
+                    {rowBody}
+                  </NativeContextMenu>
+                ) : (
+                  rowBody
+                );
+
+              return (
+                <div
+                  key={item.id}
+                  data-list-virtual-item="true"
+                  style={{
+                    contentVisibility: 'auto',
+                    containIntrinsicSize: 'auto 88px',
+                  }}
+                >
+                  {swipeActionsEnabled && !selectionMode ? (
+                    <NativeSwipeActions
+                      itemLabel={titles.primary}
+                      onComplete={() => handleQuickStatusChange(item, 'completed')}
+                      onEdit={() => handleWorkCardClick(item)}
+                      onDelete={() => handleQuickDeleteSingleWork(item)}
+                    >
+                      {rowWithMenu}
+                    </NativeSwipeActions>
+                  ) : (
+                    rowWithMenu
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
+            {visibleItems.map((item, idx) => (
+              <div
+                key={item.id}
+                data-list-virtual-item="true"
+                style={{
+                  contentVisibility: 'auto',
+                  containIntrinsicSize: 'auto 260px',
+                }}
+              >
+                <WorkCard
+                  item={item}
+                  titleMode={titleMode}
+                  priority={idx < 6}
+                  selectionMode={selectionMode}
+                  selected={selectedIds.includes(String(item.id))}
+                  onSelectItem={handleWorkCardClick}
+                  onLongPressItem={handleLongPressWork}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {hasMoreVisible && (
+          <div ref={loadMoreRef} className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleLimit((prev) => prev + LIST_WINDOW_BATCH)
+              }
+              className="min-h-[44px] rounded-[12px] border border-line bg-card px-4 text-xs font-medium text-ink hover:border-accent"
+            >
+              Carregar mais ({filteredAndSortedItems.length - visibleItems.length}{' '}
+              restantes)
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Folha única lazy de Filtros e Ordenação ("Filtrar") */}
+      {filtersOpen && (
+        <Suspense fallback={null}>
+          <ListFilterSheet
+            isOpen={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            selectedDomain={selectedDomain}
+            formatQuickTabs={formatQuickTabs}
+            selectedWorkType={selectedWorkType}
+            setSelectedWorkType={setSelectedWorkType}
+            sortOptions={list.sortOptions}
+            sortBy={sortBy}
+            setSortBy={setSortBy}
+            collections={collections}
+            selectedCollectionId={selectedCollectionId}
+            setSelectedCollectionId={setSelectedCollectionId}
+            availableGenres={availableGenres}
+            selectedGenre={selectedGenre}
+            setSelectedGenre={setSelectedGenre}
+            availableFormats={availableFormats}
+            selectedFormat={selectedFormat}
+            setSelectedFormat={setSelectedFormat}
+            availableAudioTags={availableAudioTags}
+            selectedAudioFormat={selectedAudioFormat}
+            setSelectedAudioFormat={setSelectedAudioFormat}
+            titleModes={TITLE_MODES}
+            titleMode={titleMode}
+            setTitleMode={setTitleMode}
+            filteredCount={filteredAndSortedItems.length}
+            onClearAll={clearAllFilters}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha lazy de Coleções Personalizadas */}
+      {collectionManagerOpen && (
+        <Suspense fallback={null}>
+          <CollectionManagerSheet
+            isOpen={collectionManagerOpen}
+            onClose={() => setCollectionManagerOpen(false)}
+            collections={collections}
+            backlogItems={backlogItems}
+            activeCustomCollection={activeCustomCollection}
+            activeCollectionWorks={activeCollectionWorks}
+            onSelectCollection={(colId) => setSelectedCollectionId(colId)}
+            onCreateCollection={onCreateCollection}
+            onMoveCollection={onMoveCollection}
+            onDeleteCollection={onDeleteCollection}
+            onMoveCollectionWork={onMoveCollectionWork}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha lazy de Visões Salvas */}
+      {savedViewsSheetOpen && savedViewsEnabled && (
+        <Suspense fallback={null}>
+          <SavedViewsSheet
+            isOpen={savedViewsSheetOpen}
+            onClose={() => setSavedViewsSheetOpen(false)}
+            savedViews={savedViews}
+            activeViewId={activeSavedViewId}
+            currentSummary={currentViewSummary}
+            onCreateView={handleSaveCurrentView}
+            onApplyView={applySavedView}
+            onRenameView={handleRenameSavedView}
+            onDeleteView={handleDeleteSavedView}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha lazy de Menu de Contexto (pressionar e segurar / ações rápidas) */}
+      {contextTargetWork && contextMenuEnabled && (
+        <Suspense fallback={null}>
+          <WorkQuickContextSheet
+            item={contextTargetWork}
+            collections={collections}
+            onClose={() => setContextTargetWork(null)}
+            onOpenWork={(w) => onSelectItem?.(w)}
+            onChangeStatus={handleQuickStatusChange}
+            onAddToCollection={handleQuickAddCollection}
+            onStartSelectionMode={(w) => {
+              setSelectionMode(true);
+              setSelectedIds([String(w.id)]);
+            }}
+            onDeleteWork={handleQuickDeleteSingleWork}
+          />
+        </Suspense>
+      )}
 
       {rouletteOpen && (
         <Suspense fallback={null}>
@@ -1897,159 +2111,20 @@ export function ListScreen({
         </Suspense>
       )}
 
-      {/* Modal de Comparação e Mesclagem Manual de Duplicatas (v2.6.0 Fase 3) */}
-      <ResponsiveSheet
-        isOpen={duplicatesModalOpen}
-        onClose={() => setDuplicatesModalOpen(false)}
-        title={`Possíveis duplicatas (${duplicateReport.count})`}
-        subtitle="Nada é mesclado automaticamente. Compare os registros e escolha o que deseja manter."
-        icon={GitMerge}
-        ariaLabel="Comparar e mesclar possíveis duplicatas"
-      >
-        <div className="space-y-4 p-1" data-testid="duplicates-comparison-modal">
-          {duplicateReport.groups.length === 0 ? (
-            <p className="text-xs text-muted">
-              Nenhuma duplicata pendente neste domínio.
-            </p>
-          ) : (
-            duplicateReport.groups.map((group) => {
-              const selectedPrimaryId =
-                chosenPrimaryByGroup[group.groupId] || group.recommendedPrimaryId;
-              const primaryWork =
-                group.items.find((w) => w.id === selectedPrimaryId) || group.items[0];
-              const secondaryWorks = group.items.filter((w) => w.id !== primaryWork.id);
-
-              return (
-                <section
-                  key={group.groupId}
-                  className="space-y-3 rounded-[6px] border border-line bg-app p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="font-editorial truncate text-sm font-semibold text-ink">
-                        {group.title}
-                      </h3>
-                      <p className="text-[11px] text-muted">{group.reason}</p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {group.items.map((rec) => {
-                      const isPrimary = rec.id === primaryWork.id;
-                      const isRecommended = rec.id === group.recommendedPrimaryId;
-                      const recDomain = inferDomainFromWork(rec);
-                      const recStatus = getStatusConfigForDomain(rec.status, recDomain);
-                      const recCriteriaCount = rec.criteriaScores
-                        ? Object.values(rec.criteriaScores).filter((v) => typeof v === 'number' && v > 0).length
-                        : 0;
-                      const recNotesPreview = String(rec.notes || '').trim();
-
-                      return (
-                        <div
-                          key={rec.id}
-                          className={`space-y-2 rounded-[6px] border p-2.5 ${
-                            isPrimary
-                              ? 'border-accent bg-card'
-                              : 'border-line bg-card/70'
-                          }`}
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <CoverArt
-                              item={rec}
-                              compact
-                              className={`w-10 shrink-0 rounded-[6px] ${
-                                recDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'
-                              }`}
-                            />
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <p className="font-editorial truncate text-xs font-semibold text-ink">
-                                {rec.title}
-                              </p>
-                              <p className="truncate text-[11px] text-muted">
-                                {[
-                                  rec.creator || rec.author || rec.director || null,
-                                  rec.releaseYear || null,
-                                  rec.isManual || rec.ids?.source === 'manual' ? 'Manual' : rec.sourceBadge || 'API',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] tabular-nums text-subtle">
-                                <span>{recStatus?.label || rec.status}</span>
-                                {recCriteriaCount > 0 && <span>· {recCriteriaCount} critérios</span>}
-                                {Number(rec.pagesRead) > 0 && <span>· {rec.pagesRead} págs</span>}
-                                {Number(rec.hoursPlayed) > 0 && <span>· {rec.hoursPlayed}h</span>}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2">
-                            <StarRatingDisplay work={rec} size="sm" showNumeric />
-                            {isRecommended && (
-                              <span className="rounded-[4px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-ink">
-                                Mais completo
-                              </span>
-                            )}
-                          </div>
-
-                          {recNotesPreview && (
-                            <p className="line-clamp-2 text-[11px] text-muted">
-                              {recNotesPreview}
-                            </p>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setChosenPrimaryByGroup((prev) => ({
-                                ...prev,
-                                [group.groupId]: rec.id,
-                              }))
-                            }
-                            aria-pressed={isPrimary}
-                            className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-[6px] border px-2.5 text-xs font-medium ${
-                              isPrimary
-                                ? 'border-accent bg-accent/15 text-ink'
-                                : 'border-line bg-app text-muted hover:text-ink'
-                            }`}
-                          >
-                            {isPrimary ? 'Registro principal selecionado' : 'Manter como principal'}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {secondaryWorks.map((sec) => (
-                    <div
-                      key={sec.id}
-                      className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-2"
-                    >
-                      {group.domain === 'reading' && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkDuplicateAsEdition(primaryWork, sec)}
-                          className="inline-flex min-h-[44px] items-center rounded-[6px] border border-line bg-card px-3 text-xs font-medium text-ink hover:border-muted"
-                        >
-                          Manter como edição (editionOf)
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleManualMergeDuplicates(primaryWork, sec)}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink"
-                      >
-                        <GitMerge className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Mesclar registros</span>
-                      </button>
-                    </div>
-                  ))}
-                </section>
-              );
-            })
-          )}
-        </div>
-      </ResponsiveSheet>
+      {/* Folha lazy de Comparação e Mesclagem Manual de Duplicatas */}
+      {duplicatesModalOpen && (
+        <Suspense fallback={null}>
+          <DuplicatesComparisonSheet
+            isOpen={duplicatesModalOpen}
+            onClose={() => setDuplicatesModalOpen(false)}
+            duplicateReport={duplicateReport}
+            chosenPrimaryByGroup={chosenPrimaryByGroup}
+            setChosenPrimaryByGroup={setChosenPrimaryByGroup}
+            onMarkAsEdition={handleMarkDuplicateAsEdition}
+            onManualMerge={handleManualMergeDuplicates}
+          />
+        </Suspense>
+      )}
 
       {/* Página / Folha de Entidade (Autor, Diretor, Estúdio, Elenco, Banda) */}
       <Suspense fallback={null}>
@@ -2074,6 +2149,6 @@ export function ListScreen({
           />
         )}
       </Suspense>
-    </div>
+    </NativePullToRefresh>
   );
 }

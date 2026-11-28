@@ -1,5 +1,7 @@
 import {
+  Activity,
   BarChart3,
+  Cloud,
   Command,
   Download,
   Film,
@@ -8,6 +10,7 @@ import {
   Library,
   Palette,
   Plus,
+  RefreshCw,
   Search,
   User,
   Users,
@@ -28,6 +31,9 @@ const ICON_MAP = {
   command: Command,
   download: Download,
   folder: FolderOpen,
+  cloud: Cloud,
+  refresh: RefreshCw,
+  activity: Activity,
 };
 
 export function CommandPalette({
@@ -42,6 +48,10 @@ export function CommandPalette({
   onOpenRoulette,
   onExportBackup,
   onToggleFocusTheme,
+  onSyncNow,
+  onCheckPwaUpdate,
+  onOpenDiagnostics,
+  onCycleTheme,
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -60,6 +70,10 @@ export function CommandPalette({
         onOpenRoulette,
         onExportBackup,
         onToggleFocusTheme,
+        onSyncNow,
+        onCheckPwaUpdate,
+        onOpenDiagnostics,
+        onCycleTheme,
       }),
     [
       query,
@@ -72,6 +86,10 @@ export function CommandPalette({
       onOpenRoulette,
       onExportBackup,
       onToggleFocusTheme,
+      onSyncNow,
+      onCheckPwaUpdate,
+      onOpenDiagnostics,
+      onCycleTheme,
     ]
   );
 
@@ -123,6 +141,16 @@ export function CommandPalette({
       }
       return;
     }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      if (results.length > 0) setActiveIndex(0);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      if (results.length > 0) setActiveIndex(results.length - 1);
+      return;
+    }
     if (e.key === 'Enter' && activeEntry) {
       e.preventDefault();
       handleExecute(activeEntry);
@@ -163,10 +191,16 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Fechar paleta de comandos"
-            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[4px] border border-line text-muted hover:text-ink"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-line text-muted hover:text-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
+        </div>
+
+        <div role="status" aria-live="polite" className="sr-only">
+          {results.length === 0
+            ? 'Nenhum resultado encontrado'
+            : `${results.length} resultados disponíveis`}
         </div>
 
         <ul

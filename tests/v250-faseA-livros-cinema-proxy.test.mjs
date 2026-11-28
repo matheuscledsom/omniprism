@@ -471,8 +471,12 @@ describe('OMNIPRISM v2.5.0 Fase A — 4. Universos: TMDB collection + keyword/di
     assert.match(radarSrc, /UNCLASSIFIED_FRANCHISE_TIER/);
 
     const detailSrc = readSrc('src/components/WorkDetailPage.jsx');
-    assert.match(detailSrc, /book-editions-relation/);
-    assert.match(detailSrc, /buildEditionLinkPatch/);
+    const editionsSecSrc = readSrc(
+      'src/components/work/sections/WorkBookEditionsSection.jsx'
+    );
+    const editSheetSrc = readSrc('src/components/work/WorkEditSheet.jsx');
+    assert.match(editionsSecSrc, /book-editions-relation/);
+    assert.match(editSheetSrc, /buildEditionLinkPatch/);
     assert.match(detailSrc, /formatAnimeEpisodeCountLabel/);
   });
 });

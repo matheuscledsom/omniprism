@@ -18,6 +18,7 @@ import {
 } from '../services/franchiseService';
 import { fetchIgdbFranchiseGames } from '../services/gameDepthService';
 import { StatusBadge } from './StatusBadge';
+import { NativeStepper } from './native/NativeStepper';
 
 const MANUAL_RELATION_OPTIONS = [
   { id: 'SEQUEL', label: 'Sequência' },
@@ -344,30 +345,32 @@ export function FranchiseRadarPanel({
           onSubmit={handleSaveManualTotals}
           className="grid grid-cols-1 gap-2 rounded-[6px] border border-line bg-card p-3 sm:grid-cols-2"
         >
-          <label className="block space-y-1">
+          <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-app px-3 py-2">
             <span className="text-[11px] text-muted">Total Linha Principal</span>
-            <input
-              type="number"
-              min="1"
-              max="999"
-              value={mainTotalInput}
-              onChange={(e) => setMainTotalInput(e.target.value)}
-              placeholder="Ex.: 5"
-              className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+            <NativeStepper
+              label="Total Linha Principal"
+              value={Number(mainTotalInput) || 0}
+              min={0}
+              max={999}
+              step={1}
+              largeStep={5}
+              formatValue={(v) => (v > 0 ? String(v) : '—')}
+              onChange={(val) => setMainTotalInput(val > 0 ? String(val) : '')}
             />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[11px] text-muted">Total Universo Completo (opcional)</span>
-            <input
-              type="number"
-              min="1"
-              max="9999"
-              value={universeTotalInput}
-              onChange={(e) => setUniverseTotalInput(e.target.value)}
-              placeholder="Ex.: 12"
-              className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-[10px] border border-line bg-app px-3 py-2">
+            <span className="text-[11px] text-muted">Total Universo Completo</span>
+            <NativeStepper
+              label="Total Universo Completo"
+              value={Number(universeTotalInput) || 0}
+              min={0}
+              max={9999}
+              step={1}
+              largeStep={5}
+              formatValue={(v) => (v > 0 ? String(v) : '—')}
+              onChange={(val) => setUniverseTotalInput(val > 0 ? String(val) : '')}
             />
-          </label>
+          </div>
           <div className="flex items-center gap-2 sm:col-span-2">
             <button
               type="submit"

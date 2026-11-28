@@ -293,14 +293,23 @@ describe('OMNIPRISM v2.4.0 — Fase 2.2 & 2.3: Imagens 2:3/1:1, Paginacao >200, 
   it('aplica code-splitting em modulos pesados e exibe banner discreto "Nova versao disponivel" do PWA', () => {
     const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
     const detailSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/WorkDetailPage.jsx'), 'utf8');
+    const episodesSecSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/work/sections/WorkCinemaEpisodesSection.jsx'),
+      'utf8'
+    );
+    const franchiseSecSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/work/sections/WorkFranchiseSection.jsx'),
+      'utf8'
+    );
     const profileSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/screens/ProfileScreen.jsx'), 'utf8');
     const bannerSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/PwaUpdateBanner.jsx'), 'utf8');
 
     assert.match(appSrc, /PwaUpdateBanner/);
     assert.match(appSrc, /codice:pwa-update-available/);
     assert.match(bannerSrc, /Nova versão disponível/);
-    assert.match(detailSrc, /const EpisodeListTab = lazy\(/);
-    assert.match(detailSrc, /const FranchiseRadarPanel = lazy\(/);
+    assert.match(detailSrc, /const WorkEditSheet = lazy\(/);
+    assert.match(episodesSecSrc, /const EpisodeListTab = lazy\(/);
+    assert.match(franchiseSecSrc, /const FranchiseRadarPanel = lazy\(/);
     assert.match(profileSrc, /const ProfileSettingsDrawer = lazy\(/);
   });
 });

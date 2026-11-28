@@ -1,0 +1,10 @@
+export const WORK_RATING_SECTION_ID = 'work-rating-and-summary';
+export const WORK_DETAILS_SECTION_ID = 'work-atmosphere-details-attribution';
+export const WORK_BOOK_EDITIONS_SECTION_ID = 'reading-book-editions';
+export const WORK_FRANCHISE_SECTION_ID = 'work-franchise-universe';
+export const WORK_READING_PROGRESS_SECTION_ID = 'reading-progress-and-format';
+export const WORK_GAMES_PROGRESS_SECTION_ID = 'games-campaign-and-achievements';
+export const WORK_MUSIC_TRACKS_SECTION_ID = 'music-tracks-and-listens';
+export const WORK_CINEMA_EPISODES_SECTION_ID = 'cinema-episodic-progress';
+export const WORK_DIARY_SECTION_ID = 'work-diary-and-quotes';
+export const FUTURE_ECHOES_EXAMPLE_SECTION_ID = 'example-future-echoes';

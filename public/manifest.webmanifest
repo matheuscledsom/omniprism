@@ -45,8 +45,8 @@
     {
       "name": "Catalogar Obra",
       "short_name": "Catalogar",
-      "description": "Adicionar novo filme, série ou anime ao catálogo",
-      "url": "/?tab=add",
+      "description": "Abrir busca de catalogação para adicionar nova obra",
+      "url": "/#/add",
       "icons": [
         {
           "src": "/icons/icon-192.png",
@@ -56,10 +56,23 @@
       ]
     },
     {
-      "name": "Continuar Assistindo",
-      "short_name": "Continuar",
-      "description": "Retomar sessão em andamento no catálogo",
-      "url": "/?tab=home",
+      "name": "Buscar no Catálogo",
+      "short_name": "Buscar",
+      "description": "Abrir busca rápida e paleta de comandos no catálogo local",
+      "url": "/#/search",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Em Andamento",
+      "short_name": "Em andamento",
+      "description": "Retomar obras em andamento nos 4 mundos",
+      "url": "/#/doing",
       "icons": [
         {
           "src": "/icons/icon-192.png",
@@ -68,5 +81,14 @@
         }
       ]
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
 }
