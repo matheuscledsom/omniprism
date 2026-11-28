@@ -1548,6 +1548,13 @@ export function App() {
           ? `Obra catalogada como ${completedLabel}`
           : 'Obra salva no catálogo',
       type: 'success',
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          handleBatchRemoveWithCloud([itemId]);
+          showToast({ message: 'Adição desfeita', type: 'info' });
+        },
+      },
     });
 
     if (itemWithId.coverUrl) {

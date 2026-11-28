@@ -137,15 +137,17 @@ describe('OMNIPRISM v2.4.0 — Fase 4.1: Catalogar search-first, folha enxuta e 
 
   it('wiring de AddScreen tem foco automatico, grade de capas, cadastro manual discreto, alerta de duplicata e StarRatingPicker', () => {
     const addSrc = readSrc('src/screens/AddScreen.jsx');
+    const quickSheetSrc = readSrc('src/components/catalog/QuickCatalogSheet.jsx');
+    const gamesQuickSrc = readSrc('src/components/catalog/GamesQuickFields.jsx');
     assert.match(addSrc, /searchInputRef/);
     assert.match(addSrc, /data-testid="search-results-cover-grid"/);
     assert.match(addSrc, /data-testid="manual-catalog-link"/);
-    assert.match(addSrc, /data-testid="duplicate-warning-banner"/);
+    assert.match(quickSheetSrc, /data-testid="duplicate-warning-banner"/);
     assert.match(addSrc, /getQuickSheetLeanFields/);
     assert.match(addSrc, /findCatalogDuplicate/);
-    assert.match(addSrc, /Onde você está jogando\?/);
-    assert.match(addSrc, /Outra plataforma/);
-    assert.match(addSrc, /<StarRatingPicker/);
+    assert.match(gamesQuickSrc, /Onde você está jogando\?/);
+    assert.match(gamesQuickSrc, /Outra plataforma/);
+    assert.match(quickSheetSrc, /<StarRatingPicker/);
   });
 });
 

@@ -566,10 +566,11 @@ describe('OMNIPRISM v2.6.0 — FASE 2: Livros Brasileiros + Busca ISBN + Cadastr
 
   it('7. UI e segurança: AddScreen, WorkDetailPage (read-mode zero inputs preservado), EntitySheetModal e AboutCreditsModal', () => {
     const addScreen = readText('src/screens/AddScreen.jsx');
+    const manualSheet = readText('src/components/catalog/ManualCatalogSheet.jsx');
     assert.ok(addScreen.includes('Buscar por ISBN'));
     assert.ok(addScreen.includes('Não achou? Cadastrar manualmente'));
-    assert.ok(addScreen.includes('Mais detalhes'));
-    assert.ok(addScreen.includes('accept="image/*"'));
+    assert.ok(manualSheet.includes('Mais detalhes'));
+    assert.ok(manualSheet.includes('accept="image/*"'));
 
     const workDetail = readText('src/components/WorkDetailPage.jsx');
     assert.ok(workDetail.includes('Vincular a uma fonte'));
