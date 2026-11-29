@@ -43,6 +43,9 @@ const AiProvidersPanel = lazy(() =>
 const BadgesGallery = lazy(() =>
   import('../components/BadgesGallery').then((m) => ({ default: m.BadgesGallery }))
 );
+const MyLibrarySection = lazy(() =>
+  import('../components/MyLibrarySection').then((m) => ({ default: m.MyLibrarySection }))
+);
 const PostDetailModal = lazy(() =>
   import('../components/PostDetailModal').then((m) => ({ default: m.PostDetailModal }))
 );
@@ -1385,6 +1388,21 @@ export function ProfileScreen({
               </div>
             </div>
           </section>
+
+          {/* 4B. MINHA BIBLIOTECA LOCAL (EPUB / PDF / CBZ + MY CLIPPINGS) */}
+          <Suspense
+            fallback={
+              <div className="border-t border-line pt-5">
+                <NativeSkeleton variant="row" count={2} />
+              </div>
+            }
+          >
+            <MyLibrarySection
+              items={items}
+              onUpdateItem={onUpdateItem}
+              onSelectItem={onSelectItem}
+            />
+          </Suspense>
 
           {/* 5. ATIVIDADE RECENTE */}
           {recentActivityWorks.length > 0 && (

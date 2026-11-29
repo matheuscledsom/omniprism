@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'patch',
   date: '2026-11',
   summary:
-    'OmniPrism v2.7.3: fundação visual nativa (tokens OKLCH, fontes self-hosted offline, háptica e primitivos táteis), shell nativo opcional (nativeShell), Catalogar em NativeSheet com quickFields, Ficha da Obra modular em seções registradas (workSections) com edição em folha nativa, Estante com NativeStepper digitável/acelerado, swipe com guarda de borda (28 px), pull-to-refresh e Visões Salvas locais, além de Toast/Desfazer unificados e limpeza de CSS morto.',
+    'OmniPrism v2.7.4 (Fase 5A — Minha Biblioteca no Perfil e Importação): stores locais `book_files` e `reading_sessions` no IndexedDB v3 preservando todas as stores antigas, importação múltipla de `.epub`, `.pdf`, `.cbz` (com aviso para `.cbr`) e `My Clippings.txt` (PT-BR e EN), deduplicação/religação por SHA-256, backup `omniprism-backup-v2` apenas de metadados (`hasLocalFile`, zero binários), métricas puras de leitura/ritmo em 14 dias e vínculo bidirecional por `updated_at` com obras do Catálogo de Leitura.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'patch',
     date: '2026-11',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'IndexedDB v3 aditivo (`book_files` e `reading_sessions`) preservando integralmente as 5 stores anteriores, com `navigator.storage.persist()`, aviso acima de 200 MB e tratamento claro de cota cheia.',
+      'Importação múltipla com progresso e cancelamento para `.epub` (OPF/capa), `.pdf` (páginas e capa da 1ª página), `.cbz` (ordem natural sem `__MACOSX`), aviso didático para `.cbr` e importador de `My Clippings.txt` (PT-BR e EN, BOM, dedupe e sobreposição).',
+      'Backup `omniprism-backup-v2` estritamente sem binários (exporta apenas metadados + `hasLocalFile`), com religação por hash SHA-256 ou título sem perder progresso, destaques nem vocabulário.',
+      'Seção Minha Biblioteca no Perfil com métricas tabulares (formatos, em leitura, páginas lidas/restantes, % média e ritmo de 14 dias), estante local e folha de detalhes com vínculo ao Catálogo de Leitura.',
+    ],
+  },
+  {
+    version: '2.7.3',
+    codename: '',
+    label: 'v2.7.3',
+    releaseType: 'patch',
+    date: '2026-11',
+    summary:
+      'OmniPrism v2.7.3: fundação visual nativa (tokens OKLCH, fontes self-hosted offline, háptica e primitivos táteis), shell nativo opcional (nativeShell), Catalogar em NativeSheet com quickFields, Ficha da Obra modular em seções registradas (workSections) com edição em folha nativa, Estante com NativeStepper digitável/acelerado, swipe com guarda de borda (28 px), pull-to-refresh e Visões Salvas locais, além de Toast/Desfazer unificados e limpeza de CSS morto.',
     highlights: [
       'Fundação e primitivos nativos (Fases 3A–3D): tokens de espaço/tipografia/mola, fontes self-hosted offline, háptica respeitando prefers-reduced-motion, Laboratório de interruptores, aparência local por aparelho e Shell Nativo opcional (nativeShell).',
       'Catalogar (4A): busca primeiro + NativeSheet de confirmação e cadastro manual com status sem pré-seleção, avaliação por 5 critérios (44×44 px), registro quickFields e Desfazer.',

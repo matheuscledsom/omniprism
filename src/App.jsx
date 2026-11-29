@@ -1814,6 +1814,29 @@ export function App() {
       ) {
         await importEpisodeEvaluations(nextWs.episodeEvaluations).catch(() => {});
       }
+      if (
+        (Array.isArray(nextWs.bookFiles) && nextWs.bookFiles.length > 0) ||
+        (Array.isArray(nextWs.bookReadingSessions) && nextWs.bookReadingSessions.length > 0)
+      ) {
+        try {
+          const storageMod = await import('./services/bookStorage.js');
+          if (Array.isArray(nextWs.bookFiles) && nextWs.bookFiles.length > 0) {
+            await storageMod.restoreBookFilesFromBackup(nextWs.bookFiles, {
+              mode: restored.mode,
+            });
+          }
+          if (Array.isArray(nextWs.bookReadingSessions)) {
+            for (const session of nextWs.bookReadingSessions) {
+              await storageMod.saveBookReadingSession(session);
+            }
+          }
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('omniprism:library-updated'));
+          }
+        } catch {
+          // Protege restauração principal mesmo em modo privado restrito
+        }
+      }
       const summaryText = restored.summary?.label ? ` (${restored.summary.label})` : '';
       showToast({
         message:

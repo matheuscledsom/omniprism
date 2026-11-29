@@ -35,6 +35,37 @@ export function base64ToUint8(base64Str) {
   return out;
 }
 
+export function stripBinaryBookFileForBackup(book) {
+  if (!book || typeof book !== 'object') return null;
+  const hasLocalFile = Boolean(book.blob != null || book.hasLocalFile === true);
+  return {
+    id: String(book.id || ''),
+    workId: book.workId ? String(book.workId) : null,
+    title: String(book.title || 'Sem título').trim() || 'Sem título',
+    author: String(book.author || '').trim(),
+    language: String(book.language || '').trim(),
+    format: String(book.format || 'epub').trim().toLowerCase(),
+    mimeType: String(book.mimeType || '').trim(),
+    size: Math.max(0, Math.round(Number(book.size) || 0)),
+    contentHash: String(book.contentHash || '').trim().toLowerCase(),
+    hasLocalFile,
+    locator: book.locator ?? null,
+    currentPage: Math.max(0, Math.round(Number(book.currentPage) || 0)),
+    totalPages:
+      book.totalPages !== null && book.totalPages !== undefined && Number(book.totalPages) > 0
+        ? Math.round(Number(book.totalPages))
+        : null,
+    progressPct: Math.max(0, Math.min(100, Number(book.progressPct) || 0)),
+    status: String(book.status || 'unread').trim().toLowerCase(),
+    bookmarks: Array.isArray(book.bookmarks) ? book.bookmarks : [],
+    highlights: Array.isArray(book.highlights) ? book.highlights : [],
+    vocabulary: Array.isArray(book.vocabulary) ? book.vocabulary : [],
+    importedAt: book.importedAt || null,
+    lastReadAt: book.lastReadAt || null,
+    updatedAt: book.updatedAt || book.importedAt || null,
+  };
+}
+
 export function stripBase64MediaFromWorks(
   payload,
   { preserveCompressedManualCovers = false } = {}
@@ -67,11 +98,18 @@ export function stripBase64MediaFromWorks(
   if (Array.isArray(clone.items)) {
     clone.items = clone.items.map(sanitizeWork);
   }
-  if (clone.tables && typeof clone.tables === 'object' && Array.isArray(clone.tables.works)) {
-    clone.tables = {
-      ...clone.tables,
-      works: clone.tables.works.map(sanitizeWork),
-    };
+  if (Array.isArray(clone.bookFiles)) {
+    clone.bookFiles = clone.bookFiles.map(stripBinaryBookFileForBackup).filter(Boolean);
+  }
+  if (clone.tables && typeof clone.tables === 'object') {
+    const nextTables = { ...clone.tables };
+    if (Array.isArray(nextTables.works)) {
+      nextTables.works = nextTables.works.map(sanitizeWork);
+    }
+    if (Array.isArray(nextTables.book_files)) {
+      nextTables.book_files = nextTables.book_files.map(stripBinaryBookFileForBackup).filter(Boolean);
+    }
+    clone.tables = nextTables;
   }
   return clone;
 }

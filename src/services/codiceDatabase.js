@@ -191,10 +191,49 @@ export function buildCodiceDatabase({
   follows = [],
   wallPosts = [],
   directMessages = [],
+  bookFiles = [],
+  bookReadingSessions = [],
 } = {}) {
   const safeItems = Array.isArray(items) ? items : [];
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeSessions = Array.isArray(readingSessions) ? readingSessions : [];
+  const safeBookFiles = (Array.isArray(bookFiles) ? bookFiles : [])
+    .filter((b) => b && typeof b === 'object')
+    .map((b) => ({
+      id: String(b.id || createUuid()),
+      workId: b.workId ? String(b.workId) : null,
+      title: String(b.title || 'Sem título').trim() || 'Sem título',
+      author: String(b.author || '').trim(),
+      language: String(b.language || '').trim(),
+      format: String(b.format || 'epub').trim().toLowerCase(),
+      mimeType: String(b.mimeType || '').trim(),
+      size: Math.max(0, Math.round(Number(b.size) || 0)),
+      contentHash: String(b.contentHash || '').trim().toLowerCase(),
+      hasLocalFile: Boolean(b.blob != null || b.hasLocalFile === true),
+      locator: b.locator ?? null,
+      currentPage: Math.max(0, Math.round(Number(b.currentPage) || 0)),
+      totalPages:
+        b.totalPages !== null && b.totalPages !== undefined && Number(b.totalPages) > 0
+          ? Math.round(Number(b.totalPages))
+          : null,
+      progressPct: Math.max(0, Math.min(100, Number(b.progressPct) || 0)),
+      status: String(b.status || 'unread').trim().toLowerCase(),
+      bookmarks: Array.isArray(b.bookmarks) ? b.bookmarks : [],
+      highlights: Array.isArray(b.highlights) ? b.highlights : [],
+      vocabulary: Array.isArray(b.vocabulary) ? b.vocabulary : [],
+      importedAt: b.importedAt || null,
+      lastReadAt: b.lastReadAt || null,
+      updatedAt: b.updatedAt || b.importedAt || null,
+    }));
+  const safeBookReadingSessions = (Array.isArray(bookReadingSessions) ? bookReadingSessions : [])
+    .filter((s) => s && typeof s === 'object' && s.bookId)
+    .map((s) => ({
+      id: String(s.id || createUuid()),
+      bookId: String(s.bookId),
+      startedAt: s.startedAt || new Date().toISOString(),
+      endedAt: s.endedAt || s.startedAt || new Date().toISOString(),
+      pagesRead: Math.max(0, Number(s.pagesRead) || 0),
+    }));
   const safeEpisodeEvaluations = (Array.isArray(episodeEvaluations) ? episodeEvaluations : [])
     .filter((e) => e && e.workId)
     .map((e) => ({
@@ -649,6 +688,8 @@ export function buildCodiceDatabase({
       follows: Array.isArray(follows) ? follows : [],
       wall_posts: Array.isArray(wallPosts) ? wallPosts : [],
       direct_messages: Array.isArray(directMessages) ? directMessages : [],
+      book_files: safeBookFiles,
+      book_reading_sessions: safeBookReadingSessions,
     },
     metadata: {
       streak: streak || { count: 0, lastDate: null, history: [], dailyLogs: {} },
@@ -728,6 +769,16 @@ export function migrateDatabase(rawData) {
       follows: Array.isArray(t.follows) ? t.follows : [],
       wallPosts: Array.isArray(t.wall_posts) ? t.wall_posts : [],
       directMessages: Array.isArray(t.direct_messages) ? t.direct_messages : [],
+      bookFiles: Array.isArray(t.book_files)
+        ? t.book_files
+        : Array.isArray(rawData.bookFiles)
+          ? rawData.bookFiles
+          : [],
+      bookReadingSessions: Array.isArray(t.book_reading_sessions)
+        ? t.book_reading_sessions
+        : Array.isArray(rawData.bookReadingSessions)
+          ? rawData.bookReadingSessions
+          : [],
     });
   }
 
@@ -746,6 +797,10 @@ export function migrateDatabase(rawData) {
     collections: Array.isArray(rawData.collections) ? rawData.collections : [],
     episodeEvaluations: Array.isArray(rawData.episodeEvaluations)
       ? rawData.episodeEvaluations
+      : [],
+    bookFiles: Array.isArray(rawData.bookFiles) ? rawData.bookFiles : [],
+    bookReadingSessions: Array.isArray(rawData.bookReadingSessions)
+      ? rawData.bookReadingSessions
       : [],
   });
 }
@@ -791,6 +846,8 @@ export function hydrateAppSnapshotFromDatabase(db) {
     follows,
     wall_posts,
     direct_messages,
+    book_files,
+    book_reading_sessions,
   } = normalized.tables;
 
   const authorMap = new Map(authors.map((a) => [a.id, a]));
@@ -865,6 +922,8 @@ export function hydrateAppSnapshotFromDatabase(db) {
     follows: follows || [],
     wallPosts: wall_posts || [],
     directMessages: direct_messages || [],
+    bookFiles: Array.isArray(book_files) ? book_files : [],
+    bookReadingSessions: Array.isArray(book_reading_sessions) ? book_reading_sessions : [],
   };
 }
 
