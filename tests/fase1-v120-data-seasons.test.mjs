@@ -111,6 +111,8 @@ describe('Fase 1 (v1.2.0) — IndexedDB Relacional, Isolamento de Sinopse, Tempo
       RELATIONAL_STORES.episodeReviews,
       RELATIONAL_STORES.sessionsLog,
       RELATIONAL_STORES.apiCache,
+      RELATIONAL_STORES.bookFiles,
+      RELATIONAL_STORES.readingSessions,
     ]);
 
     const worksMeta = createdStores.find((s) => s.storeName === 'works');

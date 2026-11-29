@@ -54,6 +54,8 @@ function createEmptyMemoryDb() {
     [RELATIONAL_STORES.episodeReviews]: new Map(),
     [RELATIONAL_STORES.sessionsLog]: new Map(),
     [RELATIONAL_STORES.apiCache]: new Map(),
+    [RELATIONAL_STORES.bookFiles]: new Map(),
+    [RELATIONAL_STORES.readingSessions]: new Map(),
   };
 }
 
@@ -140,6 +142,27 @@ export function openRelationalDb(idbFactory = null) {
           }
           // v1 -> v2 é estritamente aditiva nos documentos armazenados em `works`,
           // preservando todas as 5 stores, índices e dados existentes sem exclusão.
+          // v2 -> v3 adiciona apenas `book_files` e `reading_sessions` sem tocar nas stores anteriores.
+          if (oldVersion < 3) {
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.bookFiles)) {
+              const bfStore = db.createObjectStore(RELATIONAL_STORES.bookFiles, {
+                keyPath: 'id',
+              });
+              bfStore.createIndex('by_workId', 'workId', { unique: false });
+              bfStore.createIndex('by_contentHash', 'contentHash', { unique: false });
+              bfStore.createIndex('by_format', 'format', { unique: false });
+              bfStore.createIndex('by_updatedAt', 'updatedAt', { unique: false });
+              bfStore.createIndex('by_lastReadAt', 'lastReadAt', { unique: false });
+            }
+
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.readingSessions)) {
+              const rsStore = db.createObjectStore(RELATIONAL_STORES.readingSessions, {
+                keyPath: 'id',
+              });
+              rsStore.createIndex('by_bookId', 'bookId', { unique: false });
+              rsStore.createIndex('by_startedAt', 'startedAt', { unique: false });
+            }
+          }
         } catch {
           // Modo privado pode restringir schema IndexedDB
         }
@@ -972,6 +995,15 @@ export const RELATIONAL_ADDITIVE_MIGRATIONS = Object.freeze([
       'Adiciona lifeWork (compatível com gameRating11=11), rating interno 0..100, ratingManualOverride e franchiseTier de forma aditiva.',
     migrateWork(work = {}) {
       return normalizeRelationalWorkRecord(work);
+    },
+  }),
+  Object.freeze({
+    version: 3,
+    id: 'v3-local-library-stores',
+    description:
+      'Adiciona stores locais book_files e reading_sessions no IndexedDB preservando todas as stores e obras existentes.',
+    migrateWork(work = {}) {
+      return work;
     },
   }),
 ]);

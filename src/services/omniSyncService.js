@@ -345,7 +345,7 @@ export function mapLocalWorkToCatalogRow(
   const cleanBackdropUrl = normalizeHttpUrl(work.backdropUrl);
   const cleanExternalRatings = normalizeExternalRatings(work.externalRatings);
 
-  const pagesRead = Math.max(0, Math.round(Number(work.pagesRead) || 0));
+  const pagesRead = Math.max(0, Math.round(Number(work.pagesRead ?? work.currentPage) || 0));
   const totalPages = Number(work.totalPages) > 0 ? Math.round(Number(work.totalPages)) : null;
   const chaptersRead = Math.max(0, Math.round(Number(work.chaptersRead) || 0));
   const isbnOrDoi = String(work.isbnOrDoi || work.isbn || work.doi || '').trim();

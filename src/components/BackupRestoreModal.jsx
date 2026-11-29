@@ -135,9 +135,21 @@ export function BackupRestoreModal({
     const episodeEvaluations =
       currentWorkspace?.episodeEvaluations ||
       (await getAllEpisodeEvaluations().catch(() => []));
+    let bookFiles = [];
+    let bookReadingSessions = [];
+    try {
+      const storageMod = await import('../services/bookStorage.js');
+      bookFiles = await storageMod.listBookFilesForBackup();
+      bookReadingSessions = await storageMod.listBookReadingSessions();
+    } catch {
+      bookFiles = [];
+      bookReadingSessions = [];
+    }
     return buildCodiceDatabase({
       ...currentWorkspace,
       episodeEvaluations,
+      bookFiles,
+      bookReadingSessions,
     });
   };
 

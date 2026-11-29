@@ -115,10 +115,19 @@ export function getOrCreateDeviceId(
   return `dev-${createUuid()}`;
 }
 
+const BACKUP_BINARY_KEY_RE = /^(blob|arrayBuffer|rawBytes|fullCoverBlob|fileBytes)$/i;
+
 /**
- * Remove recursivamente quaisquer chaves de API, segredos ou tokens antes de assinar/exportar o backup.
+ * Remove recursivamente quaisquer chaves de API, segredos, tokens ou blobs binários antes de assinar/exportar o backup.
  */
 export function stripSecretsFromBackupPayload(value) {
+  if (
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    (typeof Blob !== 'undefined' && value instanceof Blob)
+  ) {
+    return null;
+  }
   if (Array.isArray(value)) {
     return value.map((item) => stripSecretsFromBackupPayload(item));
   }
@@ -128,6 +137,12 @@ export function stripSecretsFromBackupPayload(value) {
   const clean = {};
   for (const [key, val] of Object.entries(value)) {
     if (BACKUP_SECRET_KEY_RE.test(key)) continue;
+    if (BACKUP_BINARY_KEY_RE.test(key)) {
+      if (key === 'blob' && val != null && clean.hasLocalFile === undefined) {
+        clean.hasLocalFile = true;
+      }
+      continue;
+    }
     clean[key] = stripSecretsFromBackupPayload(val);
   }
   return clean;
@@ -262,6 +277,9 @@ export function countDatabaseEntities(db, snapshot) {
     episodeEvaluations: Array.isArray(tables.episode_evaluations)
       ? tables.episode_evaluations.length
       : (snapshot?.episodeEvaluations || []).length,
+    bookFiles: Array.isArray(tables.book_files)
+      ? tables.book_files.length
+      : (snapshot?.bookFiles || []).length,
   };
 }
 
@@ -757,6 +775,11 @@ export function smartMergeBackup({
             ...(incomingSnapshot.collections || []),
           ]),
       episodeEvaluations: Array.from(evalMap.values()),
+      bookFiles: mergeById(currentWorkspace.bookFiles, incomingSnapshot.bookFiles),
+      bookReadingSessions: mergeById(
+        currentWorkspace.bookReadingSessions,
+        incomingSnapshot.bookReadingSessions
+      ),
       profile: mergedProfile,
       streak: mergedStreak,
     },

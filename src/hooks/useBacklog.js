@@ -1054,6 +1054,20 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         Array.isArray(extra.episodeEvaluations)
           ? extra.episodeEvaluations
           : await getAllEpisodeEvaluations().catch(() => []);
+      let bookFiles = Array.isArray(extra.bookFiles) ? extra.bookFiles : [];
+      let bookReadingSessions = Array.isArray(extra.bookReadingSessions)
+        ? extra.bookReadingSessions
+        : [];
+      if (!Array.isArray(extra.bookFiles)) {
+        try {
+          const storageMod = await import('../services/bookStorage.js');
+          bookFiles = await storageMod.listBookFilesForBackup();
+          bookReadingSessions = await storageMod.listBookReadingSessions();
+        } catch {
+          bookFiles = [];
+          bookReadingSessions = [];
+        }
+      }
       const db = buildCodiceDatabase({
         items,
         profile: extra.profile || null,
@@ -1065,6 +1079,8 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         follows: extra.follows || [],
         wallPosts: extra.wallPosts || [],
         directMessages: extra.directMessages || [],
+        bookFiles,
+        bookReadingSessions,
       });
       const signed = await exportSignedBackupPayload(db);
       const stamp = getTodayLocalISO();
@@ -1126,6 +1142,27 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         }
         if (Array.isArray(result.episodeEvaluations) && result.episodeEvaluations.length > 0) {
           await importEpisodeEvaluations(result.episodeEvaluations).catch(() => {});
+        }
+        if (
+          (Array.isArray(result.bookFiles) && result.bookFiles.length > 0) ||
+          (Array.isArray(result.bookReadingSessions) && result.bookReadingSessions.length > 0)
+        ) {
+          try {
+            const storageMod = await import('../services/bookStorage.js');
+            if (Array.isArray(result.bookFiles) && result.bookFiles.length > 0) {
+              await storageMod.restoreBookFilesFromBackup(result.bookFiles, { mode: 'merge' });
+            }
+            if (Array.isArray(result.bookReadingSessions)) {
+              for (const s of result.bookReadingSessions) {
+                await storageMod.saveBookReadingSession(s);
+              }
+            }
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('omniprism:library-updated'));
+            }
+          } catch {
+            // Falha isolada na restauração de metadados locais não bloqueia catálogo
+          }
         }
         return {
           ok: true,
