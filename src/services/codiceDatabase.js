@@ -210,6 +210,7 @@ export function buildCodiceDatabase({
       size: Math.max(0, Math.round(Number(b.size) || 0)),
       contentHash: String(b.contentHash || '').trim().toLowerCase(),
       hasLocalFile: Boolean(b.blob != null || b.hasLocalFile === true),
+      preferredEngine: b.preferredEngine ? String(b.preferredEngine) : null,
       locator: b.locator ?? null,
       currentPage: Math.max(0, Math.round(Number(b.currentPage) || 0)),
       totalPages:

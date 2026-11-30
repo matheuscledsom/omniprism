@@ -5,15 +5,17 @@ import {
   Copy,
   FileText,
   HardDrive,
+  Image as ImageIcon,
   Link2,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Unlink,
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferDomainFromWork } from '../config/domainConfig.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics.js';
@@ -22,6 +24,16 @@ import {
   formatBookCardPageSummary,
   resolveBookProgressPct,
 } from '../lib/libraryMetrics.js';
+import {
+  EPUB_ENGINE_OPTIONS,
+  formatHighlightEngineLabel,
+  getEpubEngineMeta,
+  resolveEffectiveEpubEngine,
+} from '../lib/readerEngineRegistry.js';
+import {
+  loadReaderPreferences,
+  saveReaderPreferences,
+} from '../lib/readerThemeTokens.js';
 import {
   deleteBookFile,
   formatHighlightsForExport,
@@ -42,6 +54,22 @@ import {
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
+
+const EinkReaderModal = lazy(() =>
+  import('./EinkReaderModal.jsx').then((m) => ({ default: m.EinkReaderModal }))
+);
+
+const PdfToEpubSheet = lazy(() =>
+  import('./LibraryToolsSheets.jsx').then((m) => ({ default: m.PdfToEpubSheet }))
+);
+
+const XteinkOptimizerSheet = lazy(() =>
+  import('./LibraryToolsSheets.jsx').then((m) => ({ default: m.XteinkOptimizerSheet }))
+);
+
+const BookCoverStudioModal = lazy(() =>
+  import('./BookCoverStudioModal.jsx').then((m) => ({ default: m.BookCoverStudioModal }))
+);
 
 const FORMAT_LABELS = Object.freeze({
   epub: 'EPUB',
@@ -92,9 +120,16 @@ export function MyLibrarySection({
   const [relinkTargetId, setRelinkTargetId] = useState(null);
   const [relinkingId, setRelinkingId] = useState(null);
 
-  // Folha de detalhes do livro
+  // Folha de detalhes do livro e Leitor Kindle/OLED (5B / 5B.1)
   const [selectedBookId, setSelectedBookId] = useState(null);
+  const [readingBookId, setReadingBookId] = useState(null);
+  // Ferramentas da Biblioteca (5C — carregadas via import() dinâmico)
+  const [activeToolSheet, setActiveToolSheet] = useState(null); // null | 'pdfToEpub' | 'xteink' | 'coverStudio'
+  const [coverStudioBookId, setCoverStudioBookId] = useState(null);
   const [linkSearchQuery, setLinkSearchQuery] = useState('');
+  const [globalEpubEngine, setGlobalEpubEngine] = useState(
+    () => loadReaderPreferences().epubEngine
+  );
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busyDetailAction, setBusyDetailAction] = useState(false);
 
@@ -477,6 +512,38 @@ export function MyLibrarySection({
     }
   };
 
+  const handleSelectGlobalEpubEngine = (engineId) => {
+    hapticTap();
+    const currentPrefs = loadReaderPreferences();
+    const saved = saveReaderPreferences({ ...currentPrefs, epubEngine: engineId });
+    setGlobalEpubEngine(saved.epubEngine);
+    showToast({
+      message: `Motor padrão de EPUB: ${getEpubEngineMeta(saved.epubEngine).name}.`,
+      type: 'success',
+    });
+  };
+
+  const handleSetBookPreferredEngine = async (bookIdToUpdate, nextEngineId) => {
+    setBusyDetailAction(true);
+    try {
+      hapticTap();
+      const res = await updateBookFileMetadata(bookIdToUpdate, {
+        preferredEngine: nextEngineId,
+      });
+      if (res.ok) {
+        await loadLibrary();
+        showToast({
+          message: nextEngineId
+            ? `Este livro usará ${getEpubEngineMeta(nextEngineId).name}.`
+            : 'Este livro agora segue o motor padrão global.',
+          type: 'success',
+        });
+      }
+    } finally {
+      setBusyDetailAction(false);
+    }
+  };
+
   const handleLinkToWork = async (work) => {
     if (!selectedBook || !work?.id) return;
     setBusyDetailAction(true);
@@ -625,34 +692,85 @@ export function MyLibrarySection({
         aria-label="Selecionar arquivo local para religar livro"
       />
 
-      {/* Cabeçalho e barra de ferramentas (5A: apenas "+ Importar Arquivo") */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Minha Biblioteca
-            </h2>
+      {/* Cabeçalho e barra de ferramentas da Biblioteca (5A + 5C) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Minha Biblioteca
+              </h2>
+            </div>
+            <p className="text-[11px] leading-relaxed text-subtle">
+              Os arquivos ficam salvos apenas neste aparelho (não sincronizam entre aparelhos).
+              Somente o progresso das obras vinculadas ao Catálogo é sincronizado.
+            </p>
           </div>
-          <p className="text-[11px] leading-relaxed text-subtle">
-            Os arquivos ficam salvos apenas neste aparelho (não sincronizam entre aparelhos).
-            Somente o progresso das obras vinculadas ao Catálogo é sincronizado.
-          </p>
+
+          <button
+            type="button"
+            data-testid="library-import-button"
+            disabled={importing}
+            onClick={() => {
+              hapticTap();
+              fileInputRef.current?.click();
+            }}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>+ Importar Arquivo</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          data-testid="library-import-button"
-          disabled={importing}
-          onClick={() => {
-            hapticTap();
-            fileInputRef.current?.click();
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        {/* Barra de ferramentas 5C: Conversor PDF -> EPUB, Otimizador Xteink e Criador de Capas */}
+        <div
+          data-testid="library-tools-toolbar"
+          className="flex flex-wrap items-center gap-2"
         >
-          <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-          <span>+ Importar Arquivo</span>
-        </button>
+          <button
+            type="button"
+            data-testid="library-tool-convert-pdf"
+            onClick={() => {
+              hapticTap();
+              setSelectedBookId(null);
+              setActiveToolSheet('pdfToEpub');
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <FileText className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+            <span>Converter PDF → EPUB</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="library-tool-xteink"
+            onClick={() => {
+              hapticTap();
+              setSelectedBookId(null);
+              setActiveToolSheet('xteink');
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+            <span>Otimizar EPUB para Xteink</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="library-tool-cover-studio"
+            onClick={() => {
+              hapticTap();
+              setSelectedBookId(null);
+              setCoverStudioBookId(books[0]?.id || null);
+              setActiveToolSheet('coverStudio');
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+            <span>Criar / Trocar Capa</span>
+          </button>
+        </div>
       </div>
 
       {/* Progresso da importação múltipla com botão de cancelamento */}
@@ -809,6 +927,51 @@ export function MyLibrarySection({
         </div>
       </div>
 
+      {/* Seleção do motor padrão de EPUB (cards lado a lado, sem select escondido) */}
+      <div
+        data-testid="library-global-engine-selector"
+        className="space-y-2"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+            Motor de leitura (EPUB)
+          </p>
+          <span className="text-[11px] text-subtle">
+            Padrão para novos livros · pode trocar por livro
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {EPUB_ENGINE_OPTIONS.map((opt) => {
+            const isActive = globalEpubEngine === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`library-engine-card-${opt.id}`}
+                aria-pressed={isActive}
+                onClick={() => handleSelectGlobalEpubEngine(opt.id)}
+                className={`flex min-h-[72px] flex-col justify-between gap-1 rounded-[12px] border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  isActive
+                    ? 'border-accent bg-elevated'
+                    : 'border-line bg-card hover:border-muted'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{opt.name}</span>
+                  {isActive && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                      <Check className="h-3 w-3" strokeWidth={2} />
+                      <span>Padrão</span>
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] leading-snug text-muted">{opt.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Estados: Carregando / Erro / Vazio / Estante local */}
       {loading ? (
         <div aria-busy="true" className="py-2">
@@ -936,8 +1099,8 @@ export function MyLibrarySection({
                   </div>
                 </button>
 
-                {/* Estado de arquivo ausente neste aparelho (após restaurar backup) */}
-                {isMissingFile && (
+                {/* Ação de leitura ou religação de arquivo ausente */}
+                {isMissingFile ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                     <span className="text-[11px] font-medium text-muted">
                       Arquivo não está neste aparelho
@@ -952,6 +1115,22 @@ export function MyLibrarySection({
                       <span>
                         {relinkingId === book.id ? 'Religando...' : 'Reimportar arquivo'}
                       </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
+                    <button
+                      type="button"
+                      data-testid={`library-read-btn-${book.id}`}
+                      onClick={() => {
+                        hapticTap();
+                        setSelectedBookId(null);
+                        setReadingBookId(book.id);
+                      }}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                    >
+                      <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+                      <span>Ler</span>
                     </button>
                   </div>
                 )}
@@ -1014,6 +1193,38 @@ export function MyLibrarySection({
                 </p>
               </div>
             </div>
+
+            {selectedBook.hasLocalFile !== false && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = selectedBook.id;
+                    hapticTap();
+                    setSelectedBookId(null);
+                    setReadingBookId(targetId);
+                  }}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
+                >
+                  <BookOpen className="h-4 w-4" strokeWidth={1.6} />
+                  <span>Ler agora</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = selectedBook.id;
+                    hapticTap();
+                    setSelectedBookId(null);
+                    setCoverStudioBookId(targetId);
+                    setActiveToolSheet('coverStudio');
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3.5 text-xs font-semibold text-ink hover:border-muted"
+                >
+                  <ImageIcon className="h-4 w-4 text-accent" strokeWidth={1.6} />
+                  <span>Trocar capa</span>
+                </button>
+              </div>
+            )}
 
             {selectedBook.hasLocalFile === false && (
               <div className="rounded-[12px] border border-line bg-card p-3.5 space-y-2.5">
@@ -1145,6 +1356,73 @@ export function MyLibrarySection({
               )}
             </div>
 
+            {/* Motor de leitura deste livro (apenas EPUB) */}
+            {selectedBook.format === 'epub' && (
+              <div className="border-t border-line pt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    Motor de leitura deste livro
+                  </h3>
+                  <span className="text-[11px] text-subtle">
+                    {selectedBook.preferredEngine ? 'Escolha exclusiva' : 'Segue o padrão global'}
+                  </span>
+                </div>
+
+                {(() => {
+                  const effective = resolveEffectiveEpubEngine(selectedBook, {
+                    epubEngine: globalEpubEngine,
+                  });
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {EPUB_ENGINE_OPTIONS.map((opt) => {
+                          const isActive = effective.engineId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={busyDetailAction}
+                              aria-pressed={isActive}
+                              onClick={() =>
+                                handleSetBookPreferredEngine(selectedBook.id, opt.id)
+                              }
+                              className={`flex min-h-[80px] flex-col justify-between gap-1 rounded-[12px] border p-3 text-left transition-colors disabled:opacity-60 ${
+                                isActive
+                                  ? 'border-accent bg-elevated'
+                                  : 'border-line bg-card hover:border-muted'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold text-ink">{opt.name}</span>
+                                {isActive && (
+                                  <span className="inline-flex shrink-0 items-center rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                                    Ativo
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] leading-snug text-muted">
+                                {opt.description}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedBook.preferredEngine && (
+                        <button
+                          type="button"
+                          disabled={busyDetailAction}
+                          onClick={() => handleSetBookPreferredEngine(selectedBook.id, null)}
+                          className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
+                        >
+                          Voltar a seguir o padrão global ({getEpubEngineMeta(globalEpubEngine).shortLabel})
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
             {/* Destaques e notas */}
             <div className="border-t border-line pt-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1180,30 +1458,33 @@ export function MyLibrarySection({
                 </p>
               ) : (
                 <div className="max-h-60 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
-                  {selectedBook.highlights.map((hl) => (
-                    <article key={hl.id} className="space-y-1 p-3">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-subtle">
-                        <span className="font-semibold text-muted">
-                          {hl.type === 'note'
-                            ? 'Nota'
-                            : hl.type === 'bookmark'
-                              ? 'Marcador'
-                              : 'Destaque'}
-                        </span>
-                        {hl.location && <span>Pos. {hl.location}</span>}
-                        {!hl.location && Number(hl.page) > 0 && <span>Pág. {hl.page}</span>}
-                        {hl.source === 'kindle' && <span>Kindle</span>}
-                      </div>
-                      {hl.text && (
-                        <blockquote className="border-l-2 border-accent/60 pl-2.5 text-xs leading-relaxed text-ink">
-                          {hl.text}
-                        </blockquote>
-                      )}
-                      {hl.note && (
-                        <p className="text-xs leading-relaxed text-muted">{hl.note}</p>
-                      )}
-                    </article>
-                  ))}
+                  {selectedBook.highlights.map((hl) => {
+                    const originLabel = formatHighlightEngineLabel(hl);
+                    return (
+                      <article key={hl.id} className="space-y-1 p-3">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-subtle">
+                          <span className="font-semibold text-muted">
+                            {hl.type === 'note'
+                              ? 'Nota'
+                              : hl.type === 'bookmark'
+                                ? 'Marcador'
+                                : 'Destaque'}
+                          </span>
+                          {hl.location && <span>Pos. {hl.location}</span>}
+                          {!hl.location && Number(hl.page) > 0 && <span>Pág. {hl.page}</span>}
+                          {originLabel && <span>{originLabel}</span>}
+                        </div>
+                        {hl.text && (
+                          <blockquote className="border-l-2 border-accent/60 pl-2.5 text-xs leading-relaxed text-ink">
+                            {hl.text}
+                          </blockquote>
+                        )}
+                        {hl.note && (
+                          <p className="text-xs leading-relaxed text-muted">{hl.note}</p>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1323,6 +1604,63 @@ export function MyLibrarySection({
           </div>
         </div>
       </NativeSheet>
+
+      {/* Ferramentas 5C sob demanda (carregadas via import() dinâmico) */}
+      <Suspense fallback={null}>
+        {activeToolSheet === 'pdfToEpub' && (
+          <PdfToEpubSheet
+            isOpen
+            onClose={() => setActiveToolSheet(null)}
+            books={books}
+            onLibraryChanged={loadLibrary}
+          />
+        )}
+        {activeToolSheet === 'xteink' && (
+          <XteinkOptimizerSheet
+            isOpen
+            onClose={() => setActiveToolSheet(null)}
+            books={books}
+            onLibraryChanged={loadLibrary}
+          />
+        )}
+        {activeToolSheet === 'coverStudio' && (
+          <BookCoverStudioModal
+            isOpen
+            onClose={() => {
+              setActiveToolSheet(null);
+              setCoverStudioBookId(null);
+            }}
+            books={books}
+            initialBookId={coverStudioBookId}
+            onUpdateItem={onUpdateItem}
+            onLibraryChanged={loadLibrary}
+          />
+        )}
+      </Suspense>
+
+      {/* Leitor estilo Kindle / OLED (5B — carregado sob demanda via import()) */}
+      <Suspense fallback={null}>
+        {readingBookId && (
+          <EinkReaderModal
+            bookId={readingBookId}
+            catalogWork={
+              (() => {
+                const readingBook = books.find((b) => b.id === readingBookId);
+                return readingBook?.workId
+                  ? catalogWorkById.get(String(readingBook.workId)) || null
+                  : null;
+              })()
+            }
+            onClose={() => {
+              setReadingBookId(null);
+              setGlobalEpubEngine(loadReaderPreferences().epubEngine);
+              loadLibrary();
+            }}
+            onSyncLinkedWork={onUpdateItem}
+            onBookUpdated={loadLibrary}
+          />
+        )}
+      </Suspense>
     </section>
   );
 }

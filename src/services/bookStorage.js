@@ -10,6 +10,10 @@
  */
 
 import { RELATIONAL_STORES } from '../api/limits.js';
+import {
+  formatHighlightEngineLabel,
+  normalizeBookPreferredEngine,
+} from '../lib/readerEngineRegistry.js';
 import { isLocalStorageQuotaError } from '../lib/storagePersistence.js';
 import { createUuid } from './codiceDatabase.js';
 import { openRelationalDb } from './relationalDb.js';
@@ -132,6 +136,7 @@ export function normalizeHighlightEntry(entry = {}, fallbackNow = new Date().toI
     locator: entry.locator ?? null,
     style: String(entry.style || 'amber').trim() || 'amber',
     source: String(entry.source || 'reader').trim() || 'reader',
+    engine: normalizeBookPreferredEngine(entry.engine) || '',
     createdAt: entry.createdAt || fallbackNow,
     updatedAt: entry.updatedAt || entry.createdAt || fallbackNow,
   };
@@ -169,6 +174,7 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     blob,
     hasLocalFile,
     coverDataUrl: typeof raw.coverDataUrl === 'string' ? raw.coverDataUrl : '',
+    preferredEngine: normalizeBookPreferredEngine(raw.preferredEngine),
     locator: raw.locator ?? null,
     currentPage,
     totalPages,
@@ -273,6 +279,7 @@ export function stripBookFileForBackup(book = {}) {
     size: normalized.size,
     contentHash: normalized.contentHash,
     hasLocalFile: Boolean(book.blob != null || book.hasLocalFile === true),
+    preferredEngine: normalized.preferredEngine,
     locator: normalized.locator,
     currentPage: normalized.currentPage,
     totalPages: normalized.totalPages,
@@ -780,7 +787,8 @@ export function formatHighlightsForExport(book = {}) {
     if (item.location) metaParts.push(`Pos. ${item.location}`);
     else if (Number(item.page) > 0) metaParts.push(`Pág. ${item.page}`);
 
-    if (item.source === 'kindle') metaParts.push('Kindle');
+    const originLabel = formatHighlightEngineLabel(item);
+    if (originLabel) metaParts.push(originLabel);
 
     const lines = [`## ${idx + 1}. ${metaParts.join(' · ')}`];
     if (item.text) lines.push(`> ${item.text}`);

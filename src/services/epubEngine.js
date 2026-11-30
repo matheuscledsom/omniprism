@@ -1,0 +1,765 @@
+/**
+ * Motor próprio de EPUB sobre `jszip` (OmniPrism v2.7.4 — Fase 5B).
+ *
+ * Justificativa técnica:
+ * - Zero dependência externa adicional (`jszip` já está empacotado em chunk dinâmico).
+ * - Sanitização estrita do XHTML antes da renderização em iframe sandbox sem `allow-scripts`
+ *   e com CSP interna que bloqueia 100% de requisições remotas.
+ * - Posição fiel determinística (`{ kind: 'epub', chapterIndex, charOffset }`) e busca
+ *   por capítulo sob demanda com pré-carga ociosa.
+ */
+
+import { parseOpfMetadata, resolveSafeZipPath } from './bookImporter.js';
+
+let cachedJsZip = null;
+
+async function loadJsZip() {
+  if (!cachedJsZip) {
+    const mod = await import('jszip');
+    cachedJsZip = mod.default || mod;
+  }
+  return cachedJsZip;
+}
+
+function uint8ToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < u8.length; i += chunkSize) {
+    binary += String.fromCharCode(...u8.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function decodeHtmlEntities(str = '') {
+  return String(str || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    });
+}
+
+function escapeHtmlAttr(str = '') {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function parseTagAttrs(rawAttrs = '') {
+  const attrs = {};
+  const attrRe = /([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m;
+  while ((m = attrRe.exec(rawAttrs)) !== null) {
+    attrs[m[1].toLowerCase()] = decodeHtmlEntities(m[2] ?? m[3] ?? '');
+  }
+  return attrs;
+}
+
+function guessMimeFromPath(filePath = '') {
+  const lower = String(filePath || '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  return 'image/jpeg';
+}
+
+/**
+ * Sanitiza XHTML de EPUB removendo scripts, handlers `on*`, URLs `javascript:`,
+ * iframes, objetos externos, estilos perigosos e qualquer referência de rede remota.
+ */
+export function sanitizeEpubXhtml(rawXhtml = '') {
+  let html = String(rawXhtml || '');
+
+  // Extrai somente o miolo de <body> se existir documento completo
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  if (bodyMatch) {
+    html = bodyMatch[1];
+  } else {
+    html = html
+      .replace(/<\?xml[\s\S]*?\?>/gi, '')
+      .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+      .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, '')
+      .replace(/<\/?(?:html|body)\b[^>]*>/gi, '');
+  }
+
+  // Remove comentários HTML (incluindo condicionais)
+  html = html.replace(/<!--[\s\S]*?-->/g, '');
+
+  // Remove tags perigosas COM seu conteúdo interno
+  const strippedBlockTags = [
+    'script',
+    'noscript',
+    'iframe',
+    'frame',
+    'frameset',
+    'object',
+    'embed',
+    'applet',
+    'style',
+    'link',
+    'meta',
+    'base',
+    'form',
+    'input',
+    'button',
+    'select',
+    'textarea',
+    'audio',
+    'video',
+    'source',
+    'canvas',
+    'math',
+  ];
+  for (const tag of strippedBlockTags) {
+    const pairRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'gi');
+    const selfRe = new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi');
+    html = html.replace(pairRe, '').replace(selfRe, '');
+  }
+
+  // Remove quaisquer handlers on* (com aspas duplas, simples ou sem aspas)
+  html = html.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+  // Remove srcdoc, formaction, ping, srcset (que podem apontar para rede remota)
+  html = html.replace(
+    /\s+(?:srcdoc|formaction|action|ping|srcset|poster|background)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    ''
+  );
+
+  // Sanitiza atributos href, src e xlink:href bloqueando javascript:, vbscript:, data:text/html e URLs remotas
+  html = html.replace(
+    /\b(href|src|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (_full, attrName, dVal, sVal, uVal) => {
+      const attr = attrName.toLowerCase();
+      const rawVal = String(dVal ?? sVal ?? uVal ?? '').trim();
+      const compactVal = rawVal.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+
+      if (
+        !rawVal ||
+        compactVal.startsWith('javascript:') ||
+        compactVal.startsWith('vbscript:') ||
+        compactVal.startsWith('data:text/') ||
+        compactVal.startsWith('data:application/')
+      ) {
+        return attr === 'href' ? 'href="#"' : '';
+      }
+
+      // Bloqueia qualquer URL remota (http://, https://, //)
+      if (/^(?:https?:|ftp:|file:|\/\/)/i.test(compactVal)) {
+        return attr === 'href' ? 'href="#" data-external-blocked="true"' : '';
+      }
+
+      // Permite data:image/* apenas para imagens embutidas locais (nunca SVG com script)
+      if (compactVal.startsWith('data:')) {
+        if (
+          attr === 'src' &&
+          /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i.test(compactVal)
+        ) {
+          return `${attr}="${escapeHtmlAttr(rawVal)}"`;
+        }
+        return '';
+      }
+
+      return `${attr}="${escapeHtmlAttr(rawVal)}"`;
+    }
+  );
+
+  // Sanitiza atributo style inline bloqueando url(...), @import, expression() e posicionamento fixo
+  html = html.replace(/\s+style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_m, dVal, sVal) => {
+    const rawStyle = String(dVal ?? sVal ?? '');
+    if (/url\s*\(|@import|expression\s*\(|behavior\s*:|javascript:/i.test(rawStyle)) {
+      return '';
+    }
+    const safeDeclarations = rawStyle
+      .split(';')
+      .map((decl) => decl.trim())
+      .filter((decl) => {
+        if (!decl) return false;
+        const prop = decl.split(':')[0]?.trim().toLowerCase() || '';
+        return (
+          prop === 'text-align' ||
+          prop === 'font-style' ||
+          prop === 'font-weight' ||
+          prop === 'text-indent' ||
+          prop === 'margin-top' ||
+          prop === 'margin-bottom'
+        );
+      });
+    return safeDeclarations.length > 0
+      ? ` style="${escapeHtmlAttr(safeDeclarations.join('; '))}"`
+      : '';
+  });
+
+  // Remove SVG potencialmente malicioso com script/foreignObject
+  html = html.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '');
+
+  return html.trim();
+}
+
+export function extractPlainTextFromHtml(sanitizedHtml = '') {
+  return decodeHtmlEntities(
+    String(sanitizedHtml || '')
+      .replace(/<(?:br|\/p|\/div|\/h[1-6]|\/li|\/blockquote)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+export function countWordsInText(text = '') {
+  const clean = String(text || '').trim();
+  if (!clean) return 0;
+  return clean.split(/\s+/).filter(Boolean).length;
+}
+
+function parseOpfStructure(opfXml = '', opfPath = '') {
+  const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+  const manifestById = new Map();
+  const manifestItems = [];
+
+  const itemRe = /<(?:[a-z0-9_-]+:)?item\b([^>]*)\/?>/gi;
+  let itemMatch;
+  while ((itemMatch = itemRe.exec(opfXml)) !== null) {
+    const attrs = parseTagAttrs(itemMatch[1]);
+    if (!attrs.id || !attrs.href) continue;
+    const resolvedPath = resolveSafeZipPath(opfDir, attrs.href);
+    const entry = {
+      id: attrs.id,
+      href: attrs.href,
+      path: resolvedPath,
+      mediaType: (attrs['media-type'] || '').toLowerCase(),
+      properties: (attrs.properties || '').toLowerCase(),
+    };
+    manifestById.set(entry.id, entry);
+    manifestItems.push(entry);
+  }
+
+  const spineTagMatch = opfXml.match(/<(?:[a-z0-9_-]+:)?spine\b([^>]*)>/i);
+  const spineAttrs = spineTagMatch ? parseTagAttrs(spineTagMatch[1]) : {};
+  const ncxId = spineAttrs.toc || '';
+
+  const spine = [];
+  const itemrefRe = /<(?:[a-z0-9_-]+:)?itemref\b([^>]*)\/?>/gi;
+  let refMatch;
+  while ((refMatch = itemrefRe.exec(opfXml)) !== null) {
+    const attrs = parseTagAttrs(refMatch[1]);
+    if (!attrs.idref || attrs.linear === 'no') continue;
+    const manifestEntry = manifestById.get(attrs.idref);
+    if (!manifestEntry || !manifestEntry.path) continue;
+    spine.push({
+      index: spine.length,
+      id: manifestEntry.id,
+      path: manifestEntry.path,
+      href: manifestEntry.href,
+      mediaType: manifestEntry.mediaType,
+    });
+  }
+
+  const navItem = manifestItems.find((it) => /\bnav\b/.test(it.properties)) || null;
+  const ncxItem =
+    (ncxId ? manifestById.get(ncxId) : null) ||
+    manifestItems.find((it) => it.mediaType === 'application/x-dtbncx+xml') ||
+    null;
+
+  return {
+    opfDir,
+    manifestById,
+    manifestItems,
+    spine,
+    navPath: navItem?.path || '',
+    ncxPath: ncxItem?.path || '',
+  };
+}
+
+function parseNavXhtmlToc(navXml = '', navPath = '', spineByPath = new Map()) {
+  const navDir = navPath.includes('/') ? navPath.slice(0, navPath.lastIndexOf('/')) : '';
+  // Prioriza <nav epub:type="toc"> ou qualquer <nav>
+  const tocNavMatch =
+    navXml.match(/<nav\b[^>]*epub:type\s*=\s*(?:"[^"]*toc[^"]*"|'[^']*toc[^']*')[^>]*>([\s\S]*?)<\/nav>/i) ||
+    navXml.match(/<nav\b[^>]*role\s*=\s*(?:"doc-toc"|'doc-toc')[^>]*>([\s\S]*?)<\/nav>/i) ||
+    navXml.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/i);
+  const scope = tocNavMatch ? tocNavMatch[1] : navXml;
+
+  const toc = [];
+  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = linkRe.exec(scope)) !== null) {
+    const attrs = parseTagAttrs(m[1]);
+    const label = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+    if (!label || !attrs.href) continue;
+
+    const [rawFilePart, fragment = ''] = attrs.href.split('#');
+    const resolved = resolveSafeZipPath(navDir, rawFilePart);
+    const chapterIndex = spineByPath.get(resolved) ?? spineByPath.get(resolved.toLowerCase());
+    if (chapterIndex !== undefined) {
+      toc.push({
+        id: `toc-${toc.length}`,
+        label,
+        chapterIndex,
+        fragment,
+      });
+    }
+  }
+  return toc;
+}
+
+function parseNcxToc(ncxXml = '', ncxPath = '', spineByPath = new Map()) {
+  const ncxDir = ncxPath.includes('/') ? ncxPath.slice(0, ncxPath.lastIndexOf('/')) : '';
+  const toc = [];
+  const pointRe =
+    /<(?:[a-z0-9_-]+:)?navPoint\b[^>]*>[\s\S]*?<(?:[a-z0-9_-]+:)?text\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?text>[\s\S]*?<(?:[a-z0-9_-]+:)?content\b([^>]*)\/?>/gi;
+  let m;
+  while ((m = pointRe.exec(ncxXml)) !== null) {
+    const label = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+    const attrs = parseTagAttrs(m[2]);
+    if (!label || !attrs.src) continue;
+
+    const [rawFilePart, fragment = ''] = attrs.src.split('#');
+    const resolved = resolveSafeZipPath(ncxDir, rawFilePart);
+    const chapterIndex = spineByPath.get(resolved) ?? spineByPath.get(resolved.toLowerCase());
+    if (chapterIndex !== undefined) {
+      toc.push({
+        id: `toc-${toc.length}`,
+        label,
+        chapterIndex,
+        fragment,
+      });
+    }
+  }
+  return toc;
+}
+
+function getZipEntryInsensitive(zip, targetPath) {
+  if (!targetPath) return null;
+  const direct = zip.file(targetPath);
+  if (direct) return direct;
+  const escaped = targetPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return zip.file(new RegExp(`^${escaped}$`, 'i'))?.[0] || null;
+}
+
+/**
+ * Abre um EPUB local (Blob/Uint8Array/ArrayBuffer) via `jszip` sob demanda,
+ * fornecendo capítulos sanitizados, sumário (TOC), pré-carga ociosa e busca interna.
+ */
+export async function openEpubDocument(blobOrBytes) {
+  let bytes;
+  if (blobOrBytes instanceof Uint8Array) {
+    bytes = blobOrBytes;
+  } else if (blobOrBytes instanceof ArrayBuffer) {
+    bytes = new Uint8Array(blobOrBytes);
+  } else if (blobOrBytes && typeof blobOrBytes.arrayBuffer === 'function') {
+    bytes = new Uint8Array(await blobOrBytes.arrayBuffer());
+  } else {
+    throw new Error('Conteúdo EPUB ausente ou inválido.');
+  }
+
+  const JSZip = await loadJsZip();
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(bytes);
+  } catch {
+    throw new Error('Não foi possível abrir o arquivo EPUB (ZIP corrompido).');
+  }
+
+  const containerEntry = getZipEntryInsensitive(zip, 'META-INF/container.xml');
+  if (!containerEntry) {
+    throw new Error('EPUB inválido: META-INF/container.xml não encontrado.');
+  }
+
+  const containerXml = await containerEntry.async('string');
+  const rootfileMatch = containerXml.match(/full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+  const opfPath = resolveSafeZipPath('', rootfileMatch ? rootfileMatch[1] || rootfileMatch[2] : '');
+  const opfEntry = getZipEntryInsensitive(zip, opfPath);
+  if (!opfEntry) {
+    throw new Error('EPUB inválido: arquivo OPF não encontrado no pacote.');
+  }
+
+  const opfXml = await opfEntry.async('string');
+  const meta = parseOpfMetadata(opfXml, opfPath);
+  const structure = parseOpfStructure(opfXml, opfPath);
+
+  if (structure.spine.length === 0) {
+    throw new Error('Este EPUB não possui capítulos legíveis no spine.');
+  }
+
+  const spineByPath = new Map();
+  structure.spine.forEach((ch) => {
+    spineByPath.set(ch.path, ch.index);
+    spineByPath.set(ch.path.toLowerCase(), ch.index);
+  });
+
+  // Extrai TOC (EPUB 3 nav -> EPUB 2 ncx -> fallback spine)
+  let toc = [];
+  if (structure.navPath) {
+    const navEntry = getZipEntryInsensitive(zip, structure.navPath);
+    if (navEntry) {
+      const navXml = await navEntry.async('string');
+      toc = parseNavXhtmlToc(navXml, structure.navPath, spineByPath);
+    }
+  }
+  if (toc.length === 0 && structure.ncxPath) {
+    const ncxEntry = getZipEntryInsensitive(zip, structure.ncxPath);
+    if (ncxEntry) {
+      const ncxXml = await ncxEntry.async('string');
+      toc = parseNcxToc(ncxXml, structure.ncxPath, spineByPath);
+    }
+  }
+  const hasNativeToc = toc.length > 0;
+  if (toc.length === 0) {
+    toc = structure.spine.map((ch, idx) => ({
+      id: `toc-${idx}`,
+      label: `Capítulo ${idx + 1}`,
+      chapterIndex: idx,
+      fragment: '',
+    }));
+  }
+
+  const chapterTitleByIndex = new Map();
+  for (const item of toc) {
+    if (!chapterTitleByIndex.has(item.chapterIndex)) {
+      chapterTitleByIndex.set(item.chapterIndex, item.label);
+    }
+  }
+
+  const chapterCache = new Map();
+  const chapterCharLengths = new Array(structure.spine.length).fill(2400);
+  const chapterWordCounts = new Array(structure.spine.length).fill(400);
+
+  // Calcula comprimentos aproximados iniciais pelo tamanho comprimido/bruto para barra de progresso realista
+  structure.spine.forEach((ch, idx) => {
+    const entry = getZipEntryInsensitive(zip, ch.path);
+    const uncompressed = entry?._data?.uncompressedSize || 0;
+    if (uncompressed > 0) {
+      const approxChars = Math.max(200, Math.round(uncompressed * 0.55));
+      chapterCharLengths[idx] = approxChars;
+      chapterWordCounts[idx] = Math.max(40, Math.round(approxChars / 5.8));
+    }
+  });
+
+  async function resolveInlineZipImages(sanitizedHtml, chapterPath) {
+    const chapterDir = chapterPath.includes('/')
+      ? chapterPath.slice(0, chapterPath.lastIndexOf('/'))
+      : '';
+    const imgMatches = Array.from(sanitizedHtml.matchAll(/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi));
+    if (imgMatches.length === 0) return sanitizedHtml;
+
+    const replacements = new Map();
+    for (const match of imgMatches) {
+      const rawSrc = match[1];
+      if (!rawSrc || rawSrc.startsWith('data:') || replacements.has(rawSrc)) continue;
+      const zipPath = resolveSafeZipPath(chapterDir, rawSrc);
+      const imgEntry = getZipEntryInsensitive(zip, zipPath);
+      if (!imgEntry) {
+        replacements.set(rawSrc, '');
+        continue;
+      }
+      try {
+        const imgBytes = await imgEntry.async('uint8array');
+        const mime = guessMimeFromPath(zipPath);
+        if (mime === 'image/svg+xml') {
+          replacements.set(rawSrc, '');
+        } else {
+          replacements.set(rawSrc, `data:${mime};base64,${uint8ToBase64(imgBytes)}`);
+        }
+      } catch {
+        replacements.set(rawSrc, '');
+      }
+    }
+
+    return sanitizedHtml.replace(/(<img\b[^>]*\bsrc=")([^"]+)("[^>]*>)/gi, (full, pre, src, post) => {
+      if (!replacements.has(src)) return full;
+      const next = replacements.get(src);
+      return next ? `${pre}${next}${post}` : '';
+    });
+  }
+
+  async function loadChapter(chapterIndex) {
+    const idx = Math.max(0, Math.min(structure.spine.length - 1, Math.round(Number(chapterIndex) || 0)));
+    if (chapterCache.has(idx)) {
+      return chapterCache.get(idx);
+    }
+
+    const spineItem = structure.spine[idx];
+    const entry = getZipEntryInsensitive(zip, spineItem.path);
+    const rawXhtml = entry ? await entry.async('string') : '';
+    const sanitized = sanitizeEpubXhtml(rawXhtml);
+    const htmlWithLocalImages = await resolveInlineZipImages(sanitized, spineItem.path);
+    const plainText = extractPlainTextFromHtml(htmlWithLocalImages);
+    const charLength = Math.max(1, plainText.length);
+    const wordCount = countWordsInText(plainText);
+
+    chapterCharLengths[idx] = charLength;
+    chapterWordCounts[idx] = wordCount;
+
+    const chapterObj = {
+      chapterIndex: idx,
+      path: spineItem.path,
+      title: chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`,
+      sanitizedHtml: htmlWithLocalImages,
+      plainText,
+      charLength,
+      wordCount,
+    };
+    chapterCache.set(idx, chapterObj);
+    return chapterObj;
+  }
+
+  function preloadNextChapterIdle(currentChapterIndex) {
+    const nextIdx = currentChapterIndex + 1;
+    if (nextIdx >= structure.spine.length || chapterCache.has(nextIdx)) return () => {};
+
+    const run = () => {
+      loadChapter(nextIdx).catch(() => {});
+    };
+
+    if (typeof globalThis.requestIdleCallback === 'function') {
+      const handle = globalThis.requestIdleCallback(run, { timeout: 2500 });
+      return () => {
+        if (typeof globalThis.cancelIdleCallback === 'function') {
+          globalThis.cancelIdleCallback(handle);
+        }
+      };
+    }
+
+    const timer = setTimeout(run, 350);
+    return () => clearTimeout(timer);
+  }
+
+  function normalizeForSearch(str = '') {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  }
+
+  /**
+   * Busca sob demanda em todos os capítulos do EPUB, construindo índice por capítulo
+   * progressivamente e retornando trechos com contexto e `charOffset` para salto direto.
+   */
+  async function searchBook(query, { signal = null, maxResults = 60 } = {}) {
+    const rawQuery = String(query || '').trim();
+    const normQuery = normalizeForSearch(rawQuery);
+    if (normQuery.length < 2) return [];
+
+    const results = [];
+
+    for (let chIdx = 0; chIdx < structure.spine.length; chIdx += 1) {
+      if (signal?.aborted) break;
+      const chapter = await loadChapter(chIdx);
+      if (signal?.aborted) break;
+
+      const text = chapter.plainText;
+      const normText = normalizeForSearch(text);
+      let cursor = 0;
+
+      while (cursor < normText.length && results.length < maxResults) {
+        const hitIdx = normText.indexOf(normQuery, cursor);
+        if (hitIdx === -1) break;
+
+        const snippetStart = Math.max(0, hitIdx - 48);
+        const snippetEnd = Math.min(text.length, hitIdx + rawQuery.length + 72);
+        const prefix = snippetStart > 0 ? '…' : '';
+        const suffix = snippetEnd < text.length ? '…' : '';
+        const snippet = `${prefix}${text.slice(snippetStart, snippetEnd).replace(/\s+/g, ' ').trim()}${suffix}`;
+
+        results.push({
+          id: `sr-${chIdx}-${hitIdx}`,
+          chapterIndex: chIdx,
+          chapterTitle: chapter.title,
+          charOffset: hitIdx,
+          snippet,
+          matchText: text.slice(hitIdx, hitIdx + rawQuery.length),
+        });
+
+        cursor = hitIdx + Math.max(1, normQuery.length);
+      }
+
+      if (results.length >= maxResults) break;
+    }
+
+    return results;
+  }
+
+  return {
+    engineId: 'omniprism',
+    hasNativeToc,
+    title: meta.title || '',
+    author: meta.author || '',
+    language: meta.language || '',
+    chapterCount: structure.spine.length,
+    toc,
+    getChapterTitle: (idx) => chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`,
+    getChapterCharLengths: () => chapterCharLengths.slice(),
+    getChapterWordCounts: () => chapterWordCounts.slice(),
+    loadChapter,
+    preloadNextChapterIdle,
+    searchBook,
+    destroy() {},
+  };
+}
+
+/**
+ * Monta o HTML completo (`srcDoc`) do capítulo sanitizado para o iframe sandboxed
+ * (sem `allow-scripts`), aplicando tokens de tema diretamente no fundo/texto (sem overlay)
+ * e bloqueando toda requisição remota via CSP interna.
+ */
+export function buildSandboxedChapterSrcDoc({
+  sanitizedHtml = '',
+  themeTokens,
+  fontCssStack = 'Georgia, serif',
+  fontSize = 18,
+  lineHeight = 1.5,
+  marginPx = 28,
+  readingMode = 'swipe',
+  viewportWidth = 390,
+  viewportHeight = 640,
+  extraFontFaceCss = '',
+  highlights = [],
+} = {}) {
+  const safeWidth = Math.max(240, Math.round(Number(viewportWidth) || 390));
+  const safeHeight = Math.max(260, Math.round(Number(viewportHeight) || 640));
+  const safeMargin = Math.max(12, Math.round(Number(marginPx) || 28));
+  const isPaginated = readingMode === 'swipe';
+
+  // Destaca trechos salvos no capítulo (substituição segura em texto visível)
+  let markedHtml = sanitizedHtml;
+  const activeHighlights = (Array.isArray(highlights) ? highlights : []).filter(
+    (h) => h && h.text && h.text.length >= 4
+  );
+  for (const hl of activeHighlights.slice(0, 60)) {
+    const escapedText = hl.text
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\s+/g, '\\s+');
+    const styleKey = ['amber', 'sage', 'cobalt'].includes(hl.style) ? hl.style : 'amber';
+    const bgFill = themeTokens?.highlights?.[styleKey] || '#f7e09c';
+    try {
+      const re = new RegExp(`(>[^<]*?)(${escapedText})([^<]*?<)`, 'i');
+      markedHtml = markedHtml.replace(
+        re,
+        `$1<mark data-hl-id="${escapeHtmlAttr(hl.id)}" style="background:${bgFill};color:inherit;padding:0 2px;border-radius:3px;">$2</mark>$3`
+      );
+    } catch {
+      // Ignora regex inválida
+    }
+  }
+
+  const paginatedCss = isPaginated
+    ? `
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: ${safeHeight}px;
+        overflow: hidden;
+        background: ${themeTokens.background};
+        color: ${themeTokens.text};
+      }
+      #omniprism-reader-flow {
+        box-sizing: border-box;
+        height: ${safeHeight}px;
+        padding: 20px ${safeMargin}px 28px ${safeMargin}px;
+        column-width: ${safeWidth}px;
+        column-gap: 0px;
+        column-fill: auto;
+        width: ${safeWidth}px;
+        will-change: transform;
+      }
+    `
+    : `
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: ${themeTokens.background};
+        color: ${themeTokens.text};
+        overflow-x: hidden;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      #omniprism-reader-flow {
+        box-sizing: border-box;
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 24px ${safeMargin}px 64px ${safeMargin}px;
+      }
+    `;
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src 'self' data: blob:;" />
+<style>
+${extraFontFaceCss}
+${paginatedCss}
+#omniprism-reader-flow {
+  font-family: ${fontCssStack};
+  font-size: ${fontSize}px;
+  line-height: ${lineHeight};
+  color: ${themeTokens.text};
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  hyphens: auto;
+  text-rendering: optimizeLegibility;
+}
+#omniprism-reader-flow p {
+  margin: 0 0 0.9em 0;
+  text-align: left;
+}
+#omniprism-reader-flow h1,
+#omniprism-reader-flow h2,
+#omniprism-reader-flow h3,
+#omniprism-reader-flow h4 {
+  color: ${themeTokens.text};
+  line-height: 1.25;
+  margin: 1.1em 0 0.55em 0;
+  break-after: avoid;
+}
+#omniprism-reader-flow blockquote {
+  margin: 0.9em 0;
+  padding-left: 1em;
+  border-left: 2px solid ${themeTokens.accent};
+  color: ${themeTokens.muted};
+}
+#omniprism-reader-flow img {
+  max-width: 100%;
+  max-height: ${Math.max(220, safeHeight - 80)}px;
+  height: auto;
+  display: block;
+  margin: 0.9em auto;
+  object-fit: contain;
+}
+#omniprism-reader-flow a {
+  color: ${themeTokens.accent};
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+::selection {
+  background: ${themeTokens.highlights?.amber || '#f7e09c'};
+  color: ${themeTokens.text};
+}
+</style>
+</head>
+<body>
+<article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article>
+</body>
+</html>`;
+}

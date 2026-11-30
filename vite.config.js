@@ -70,6 +70,9 @@ export default defineConfig({
           if (id.includes('node_modules/@supabase')) {
             return 'vendor-supabase';
           }
+          if (id.includes('node_modules/foliate-js')) {
+            return 'vendor-foliate';
+          }
         },
       },
     },
@@ -87,7 +90,21 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
-        globIgnores: ['**/version.json'],
+        globIgnores: [
+          '**/version.json',
+          '**/pdf.worker.min-*.mjs',
+          '**/pdf-*.js',
+          '**/jszip.min-*.js',
+          '**/opendyslexic-*',
+          '**/vendor-foliate-*.js',
+          '**/epubFoliateEngine-*.js',
+          '**/pdfToEpubConverter-*.js',
+          '**/xteinkOptimizer-*.js',
+          '**/epubValidator-*.js',
+          '**/bookCoverLayout-*.js',
+          '**/BookCoverStudioModal-*.js',
+          '**/LibraryToolsSheets-*.js',
+        ],
         runtimeCaching: [
           {
             urlPattern: PWA_EXTERNAL_COVER_URL_PATTERN,

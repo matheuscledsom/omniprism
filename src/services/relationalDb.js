@@ -56,6 +56,7 @@ function createEmptyMemoryDb() {
     [RELATIONAL_STORES.apiCache]: new Map(),
     [RELATIONAL_STORES.bookFiles]: new Map(),
     [RELATIONAL_STORES.readingSessions]: new Map(),
+    [RELATIONAL_STORES.dictionaryCache]: new Map(),
   };
 }
 
@@ -161,6 +162,15 @@ export function openRelationalDb(idbFactory = null) {
               });
               rsStore.createIndex('by_bookId', 'bookId', { unique: false });
               rsStore.createIndex('by_startedAt', 'startedAt', { unique: false });
+            }
+          }
+          // v3 -> v4 adiciona apenas `dictionary_cache` para cache offline do dicionário do leitor.
+          if (oldVersion < 4) {
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.dictionaryCache)) {
+              const dcStore = db.createObjectStore(RELATIONAL_STORES.dictionaryCache, {
+                keyPath: 'cacheKey',
+              });
+              dcStore.createIndex('by_cachedAt', 'cachedAt', { unique: false });
             }
           }
         } catch {
@@ -1002,6 +1012,15 @@ export const RELATIONAL_ADDITIVE_MIGRATIONS = Object.freeze([
     id: 'v3-local-library-stores',
     description:
       'Adiciona stores locais book_files e reading_sessions no IndexedDB preservando todas as stores e obras existentes.',
+    migrateWork(work = {}) {
+      return work;
+    },
+  }),
+  Object.freeze({
+    version: 4,
+    id: 'v4-dictionary-cache-store',
+    description:
+      'Adiciona store dictionary_cache para definições offline do leitor preservando todas as stores anteriores.',
     migrateWork(work = {}) {
       return work;
     },
