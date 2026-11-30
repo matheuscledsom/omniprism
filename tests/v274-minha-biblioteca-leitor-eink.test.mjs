@@ -70,8 +70,11 @@ import {
 import { buildCodiceDatabase } from '../src/services/codiceDatabase.js';
 import {
   addWordToVocabularyList,
+  buildWiktionaryFallbackUrl,
   clearDictionaryCacheMemoryForTests,
   lookupDictionaryWord,
+  parseEnglishDictionaryApiPayload,
+  parsePtWiktionaryRestPayload,
   resolveDictionaryLanguage,
 } from '../src/services/dictionaryService.js';
 import {
@@ -1856,5 +1859,88 @@ describe('OmniPrism v2.7.4 — Fase 5B.1: Seleção de motor de leitura EPUB (Pa
     assert.equal(readerSrc.includes('allow-scripts'), false);
     assert.match(libSrc, /library-global-engine-selector/);
     assert.match(libSrc, /library-engine-card-/);
+  });
+
+  it('19. Verificação 1 — Parser do Wikcionário PT e DictionaryAPI.dev com fixtures reais (sem wikitext/HTML e fallback Abrir no Wiktionary)', () => {
+    // Fixtures capturadas diretamente de https://pt.wiktionary.org/w/rest.php/v1/page/{palavra}
+    const realLivro = {
+      title: 'livro',
+      source: [
+        '={{-pt-}}=',
+        '==Substantivo==',
+        '{{flex.pt|ms=livro|mp=livros}}',
+        '{{paroxítona|li|vro}}, {{gramática|m}}',
+        '# objeto feito de várias [[folha]]s de [[papel]], organizadas em ordem e contendo um [[texto]]',
+        "#* ''Com verba pública, '''livro''' técnico ainda é restrito.'' {{OESP|2008|abril|08}}",
+        '# {{escopo|pt|Veterinária}} a terceira divisão do [[estômago]] dos [[ruminante]]s<ref>Nota interna</ref>',
+      ].join('\n'),
+    };
+    const parsedLivro = parsePtWiktionaryRestPayload(realLivro, 'livro');
+    assert.ok(parsedLivro && parsedLivro.definitions.length === 2);
+    assert.equal(
+      parsedLivro.definitions[0].definition,
+      'objeto feito de várias folhas de papel, organizadas em ordem e contendo um texto'
+    );
+    assert.equal(
+      parsedLivro.definitions[1].definition,
+      '(Veterinária) a terceira divisão do estômago dos ruminantes'
+    );
+    for (const d of parsedLivro.definitions) {
+      assert.equal(/\{\{|\}\}|\[\[|\]\]|'''|<[^>]+>|^#/.test(d.definition), false);
+    }
+
+    // Fixture real com `==Substantivo<sup>1</sup>==` (como em "computador" e "brasil")
+    const realComputador = {
+      title: 'computador',
+      source: [
+        '={{-pt-}}=',
+        '==Substantivo<sup>1</sup>==',
+        '# {{escopo|pt|Informática}} aparelho eletrônico capaz de calcular e realizar manipulações ordenadas de dados',
+      ].join('\n'),
+    };
+    const parsedComp = parsePtWiktionaryRestPayload(realComputador, 'computador');
+    assert.equal(parsedComp.definitions[0].partOfSpeech, 'Substantivo');
+    assert.equal(parsedComp.definitions[0].partOfSpeech.includes('<sup'), false);
+
+    // Fixture real de página existente em outro idioma sem `={{-pt-}}=` (como "the" no pt.wiktionary)
+    const onlyEnglishOnPtWiki = {
+      title: 'the',
+      source: [
+        '={{-en-}}=',
+        '==Artigo==',
+        '# o (artigo definido masculino singular)',
+      ].join('\n'),
+    };
+    assert.equal(parsePtWiktionaryRestPayload(onlyEnglishOnPtWiki, 'the'), null);
+
+    // Fixture real da DictionaryAPI.dev ("ubiquitous")
+    const realEn = parseEnglishDictionaryApiPayload(
+      [
+        {
+          word: 'ubiquitous',
+          phonetics: [{ text: '/juːˈbɪk.wə.təs/' }],
+          meanings: [
+            {
+              partOfSpeech: 'adjective',
+              definitions: [
+                {
+                  definition: 'Being everywhere at once: omnipresent.',
+                  example: 'To Hindus, Jews, Christians, and Muslims, God is ubiquitous.',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      'ubiquitous'
+    );
+    assert.equal(realEn.phonetic, '/juːˈbɪk.wə.təs/');
+    assert.equal(realEn.definitions[0].definition, 'Being everywhere at once: omnipresent.');
+
+    // Fallback seguro: URL do Wiktionary + botão "Abrir no Wiktionary" no leitor
+    assert.equal(buildWiktionaryFallbackUrl('Ubíquo', 'pt'), 'https://pt.wiktionary.org/wiki/ub%C3%ADquo');
+    assert.equal(buildWiktionaryFallbackUrl('Ephemeral', 'en'), 'https://en.wiktionary.org/wiki/ephemeral');
+    const readerSrc = readText('src/components/EinkReaderModal.jsx');
+    assert.match(readerSrc, /Abrir no Wiktionary/);
   });
 });

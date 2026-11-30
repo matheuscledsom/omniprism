@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileText,
   Highlighter,
   List,
@@ -64,6 +65,7 @@ import {
 import { createUuid, triggerFileDownload } from '../services/codiceDatabase.js';
 import {
   addWordToVocabularyList,
+  buildWiktionaryFallbackUrl,
   lookupDictionaryWord,
   normalizeLookupWord,
   resolveDictionaryLanguage,
@@ -2012,9 +2014,29 @@ export function EinkReaderModal({
                   </button>
                 </div>
               ) : (
-                <p className="text-xs" style={{ color: themeTokens.muted }}>
-                  {dictState.result?.error || 'Palavra não encontrada no dicionário.'}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-xs" style={{ color: themeTokens.muted }}>
+                    {dictState.result?.error || 'Palavra não encontrada no dicionário.'}
+                  </p>
+                  {(() => {
+                    const fallbackUrl =
+                      dictState.result?.wiktionaryUrl ||
+                      buildWiktionaryFallbackUrl(selectionState?.text || '', dictState.lang);
+                    if (!fallbackUrl) return null;
+                    return (
+                      <a
+                        href={fallbackUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                        style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        <span>Abrir no Wiktionary</span>
+                      </a>
+                    );
+                  })()}
+                </div>
               )}
             </div>
           )}

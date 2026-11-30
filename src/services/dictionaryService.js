@@ -109,21 +109,59 @@ export async function putCachedDictionaryEntry(entry, { idbFactory = null } = {}
   }
 }
 
+export function buildWiktionaryFallbackUrl(rawWord = '', language = 'pt') {
+  const cleanWord = normalizeLookupWord(rawWord) || String(rawWord || '').trim();
+  if (!cleanWord) return '';
+  const lang = resolveDictionaryLanguage(language);
+  const host = lang === 'en' ? 'en.wiktionary.org' : 'pt.wiktionary.org';
+  return `https://${host}/wiki/${encodeURIComponent(cleanWord)}`;
+}
+
+function stripNestedTemplates(text = '') {
+  let out = String(text || '');
+  for (let i = 0; i < 6 && /\{\{[^{}]*\}\}/.test(out); i += 1) {
+    out = out.replace(/\{\{[^{}]*\}\}/g, '');
+  }
+  return out;
+}
+
+function isReadableDefinitionText(text = '') {
+  const clean = String(text || '').trim();
+  if (clean.length < 3) return false;
+  if (/\{\{|\}\}|\[\[|\]\]|'''|==|^#/.test(clean)) return false;
+  if (/<\/?[a-z][^>]*>/i.test(clean)) return false;
+  return /[A-Za-zÀ-ÖØ-öø-ÿ0-9]/.test(clean);
+}
+
 function cleanWikitextLine(raw = '') {
-  return String(raw || '')
+  let text = String(raw || '')
     .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '')
+    .replace(/<ref[^>]*\/>/gi, '')
     .replace(/\{\{escopo\|[^|}]+\|([^}|]+)[^}]*\}\}/gi, '($1)')
-    .replace(/\{\{(?:l|link|m|mention)\|[^|}]+\|([^}|]+)[^}]*\}\}/gi, '$1')
-    .replace(/\{\{[^}]+\}\}/g, '')
+    .replace(/\{\{(?:l|link|m|mention)\|[^|}]+\|([^}|]+)[^}]*\}\}/gi, '$1');
+
+  text = stripNestedTemplates(text);
+
+  text = text
+    .replace(/\[\[(?:Ficheiro|Arquivo|File|Image|Categoria|Category):[^\]]+\]\]/gi, '')
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1')
     .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1')
     .replace(/'''([^']+)'''/g, '$1')
     .replace(/''([^']+)''/g, '$1')
+    .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, '')
     .replace(/<[^>]+>/g, '')
     .replace(/&ldquo;|&rdquo;|&quot;/gi, '"')
     .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\(\s*\)/g, '')
+    .replace(/^[\s,;:.—–-]+/, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+  return text;
 }
 
 /**
@@ -134,9 +172,14 @@ export function parsePtWiktionaryRestPayload(payload = {}, fallbackWord = '') {
   const source = String(payload?.source || '');
   if (!source.trim()) return null;
 
-  // Isola a seção de português `={{-pt-}}=` quando existir
+  // Isola a seção de português `={{-pt-}}=`. Se a página tiver seções de outros idiomas
+  // mas NÃO tiver `={{-pt-}}=`, descarta para não devolver definição de outra língua.
   let ptBlock = source;
+  const hasAnyLangHeading = /^=\s*\{\{-[a-z-]+-\}\}\s*=/im.test(source);
   const ptIdx = source.search(/^=\s*\{\{-pt-\}\}\s*=/im);
+  if (hasAnyLangHeading && ptIdx === -1) {
+    return null;
+  }
   if (ptIdx !== -1) {
     const afterPt = source.slice(ptIdx + 1);
     const nextLangRel = afterPt.search(/^=\s*\{\{-[a-z-]+-\}\}\s*=/im);
@@ -151,7 +194,11 @@ export function parsePtWiktionaryRestPayload(payload = {}, fallbackWord = '') {
     const trimmed = line.trim();
     const headingMatch = trimmed.match(/^==\s*([^=]+?)\s*==$/);
     if (headingMatch) {
-      const heading = headingMatch[1].replace(/\{\{[^}]+\}\}/g, '').trim();
+      const heading = stripNestedTemplates(headingMatch[1])
+        .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
       if (/^(?:substantivo|verbo|adjetivo|advérbio|pronome|preposição|conjunção|interjeição|expressão|locução|numeral)/i.test(heading)) {
         currentPos = heading;
       } else if (/^(?:tradução|traduções|etimologia|sinônimos|antônimos|ver também|ligações externas)/i.test(heading)) {
@@ -163,7 +210,7 @@ export function parsePtWiktionaryRestPayload(payload = {}, fallbackWord = '') {
     // Linha de definição `# ...` (ignora citações `#*` e sub-notas `#:`)
     if (/^#\s+[^*:#]/.test(trimmed)) {
       const cleaned = cleanWikitextLine(trimmed.replace(/^#\s+/, ''));
-      if (cleaned.length >= 3) {
+      if (isReadableDefinitionText(cleaned)) {
         definitions.push({
           partOfSpeech: currentPos || 'Português',
           definition: cleaned,
@@ -175,11 +222,13 @@ export function parsePtWiktionaryRestPayload(payload = {}, fallbackWord = '') {
 
   if (definitions.length === 0) return null;
 
+  const resolvedWord = String(payload?.title || fallbackWord).trim();
   return {
-    word: String(payload?.title || fallbackWord).trim(),
+    word: resolvedWord,
     language: 'pt',
     phonetic: '',
     sourceLabel: 'Wikcionário (PT)',
+    wiktionaryUrl: buildWiktionaryFallbackUrl(resolvedWord, 'pt'),
     definitions,
   };
 }
@@ -215,11 +264,13 @@ export function parseEnglishDictionaryApiPayload(payload, fallbackWord = '') {
     String(first.phonetic || '').trim() ||
     String((first.phonetics || []).find((p) => p?.text)?.text || '').trim();
 
+  const resolvedWord = String(first.word || fallbackWord).trim();
   return {
-    word: String(first.word || fallbackWord).trim(),
+    word: resolvedWord,
     language: 'en',
     phonetic,
     sourceLabel: 'DictionaryAPI.dev (EN)',
+    wiktionaryUrl: buildWiktionaryFallbackUrl(resolvedWord, 'en'),
     definitions,
   };
 }
@@ -247,6 +298,7 @@ export async function lookupDictionaryWord(
 
   const lang = resolveDictionaryLanguage(language);
   const cacheKey = makeCacheKey(lang, word);
+  const wiktionaryUrl = buildWiktionaryFallbackUrl(word, lang);
 
   // 1. Cache local offline-first (`dictionary_cache`)
   const cached = await getCachedDictionaryEntry(lang, word, { idbFactory });
@@ -258,6 +310,7 @@ export async function lookupDictionaryWord(
       language: cached.language,
       phonetic: cached.phonetic || '',
       sourceLabel: cached.sourceLabel || '',
+      wiktionaryUrl: cached.wiktionaryUrl || wiktionaryUrl,
       definitions: cached.definitions,
     };
   }
@@ -266,6 +319,9 @@ export async function lookupDictionaryWord(
     return {
       ok: false,
       offline: true,
+      word,
+      language: lang,
+      wiktionaryUrl,
       error: 'Sem conexão para consultar esta palavra (não encontrada no cache offline).',
     };
   }
@@ -294,6 +350,7 @@ export async function lookupDictionaryWord(
         notFound: true,
         word,
         language: lang,
+        wiktionaryUrl,
         error: `Palavra “${word}” não encontrada no dicionário.`,
       };
     }
@@ -301,6 +358,9 @@ export async function lookupDictionaryWord(
     if (!response.ok) {
       return {
         ok: false,
+        word,
+        language: lang,
+        wiktionaryUrl,
         error: 'O dicionário está temporariamente indisponível. Tente novamente em instantes.',
       };
     }
@@ -317,13 +377,15 @@ export async function lookupDictionaryWord(
         notFound: true,
         word,
         language: lang,
-        error: `Palavra “${word}” não encontrada no dicionário.`,
+        wiktionaryUrl,
+        error: `Não foi encontrada uma definição legível para “${word}”.`,
       };
     }
 
     const cacheRecord = {
       cacheKey,
       ...parsed,
+      wiktionaryUrl: parsed.wiktionaryUrl || wiktionaryUrl,
       cachedAt: new Date().toISOString(),
     };
     await putCachedDictionaryEntry(cacheRecord, { idbFactory });
@@ -332,18 +394,25 @@ export async function lookupDictionaryWord(
       ok: true,
       fromCache: false,
       ...parsed,
+      wiktionaryUrl: parsed.wiktionaryUrl || wiktionaryUrl,
     };
   } catch (err) {
     if (err?.name === 'AbortError') {
       return {
         ok: false,
         timedOut: true,
+        word,
+        language: lang,
+        wiktionaryUrl,
         error: 'O dicionário demorou mais de 5 segundos para responder. Tente novamente.',
       };
     }
     return {
       ok: false,
       offline: true,
+      word,
+      language: lang,
+      wiktionaryUrl,
       error: 'Sem conexão para consultar esta palavra (não está salva no cache offline).',
     };
   } finally {
