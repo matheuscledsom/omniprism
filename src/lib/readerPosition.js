@@ -5,6 +5,11 @@
  */
 
 import {
+  EPUB_ENGINE_FOLIATE,
+  EPUB_ENGINE_OMNIPRISM,
+  normalizeEpubEngineId,
+} from './readerEngineRegistry.js';
+import {
   READER_FONT_SIZE_STEPS,
   READER_MARGIN_PRESETS,
 } from './readerThemeTokens.js';
@@ -295,5 +300,180 @@ export function computeRemainingReadingTime({
     bookMinutes: Math.round(bookMinutes * 10) / 10,
     chapterLabel: formatMinutesLabel(chapterMinutes),
     bookLabel: formatMinutesLabel(bookMinutes),
+  };
+}
+
+/**
+ * Monta um localizador EPUB padronizado incluindo o motor de origem, tipo de localizador
+ * (`offset` ou `cfi`), posição no capítulo e porcentagem comum (`progressPct`).
+ */
+export function buildEpubEngineLocator({
+  engine = EPUB_ENGINE_OMNIPRISM,
+  chapterIndex = 0,
+  charOffset = 0,
+  chapterCharLengths = [],
+  cfi = null,
+  explicitProgressPct = null,
+} = {}) {
+  const normEngine = normalizeEpubEngineId(engine);
+  const lengths = (Array.isArray(chapterCharLengths) ? chapterCharLengths : []).map((n) =>
+    Math.max(1, Math.round(Number(n) || 1))
+  );
+  const safeChIdx =
+    lengths.length > 0
+      ? Math.max(0, Math.min(lengths.length - 1, Math.round(Number(chapterIndex) || 0)))
+      : Math.max(0, Math.round(Number(chapterIndex) || 0));
+  const currentChLen = lengths[safeChIdx] || 1;
+  const safeOffset = Math.max(0, Math.min(currentChLen, Math.round(Number(charOffset) || 0)));
+  const chapterProgress = Math.max(
+    0,
+    Math.min(1, Math.round((safeOffset / Math.max(1, currentChLen)) * 10000) / 10000)
+  );
+
+  let progressPct = 0;
+  if (
+    explicitProgressPct !== null &&
+    explicitProgressPct !== undefined &&
+    Number.isFinite(Number(explicitProgressPct))
+  ) {
+    progressPct = Math.max(0, Math.min(100, Math.round(Number(explicitProgressPct) * 10) / 10));
+  } else if (lengths.length > 0) {
+    const totalChars = lengths.reduce((acc, n) => acc + n, 0);
+    let charsBefore = 0;
+    for (let i = 0; i < safeChIdx; i += 1) charsBefore += lengths[i];
+    progressPct =
+      totalChars > 0
+        ? Math.max(0, Math.min(100, Math.round(((charsBefore + safeOffset) / totalChars) * 1000) / 10))
+        : 0;
+  }
+
+  return {
+    kind: 'epub',
+    engine: normEngine,
+    locatorType: normEngine === EPUB_ENGINE_FOLIATE ? 'cfi' : 'offset',
+    chapterIndex: safeChIdx,
+    charOffset: safeOffset,
+    chapterProgress,
+    progressPct,
+    ...(normEngine === EPUB_ENGINE_FOLIATE && cfi ? { cfi: String(cfi) } : {}),
+  };
+}
+
+/**
+ * Converte um localizador salvo ao trocar de motor (`omniprism` <-> `foliate`).
+ * Como os localizadores diferem (`chapterIndex + charOffset` vs `CFI`), retoma
+ * por capítulo + porcentagem aproximada (ou porcentagem global se a contagem de capítulos divergir)
+ * e retorna `approximate: true` com o aviso "Posição aproximada".
+ */
+export function convertEpubLocatorBetweenEngines({
+  locator = null,
+  targetEngine = EPUB_ENGINE_OMNIPRISM,
+  chapterCharLengths = [],
+  bookProgressPct = 0,
+  targetCfiBuilder = null,
+} = {}) {
+  const target = normalizeEpubEngineId(targetEngine);
+  const lengths = (Array.isArray(chapterCharLengths) ? chapterCharLengths : []).map((n) =>
+    Math.max(1, Math.round(Number(n) || 1))
+  );
+  const safeLengths = lengths.length > 0 ? lengths : [1000];
+
+  const sourceEngine = locator?.engine
+    ? normalizeEpubEngineId(locator.engine)
+    : locator?.locatorType === 'cfi' || locator?.cfi
+      ? EPUB_ENGINE_FOLIATE
+      : locator?.kind === 'epub'
+        ? EPUB_ENGINE_OMNIPRISM
+        : null;
+
+  const isSwitchingEngine = Boolean(sourceEngine && sourceEngine !== target);
+
+  // Se já está no mesmo motor, preserva posição exata sem aviso de aproximação
+  if (!isSwitchingEngine && locator && typeof locator === 'object') {
+    const sameCh = Math.max(
+      0,
+      Math.min(safeLengths.length - 1, Math.round(Number(locator.chapterIndex) || 0))
+    );
+    const sameOffset = Math.max(
+      0,
+      Math.min(safeLengths[sameCh], Math.round(Number(locator.charOffset) || 0))
+    );
+    return {
+      approximate: false,
+      notice: '',
+      locator: buildEpubEngineLocator({
+        engine: target,
+        chapterIndex: sameCh,
+        charOffset: sameOffset,
+        chapterCharLengths: safeLengths,
+        cfi: locator.cfi || (typeof targetCfiBuilder === 'function' ? targetCfiBuilder(sameCh, sameOffset) : null),
+        explicitProgressPct: locator.progressPct ?? bookProgressPct,
+      }),
+    };
+  }
+
+  // Conversão entre motores: retoma por capítulo + porcentagem aproximada (ou progresso global)
+  let resolvedChIdx = 0;
+  let resolvedOffset = 0;
+  const fallbackPct = Math.max(
+    0,
+    Math.min(100, Number(locator?.progressPct ?? bookProgressPct) || 0)
+  );
+
+  const hasValidChapter =
+    locator &&
+    Number.isInteger(Number(locator.chapterIndex)) &&
+    Number(locator.chapterIndex) >= 0 &&
+    Number(locator.chapterIndex) < safeLengths.length;
+
+  if (hasValidChapter) {
+    resolvedChIdx = Number(locator.chapterIndex);
+    const chLen = safeLengths[resolvedChIdx];
+    if (
+      locator.chapterProgress !== null &&
+      locator.chapterProgress !== undefined &&
+      Number.isFinite(Number(locator.chapterProgress))
+    ) {
+      resolvedOffset = Math.round(
+        Math.max(0, Math.min(1, Number(locator.chapterProgress))) * chLen
+      );
+    } else if (Number.isFinite(Number(locator.charOffset)) && Number(locator.charOffset) > 0) {
+      resolvedOffset = Math.min(chLen, Math.round(Number(locator.charOffset)));
+    } else {
+      resolvedOffset = 0;
+    }
+  } else if (fallbackPct > 0) {
+    const totalChars = safeLengths.reduce((acc, n) => acc + n, 0);
+    let remaining = Math.round((fallbackPct / 100) * totalChars);
+    for (let i = 0; i < safeLengths.length; i += 1) {
+      if (remaining <= safeLengths[i] || i === safeLengths.length - 1) {
+        resolvedChIdx = i;
+        resolvedOffset = Math.max(0, Math.min(safeLengths[i], remaining));
+        break;
+      }
+      remaining -= safeLengths[i];
+    }
+  }
+
+  const nextCfi =
+    target === EPUB_ENGINE_FOLIATE && typeof targetCfiBuilder === 'function'
+      ? targetCfiBuilder(resolvedChIdx, resolvedOffset)
+      : target === EPUB_ENGINE_FOLIATE
+        ? `epubcfi(/6/${(resolvedChIdx + 1) * 2}!/4/2:${resolvedOffset})`
+        : null;
+
+  return {
+    approximate: isSwitchingEngine,
+    notice: isSwitchingEngine
+      ? 'Posição aproximada (capítulo e porcentagem convertidos ao trocar de motor).'
+      : '',
+    locator: buildEpubEngineLocator({
+      engine: target,
+      chapterIndex: resolvedChIdx,
+      charOffset: resolvedOffset,
+      chapterCharLengths: safeLengths,
+      cfi: nextCfi,
+      explicitProgressPct: fallbackPct,
+    }),
   };
 }

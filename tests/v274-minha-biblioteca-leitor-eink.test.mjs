@@ -9,9 +9,19 @@ import {
   formatBookCardPageSummary,
 } from '../src/lib/libraryMetrics.js';
 import {
+  EPUB_ENGINE_FOLIATE,
+  EPUB_ENGINE_OMNIPRISM,
+  EPUB_ENGINE_OPTIONS,
+  formatHighlightEngineLabel,
+  getAlternateEpubEngineId,
+  resolveEffectiveEpubEngine,
+} from '../src/lib/readerEngineRegistry.js';
+import {
+  buildEpubEngineLocator,
   computeIdealFontSizeForWidth,
   computeReadingSpeedWpm,
   computeRemainingReadingTime,
+  convertEpubLocatorBetweenEngines,
   estimateCharsPerVirtualPage,
   recalculateEpubPositionFromLocator,
   resolveDisplayedPageNumbers,
@@ -55,6 +65,7 @@ import {
   saveBookReadingSession,
   saveImportedBookFile,
   stripBookFileForBackup,
+  updateBookFileMetadata,
 } from '../src/services/bookStorage.js';
 import { buildCodiceDatabase } from '../src/services/codiceDatabase.js';
 import {
@@ -1521,5 +1532,329 @@ describe('OmniPrism v2.7.4 — Fase 5B: Leitor estilo Kindle e OLED', () => {
     // CSP inclui as duas APIs de dicionário verificadas com CORS
     assert.match(headersSrc, /https:\/\/api\.dictionaryapi\.dev/);
     assert.match(headersSrc, /https:\/\/pt\.wiktionary\.org/);
+  });
+});
+
+describe('OmniPrism v2.7.4 — Fase 5B.1: Seleção de motor de leitura EPUB (Padrão OmniPrism vs Compatível foliate-js)', () => {
+  beforeEach(() => {
+    clearBookStorageMemoryForTests();
+    clearRelationalMemoryForTests();
+  });
+
+  it('15. Escolha de motor global e por livro persiste e respeita prioridade (por livro > padrão global)', async () => {
+    const memMap = new Map();
+    const fakeStorage = {
+      getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+      setItem: (k, v) => memMap.set(k, String(v)),
+    };
+
+    // Padrão inicial é Padrão OmniPrism
+    const initialPrefs = loadReaderPreferences(fakeStorage);
+    assert.equal(initialPrefs.epubEngine, EPUB_ENGINE_OMNIPRISM);
+    assert.equal(EPUB_ENGINE_OPTIONS.length, 2);
+
+    // Salva motor padrão global = foliate-js
+    saveReaderPreferences({ ...initialPrefs, epubEngine: EPUB_ENGINE_FOLIATE }, fakeStorage);
+    const reloadedPrefs = loadReaderPreferences(fakeStorage);
+    assert.equal(reloadedPrefs.epubEngine, EPUB_ENGINE_FOLIATE);
+
+    // Persiste livro sem escolha própria -> segue padrão global (`foliate`)
+    const mockIdb = createStatefulMockIdbFactory({ initialVersion: 0 });
+    const bytes = new TextEncoder().encode('epub-engine-persist-test');
+    const saved = await saveImportedBookFile(
+      {
+        title: 'Ulisses',
+        author: 'James Joyce',
+        format: 'epub',
+        size: bytes.byteLength,
+        blob: bytes,
+      },
+      { idbFactory: mockIdb }
+    );
+    assert.equal(saved.ok, true);
+    assert.equal(saved.book.preferredEngine, null);
+
+    const effGlobal = resolveEffectiveEpubEngine(saved.book, reloadedPrefs);
+    assert.equal(effGlobal.engineId, EPUB_ENGINE_FOLIATE);
+    assert.equal(effGlobal.source, 'global');
+
+    // Escolhe motor exclusivo por livro (`omniprism`) -> persiste no IndexedDB e vence o global
+    const updated = await updateBookFileMetadata(
+      saved.book.id,
+      { preferredEngine: EPUB_ENGINE_OMNIPRISM },
+      { idbFactory: mockIdb }
+    );
+    assert.equal(updated.ok, true);
+    const fetched = await getBookFileById(saved.book.id, { idbFactory: mockIdb });
+    assert.equal(fetched.preferredEngine, EPUB_ENGINE_OMNIPRISM);
+
+    const effBook = resolveEffectiveEpubEngine(fetched, reloadedPrefs);
+    assert.equal(effBook.engineId, EPUB_ENGINE_OMNIPRISM);
+    assert.equal(effBook.source, 'book');
+
+    // Backup preserva `preferredEngine` sem blob
+    const stripped = stripBookFileForBackup(fetched);
+    assert.equal(stripped.preferredEngine, EPUB_ENGINE_OMNIPRISM);
+    assert.equal('blob' in stripped, false);
+  });
+
+  it('16. Conversão de posição entre motores (offset <-> CFI) usa capítulo + porcentagem com aviso "posição aproximada"', async () => {
+    const foliateMod = await import('../src/services/epubFoliateEngine.js');
+    const chapterCharLengths = [4000, 8000, 8000]; // total 20.000 chars
+
+    // Posição no motor Padrão OmniPrism: capítulo 1, 50% do capítulo (charOffset 4000 -> 40% do livro)
+    const omniLocator = buildEpubEngineLocator({
+      engine: EPUB_ENGINE_OMNIPRISM,
+      chapterIndex: 1,
+      charOffset: 4000,
+      chapterCharLengths,
+    });
+    assert.equal(omniLocator.engine, EPUB_ENGINE_OMNIPRISM);
+    assert.equal(omniLocator.locatorType, 'offset');
+    assert.equal(omniLocator.progressPct, 40);
+
+    // Converte Padrão -> foliate-js (CFI real)
+    const toFoliate = convertEpubLocatorBetweenEngines({
+      locator: omniLocator,
+      targetEngine: EPUB_ENGINE_FOLIATE,
+      chapterCharLengths,
+      bookProgressPct: omniLocator.progressPct,
+    });
+    assert.equal(toFoliate.approximate, true);
+    assert.match(toFoliate.notice, /posição aproximada/i);
+    assert.equal(toFoliate.locator.engine, EPUB_ENGINE_FOLIATE);
+    assert.equal(toFoliate.locator.locatorType, 'cfi');
+    assert.equal(toFoliate.locator.chapterIndex, 1);
+    assert.equal(toFoliate.locator.charOffset, 4000);
+    assert.equal(toFoliate.locator.progressPct, 40);
+    assert.match(toFoliate.locator.cfi, /^epubcfi\(/);
+
+    // Valida geração e parse real do CFI pelo pacote foliate-js/epubcfi.js
+    const builtCfi = await foliateMod.buildFoliateCfi(1, 4000);
+    assert.match(builtCfi, /^epubcfi\(\/6\/4!\/4\/2:4000\)$/);
+    const parsedCfi = await foliateMod.parseFoliateCfi(builtCfi);
+    assert.equal(parsedCfi.validCfi, true);
+    assert.equal(parsedCfi.chapterIndex, 1);
+    assert.equal(parsedCfi.charOffset, 4000);
+
+    // Converte foliate-js -> Padrão OmniPrism (mesmo quando contagem de capítulos difere -> usa progressPct)
+    const toOmni = convertEpubLocatorBetweenEngines({
+      locator: {
+        ...toFoliate.locator,
+        chapterIndex: 99, // fora da faixa no novo motor -> cai no progressPct comum (40%)
+      },
+      targetEngine: EPUB_ENGINE_OMNIPRISM,
+      chapterCharLengths,
+      bookProgressPct: 40,
+    });
+    assert.equal(toOmni.approximate, true);
+    assert.match(toOmni.notice, /posição aproximada/i);
+    assert.equal(toOmni.locator.engine, EPUB_ENGINE_OMNIPRISM);
+    assert.equal(toOmni.locator.locatorType, 'offset');
+    assert.equal(toOmni.locator.chapterIndex, 1); // 40% de 20000 = 8000 -> cap 1 offset 4000
+    assert.equal(toOmni.locator.charOffset, 4000);
+
+    // Reabrir no MESMO motor não marca como aproximado
+    const sameEngine = convertEpubLocatorBetweenEngines({
+      locator: omniLocator,
+      targetEngine: EPUB_ENGINE_OMNIPRISM,
+      chapterCharLengths,
+    });
+    assert.equal(sameEngine.approximate, false);
+    assert.equal(sameEngine.notice, '');
+  });
+
+  it('17. Destaques e marcadores guardam o motor de origem, nunca somem ao trocar e todos saem na exportação .md', async () => {
+    const mockIdb = createStatefulMockIdbFactory({ initialVersion: 0 });
+    const bytes = new TextEncoder().encode('epub-highlights-cross-engine');
+
+    const saved = await saveImportedBookFile(
+      {
+        title: 'A Montanha Mágica',
+        author: 'Thomas Mann',
+        format: 'epub',
+        size: bytes.byteLength,
+        blob: bytes,
+        preferredEngine: EPUB_ENGINE_OMNIPRISM,
+        highlights: [
+          {
+            id: 'hl-omni',
+            type: 'highlight',
+            text: 'O tempo não tem realidade fora da percepção.',
+            page: 30,
+            style: 'amber',
+            source: 'reader',
+            engine: EPUB_ENGINE_OMNIPRISM,
+          },
+          {
+            id: 'hl-kindle',
+            type: 'highlight',
+            text: 'Trecho importado do Kindle.',
+            location: '420-430',
+            source: 'kindle',
+          },
+        ],
+        bookmarks: [
+          {
+            id: 'bm-omni',
+            page: 30,
+            engine: EPUB_ENGINE_OMNIPRISM,
+            label: 'Cap. 2 · Pág. 30',
+          },
+        ],
+      },
+      { idbFactory: mockIdb }
+    );
+    assert.equal(saved.ok, true);
+
+    // Troca o livro para foliate-js e adiciona um destaque e um marcador criados no novo motor
+    const switched = await updateBookFileMetadata(
+      saved.book.id,
+      {
+        preferredEngine: EPUB_ENGINE_FOLIATE,
+        highlights: [
+          ...saved.book.highlights,
+          {
+            id: 'hl-foliate',
+            type: 'highlight',
+            text: 'Settembrini discursava sobre o progresso.',
+            page: 48,
+            style: 'sage',
+            source: 'reader',
+            engine: EPUB_ENGINE_FOLIATE,
+          },
+        ],
+        bookmarks: [
+          ...saved.book.bookmarks,
+          {
+            id: 'bm-foliate',
+            page: 48,
+            engine: EPUB_ENGINE_FOLIATE,
+            label: 'Cap. 3 · Pág. 48',
+          },
+        ],
+      },
+      { idbFactory: mockIdb }
+    );
+    assert.equal(switched.ok, true);
+
+    // Volta para o Padrão OmniPrism -> todos os 3 destaques e 2 marcadores continuam intactos
+    await updateBookFileMetadata(
+      saved.book.id,
+      { preferredEngine: EPUB_ENGINE_OMNIPRISM },
+      { idbFactory: mockIdb }
+    );
+    const reloaded = await getBookFileById(saved.book.id, { idbFactory: mockIdb });
+    assert.equal(reloaded.highlights.length, 3);
+    assert.equal(reloaded.bookmarks.length, 2);
+
+    const hlOmni = reloaded.highlights.find((h) => h.id === 'hl-omni');
+    const hlFoliate = reloaded.highlights.find((h) => h.id === 'hl-foliate');
+    const hlKindle = reloaded.highlights.find((h) => h.id === 'hl-kindle');
+    assert.equal(formatHighlightEngineLabel(hlOmni), 'Padrão OmniPrism');
+    assert.equal(formatHighlightEngineLabel(hlFoliate), 'foliate-js');
+    assert.equal(formatHighlightEngineLabel(hlKindle), 'Kindle');
+
+    // Exportação .md inclui TODOS os destaques com a marca do motor/origem
+    const md = formatHighlightsForExport(reloaded);
+    assert.match(md, /O tempo não tem realidade fora da percepção\./);
+    assert.match(md, /Settembrini discursava sobre o progresso\./);
+    assert.match(md, /Trecho importado do Kindle\./);
+    assert.match(md, /Padrão OmniPrism/);
+    assert.match(md, /foliate-js/);
+    assert.match(md, /Kindle/);
+  });
+
+  it('18. Sanitização, bloqueio de rede, CSP e fallback funcionam nos DOIS motores (Padrão OmniPrism e Compatível foliate-js)', async () => {
+    const JSZip = (await import('jszip')).default;
+    const foliateMod = await import('../src/services/epubFoliateEngine.js');
+
+    // EPUB malicioso com XSS, on*, javascript:, iframe, object e URLs remotas
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    zip.file(
+      'OEBPS/content.opf',
+      `<?xml version="1.0"?><package xmlns="http://www.idpf.org/opf/2007" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Teste Segurança Dual</dc:title><dc:creator>Autor</dc:creator><dc:language>pt-BR</dc:language></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`
+    );
+    zip.file(
+      'OEBPS/ch1.xhtml',
+      `<html><body><script>alert('xss')</script><iframe src="https://evil.test/f"></iframe><object data="https://evil.test/o"></object><p onclick="steal()">Parágrafo seguro com <a href="javascript:evil()">link</a></p><img src="https://evil.test/p.png" onerror="bad()"/></body></html>`
+    );
+    const epubBytes = await zip.generateAsync({ type: 'uint8array' });
+
+    const oledTokens = buildReaderThemeTokens({ theme: 'oled', warmth: 30, dimmer: 20 });
+
+    // Valida OS DOIS motores sobre o mesmo EPUB malicioso
+    const omniDoc = await openEpubDocument(epubBytes);
+    const foliateDoc = await foliateMod.openFoliateEpubDocument(epubBytes);
+    assert.equal(omniDoc.engineId, EPUB_ENGINE_OMNIPRISM);
+    assert.equal(foliateDoc.engineId, EPUB_ENGINE_FOLIATE);
+    assert.equal(omniDoc.hasNativeToc, false, 'EPUB sem nav/ncx sinaliza sumário ausente para fallback');
+    assert.equal(foliateDoc.hasNativeToc, false);
+
+    for (const doc of [omniDoc, foliateDoc]) {
+      const ch = await doc.loadChapter(0);
+      assert.equal(/<script/i.test(ch.sanitizedHtml), false);
+      assert.equal(/<iframe/i.test(ch.sanitizedHtml), false);
+      assert.equal(/<object/i.test(ch.sanitizedHtml), false);
+      assert.equal(/\bonclick\s*=|\bonerror\s*=/i.test(ch.sanitizedHtml), false);
+      assert.equal(/javascript:/i.test(ch.sanitizedHtml), false);
+      assert.equal(/https:\/\/evil\.test/i.test(ch.sanitizedHtml), false);
+      assert.match(ch.sanitizedHtml, /Parágrafo seguro/);
+
+      const srcDoc = buildSandboxedChapterSrcDoc({
+        sanitizedHtml: ch.sanitizedHtml,
+        themeTokens: oledTokens,
+        readingMode: 'swipe',
+      });
+      assert.match(srcDoc, /Content-Security-Policy" content="default-src 'none'/);
+      assert.match(srcDoc, /background: #000000/);
+
+      const hits = await doc.searchBook('seguro');
+      assert.equal(hits.length, 1);
+      doc.destroy?.();
+    }
+
+    // Fallback alterna corretamente entre motores quando o primeiro falha
+    assert.equal(getAlternateEpubEngineId(EPUB_ENGINE_OMNIPRISM), EPUB_ENGINE_FOLIATE);
+    assert.equal(getAlternateEpubEngineId(EPUB_ENGINE_FOLIATE), EPUB_ENGINE_OMNIPRISM);
+
+    let failedWithPrimary = false;
+    const simulatedCorrupted = new TextEncoder().encode('nao-e-epub');
+    try {
+      await openEpubDocument(simulatedCorrupted);
+    } catch {
+      failedWithPrimary = true;
+    }
+    assert.equal(failedWithPrimary, true);
+
+    // Contrato de UI e carregamento dinâmico fora do bundle inicial e fora do precache Workbox
+    const readerSrc = readText('src/components/EinkReaderModal.jsx');
+    const libSrc = readText('src/components/MyLibrarySection.jsx');
+    const viteSrc = readText('vite.config.js');
+
+    // foliate-js somente via import() dinâmico, nunca import estático no leitor ou biblioteca
+    assert.equal(/^import\s+.*foliate/im.test(readerSrc), false);
+    assert.equal(/^import\s+.*foliate/im.test(libSrc), false);
+    assert.match(readerSrc, /import\(['"]\.\.\/services\/epubFoliateEngine\.js['"]\)/);
+
+    // Fora do precache do Workbox
+    assert.match(viteSrc, /vendor-foliate/);
+    assert.match(viteSrc, /epubFoliateEngine/);
+
+    // Cards lado a lado (não select escondido) + cartão de fallback claro + sandbox sem allow-scripts
+    assert.match(readerSrc, /Motor de leitura/);
+    assert.match(readerSrc, /reader-engine-card-/);
+    assert.match(readerSrc, /Usar outro motor neste livro/);
+    assert.match(readerSrc, /Este livro não abriu bem\./);
+    assert.match(readerSrc, /Tentar com o outro motor/);
+    assert.match(readerSrc, /sandbox="allow-same-origin"/);
+    assert.equal(readerSrc.includes('allow-scripts'), false);
+    assert.match(libSrc, /library-global-engine-selector/);
+    assert.match(libSrc, /library-engine-card-/);
   });
 });

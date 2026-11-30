@@ -70,6 +70,9 @@ export default defineConfig({
           if (id.includes('node_modules/@supabase')) {
             return 'vendor-supabase';
           }
+          if (id.includes('node_modules/foliate-js')) {
+            return 'vendor-foliate';
+          }
         },
       },
     },
@@ -87,7 +90,12 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
-        globIgnores: ['**/version.json', '**/opendyslexic-*.woff2'],
+        globIgnores: [
+          '**/version.json',
+          '**/opendyslexic-*.woff2',
+          '**/vendor-foliate-*.js',
+          '**/epubFoliateEngine-*.js',
+        ],
         runtimeCaching: [
           {
             urlPattern: PWA_EXTERNAL_COVER_URL_PATTERN,

@@ -18,9 +18,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap } from '../lib/haptics.js';
 import {
+  EPUB_ENGINE_FOLIATE,
+  EPUB_ENGINE_OMNIPRISM,
+  EPUB_ENGINE_OPTIONS,
+  formatHighlightEngineLabel,
+  getAlternateEpubEngineId,
+  getEpubEngineMeta,
+  resolveEffectiveEpubEngine,
+} from '../lib/readerEngineRegistry.js';
+import {
+  buildEpubEngineLocator,
   computeIdealFontSizeForWidth,
   computeReadingSpeedWpm,
   computeRemainingReadingTime,
+  convertEpubLocatorBetweenEngines,
   ESTIMATED_WORDS_PER_PAGE,
   estimateCharsPerVirtualPage,
   recalculateEpubPositionFromLocator,
@@ -146,6 +157,12 @@ export function EinkReaderModal({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [activeEpubEngine, setActiveEpubEngine] = useState(() => prefs.epubEngine || EPUB_ENGINE_OMNIPRISM);
+  const [engineSource, setEngineSource] = useState('global'); // 'global' | 'book'
+  const [engineWarning, setEngineWarning] = useState(null); // { kind: 'empty_chapter' | 'missing_toc', message }
+  const [approximateNotice, setApproximateNotice] = useState('');
+  const [currentCfi, setCurrentCfi] = useState(null);
+  const pendingEngineOverrideRef = useRef(null);
 
   // Motores por formato
   const epubDocRef = useRef(null);
@@ -271,7 +288,14 @@ export function EinkReaderModal({
       }
       pdfDocRef.current = null;
     }
-    epubDocRef.current = null;
+    if (epubDocRef.current) {
+      try {
+        epubDocRef.current.destroy?.();
+      } catch {
+        // Silencioso
+      }
+      epubDocRef.current = null;
+    }
     cbzZipRef.current = null;
     cbzPathsRef.current = [];
   }, []);
@@ -310,21 +334,67 @@ export function EinkReaderModal({
         setWpmInfo(computeReadingSpeedWpm(allSessions));
 
         if (loadedBook.format === 'epub') {
-          const epubDoc = await openEpubDocument(loadedBook.blob);
-          if (cancelled) return;
+          const effective = resolveEffectiveEpubEngine(loadedBook, loadReaderPreferences());
+          const chosenEngine = pendingEngineOverrideRef.current || effective.engineId;
+          const chosenSource = pendingEngineOverrideRef.current ? 'book' : effective.source;
+          pendingEngineOverrideRef.current = null;
+
+          setActiveEpubEngine(chosenEngine);
+          setEngineSource(chosenSource);
+          setEngineWarning(null);
+          setApproximateNotice('');
+
+          let epubDoc;
+          if (chosenEngine === EPUB_ENGINE_FOLIATE) {
+            const foliateMod = await import('../services/epubFoliateEngine.js');
+            if (cancelled) return;
+            epubDoc = await foliateMod.openFoliateEpubDocument(loadedBook.blob);
+          } else {
+            epubDoc = await openEpubDocument(loadedBook.blob);
+          }
+          if (cancelled) {
+            epubDoc?.destroy?.();
+            return;
+          }
+
           epubDocRef.current = epubDoc;
           setToc(epubDoc.toc);
-          setChapterCharLengths(epubDoc.getChapterCharLengths());
+          const charLens = epubDoc.getChapterCharLengths();
+          setChapterCharLengths(charLens);
           setChapterWordCounts(epubDoc.getChapterWordCounts());
+
+          // Se veio de um CFI salvo no foliate, resolve primeiro se disponível
+          let baseLocator = loadedBook.locator;
+          if (
+            chosenEngine === EPUB_ENGINE_FOLIATE &&
+            baseLocator?.cfi &&
+            typeof epubDoc.resolveCfi === 'function'
+          ) {
+            const parsedCfi = await epubDoc.resolveCfi(baseLocator.cfi);
+            if (parsedCfi) {
+              baseLocator = {
+                ...baseLocator,
+                chapterIndex: parsedCfi.chapterIndex,
+                charOffset: parsedCfi.charOffset,
+              };
+            }
+          }
+
+          const converted = convertEpubLocatorBetweenEngines({
+            locator: baseLocator,
+            targetEngine: chosenEngine,
+            chapterCharLengths: charLens,
+            bookProgressPct: loadedBook.progressPct,
+          });
+          if (converted.approximate && converted.notice) {
+            setApproximateNotice(converted.notice);
+          }
 
           const initCh = Math.max(
             0,
-            Math.min(
-              epubDoc.chapterCount - 1,
-              Math.round(Number(loadedBook.locator?.chapterIndex) || 0)
-            )
+            Math.min(epubDoc.chapterCount - 1, converted.locator.chapterIndex)
           );
-          const initOffset = Math.max(0, Math.round(Number(loadedBook.locator?.charOffset) || 0));
+          const initOffset = Math.max(0, converted.locator.charOffset);
           setCurrentChapterIndex(initCh);
           setCurrentCharOffset(initOffset);
 
@@ -333,6 +403,32 @@ export function EinkReaderModal({
           setChapterData(chData);
           setChapterCharLengths(epubDoc.getChapterCharLengths());
           setChapterWordCounts(epubDoc.getChapterWordCounts());
+
+          if (chosenEngine === EPUB_ENGINE_FOLIATE && typeof epubDoc.buildCfi === 'function') {
+            epubDoc
+              .buildCfi(initCh, initOffset)
+              .then((cfi) => {
+                if (!cancelled) setCurrentCfi(cfi);
+              })
+              .catch(() => {});
+          } else {
+            setCurrentCfi(null);
+          }
+
+          const isChapterEmpty =
+            (!chData?.plainText || chData.plainText.trim().length === 0) &&
+            !/<img\b/i.test(chData?.sanitizedHtml || '');
+          if (isChapterEmpty) {
+            setEngineWarning({
+              kind: 'empty_chapter',
+              message: 'Este capítulo abriu sem texto visível neste motor.',
+            });
+          } else if (epubDoc.hasNativeToc === false) {
+            setEngineWarning({
+              kind: 'missing_toc',
+              message: 'Sumário original ausente neste motor.',
+            });
+          }
         } else if (loadedBook.format === 'pdf') {
           const pdfjs = await loadPdfJsForReader();
           const buf =
@@ -496,11 +592,17 @@ export function EinkReaderModal({
     if (!epubDoc) return;
     const safeIdx = Math.max(0, Math.min(epubDoc.chapterCount - 1, chIndex));
     const data = await epubDoc.loadChapter(safeIdx);
+    const safeOffset = Math.max(0, Math.min(data.charLength, targetCharOffset));
     setCurrentChapterIndex(safeIdx);
-    setCurrentCharOffset(Math.max(0, Math.min(data.charLength, targetCharOffset)));
+    setCurrentCharOffset(safeOffset);
     setChapterData(data);
     setChapterCharLengths(epubDoc.getChapterCharLengths());
     setChapterWordCounts(epubDoc.getChapterWordCounts());
+    if (typeof epubDoc.buildCfi === 'function') {
+      epubDoc.buildCfi(safeIdx, safeOffset).then((cfi) => setCurrentCfi(cfi)).catch(() => {});
+    } else {
+      setCurrentCfi(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -691,11 +793,14 @@ export function EinkReaderModal({
     });
 
     const activeLocator = isEpub
-      ? {
-          kind: 'epub',
+      ? buildEpubEngineLocator({
+          engine: activeEpubEngine,
           chapterIndex: currentChapterIndex,
           charOffset: currentCharOffset,
-        }
+          chapterCharLengths,
+          cfi: activeEpubEngine === EPUB_ENGINE_FOLIATE ? currentCfi : null,
+          explicitProgressPct: rawPct,
+        })
       : {
           kind: book?.format || 'pdf',
           pageIndex: fixedPageIndex,
@@ -714,6 +819,8 @@ export function EinkReaderModal({
     };
   }, [
     book?.format,
+    activeEpubEngine,
+    currentCfi,
     epubPosition,
     fixedPageIndex,
     fixedTotalPages,
@@ -726,6 +833,79 @@ export function EinkReaderModal({
     prefs.mangaDirection,
     toc,
   ]);
+
+  // Troca de motor de leitura EPUB (por livro ou padrão global) preservando progresso e destaques
+  const handleSwitchEpubEngine = useCallback(
+    async (targetEngineId, { saveAsGlobal = false, clearPerBook = false } = {}) => {
+      if (!book?.id || book.format !== 'epub') return;
+      hapticTap();
+
+      if (saveAsGlobal) {
+        updatePrefs({ epubEngine: targetEngineId });
+      }
+
+      const nextPreferred = clearPerBook ? null : targetEngineId;
+      const converted = convertEpubLocatorBetweenEngines({
+        locator: progressSnapshot.locator,
+        targetEngine: targetEngineId,
+        chapterCharLengths,
+        bookProgressPct: progressSnapshot.progressPct,
+      });
+
+      const nowIso = new Date().toISOString();
+      await updateBookFileMetadata(book.id, {
+        preferredEngine: nextPreferred,
+        locator: converted.locator,
+        progressPct: progressSnapshot.progressPct,
+        updatedAt: nowIso,
+      });
+
+      setBook((prev) =>
+        prev
+          ? {
+              ...prev,
+              preferredEngine: nextPreferred,
+              locator: converted.locator,
+            }
+          : prev
+      );
+      onBookUpdated?.();
+
+      const targetMeta = getEpubEngineMeta(targetEngineId);
+      if (targetEngineId !== activeEpubEngine) {
+        pendingEngineOverrideRef.current = targetEngineId;
+        setActiveSheet(null);
+        setReloadNonce((n) => n + 1);
+        showToast({
+          message: converted.approximate
+            ? `Motor alterado para ${targetMeta.name} · Posição aproximada.`
+            : `Motor alterado para ${targetMeta.name}.`,
+          type: 'info',
+        });
+      } else {
+        setEngineSource(clearPerBook ? 'global' : 'book');
+        showToast({
+          message: saveAsGlobal
+            ? `${targetMeta.name} definido como motor padrão global.`
+            : clearPerBook
+              ? 'Este livro agora segue o motor padrão global.'
+              : `${targetMeta.name} salvo para este livro.`,
+          type: 'success',
+        });
+      }
+    },
+    [
+      book?.id,
+      book?.format,
+      activeEpubEngine,
+      chapterCharLengths,
+      progressSnapshot.locator,
+      progressSnapshot.progressPct,
+      updatePrefs,
+      onBookUpdated,
+      showToast,
+    ]
+  );
 
   // Persistência de progresso com throttle + flush imediato ao sair/ocultar
   const flushProgressNow = useCallback(async () => {
@@ -1252,6 +1432,7 @@ export function EinkReaderModal({
           id: createUuid(),
           locator: progressSnapshot.locator,
           page: progressSnapshot.currentPage,
+          engine: book.format === 'epub' ? activeEpubEngine : '',
           label: `${progressSnapshot.chapterTitle} · Pág. ${progressSnapshot.currentPage}`,
           createdAt: new Date().toISOString(),
         },
@@ -1282,6 +1463,7 @@ export function EinkReaderModal({
       locator: progressSnapshot.locator,
       style: highlightStyle,
       source: 'reader',
+      engine: book.format === 'epub' ? activeEpubEngine : '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1310,6 +1492,7 @@ export function EinkReaderModal({
       locator: progressSnapshot.locator,
       style: highlightStyle,
       source: 'reader',
+      engine: book.format === 'epub' ? activeEpubEngine : '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1562,40 +1745,126 @@ export function EinkReaderModal({
           </div>
         ) : loadError ? (
           <div className="mx-auto flex h-full max-w-md flex-col items-start justify-center gap-4 px-6">
-            <BookOpen className="h-6 w-6" strokeWidth={1.5} style={{ color: themeTokens.accent }} />
-            <p className="text-sm leading-relaxed">{loadError}</p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setReloadNonce((n) => n + 1)}
-                className="min-h-[44px] rounded-[6px] border px-4 text-xs font-semibold"
-                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
-              >
-                Tentar novamente
-              </button>
-              <button
-                type="button"
-                onClick={() => onClose?.()}
-                className="min-h-[44px] rounded-[6px] px-4 text-xs font-semibold"
-                style={{
-                  backgroundColor: themeTokens.accent,
-                  color: themeTokens.background,
-                }}
-              >
-                Voltar à Biblioteca
-              </button>
+            <div
+              data-testid="reader-error-fallback-card"
+              className="w-full rounded-[12px] border p-4 space-y-3"
+              style={{
+                backgroundColor: themeTokens.surface,
+                borderColor: themeTokens.border,
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.5} style={{ color: themeTokens.accent }} />
+                <p className="text-sm font-semibold">
+                  {book?.format === 'epub'
+                    ? 'Este livro não abriu bem.'
+                    : 'Não foi possível abrir este livro.'}
+                </p>
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: themeTokens.muted }}>
+                {loadError}
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                {book?.format === 'epub' && book?.hasLocalFile !== false && (
+                  <button
+                    type="button"
+                    data-testid="reader-fallback-engine-btn"
+                    onClick={() =>
+                      handleSwitchEpubEngine(getAlternateEpubEngineId(activeEpubEngine))
+                    }
+                    className="min-h-[44px] flex-1 rounded-[6px] px-4 text-xs font-semibold"
+                    style={{
+                      backgroundColor: themeTokens.accent,
+                      color: themeTokens.background,
+                    }}
+                  >
+                    Tentar com o outro motor ({getEpubEngineMeta(getAlternateEpubEngineId(activeEpubEngine)).shortLabel})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="min-h-[44px] rounded-[6px] border px-4 text-xs font-semibold"
+                  style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+                >
+                  Tentar novamente
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onClose?.()}
+                  className="min-h-[44px] rounded-[6px] border px-4 text-xs font-semibold"
+                  style={{ borderColor: themeTokens.border, color: themeTokens.muted }}
+                >
+                  Voltar à Biblioteca
+                </button>
+              </div>
             </div>
           </div>
         ) : book?.format === 'epub' ? (
-          <iframe
-            ref={iframeRef}
-            title={`Conteúdo de ${book.title}`}
-            sandbox="allow-same-origin"
-            srcDoc={epubSrcDoc}
-            onLoad={handleIframeLoad}
-            className="block h-full w-full border-0"
-            style={{ backgroundColor: themeTokens.background }}
-          />
+          <div className="relative h-full w-full">
+            {(engineWarning || approximateNotice) && (
+              <div
+                data-testid="reader-engine-status-banner"
+                className="absolute left-3 right-3 top-2 z-20 mx-auto flex max-w-lg flex-wrap items-center justify-between gap-2 rounded-[12px] border px-3 py-2 text-xs"
+                style={{
+                  backgroundColor: themeTokens.surface,
+                  borderColor: themeTokens.border,
+                  color: themeTokens.text,
+                }}
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  {engineWarning && (
+                    <p className="font-semibold">
+                      Este livro não abriu bem. {engineWarning.message}
+                    </p>
+                  )}
+                  {approximateNotice && (
+                    <p style={{ color: themeTokens.muted }}>{approximateNotice}</p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {engineWarning && (
+                    <button
+                      type="button"
+                      data-testid="reader-banner-fallback-btn"
+                      onClick={() =>
+                        handleSwitchEpubEngine(getAlternateEpubEngineId(activeEpubEngine))
+                      }
+                      className="min-h-[44px] rounded-[6px] px-3 text-xs font-semibold"
+                      style={{
+                        backgroundColor: themeTokens.accent,
+                        color: themeTokens.background,
+                      }}
+                    >
+                      Tentar com o outro motor
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Dispensar aviso do motor"
+                    onClick={() => {
+                      setEngineWarning(null);
+                      setApproximateNotice('');
+                    }}
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+                    style={{ color: themeTokens.muted }}
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.5} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <iframe
+              ref={iframeRef}
+              title={`Conteúdo de ${book.title}`}
+              sandbox="allow-same-origin"
+              srcDoc={epubSrcDoc}
+              onLoad={handleIframeLoad}
+              className="block h-full w-full border-0"
+              style={{ backgroundColor: themeTokens.background }}
+            />
+          </div>
         ) : book?.format === 'pdf' ? (
           <div
             className="flex h-full w-full items-center justify-center overflow-auto p-2"
@@ -1962,6 +2231,78 @@ export function EinkReaderModal({
             )}
           </div>
 
+          {/* Motor de leitura EPUB (cards lado a lado, sem select escondido) */}
+          {book?.format === 'epub' && (
+            <div
+              data-testid="reader-engine-selector"
+              className="space-y-2.5 border-t border-line pt-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Motor de leitura
+                </p>
+                <span className="text-[11px] text-subtle">
+                  {engineSource === 'book' ? 'Escolha deste livro' : 'Padrão global'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {EPUB_ENGINE_OPTIONS.map((opt) => {
+                  const isActive = activeEpubEngine === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`reader-engine-card-${opt.id}`}
+                      aria-pressed={isActive}
+                      onClick={() => handleSwitchEpubEngine(opt.id)}
+                      className={`flex min-h-[88px] flex-col justify-between gap-1.5 rounded-[12px] border p-3 text-left transition-colors ${
+                        isActive
+                          ? 'border-accent bg-elevated'
+                          : 'border-line bg-card hover:border-muted'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold text-ink">{opt.name}</span>
+                        {isActive && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                            <Check className="h-3 w-3" strokeWidth={2} />
+                            <span>Ativo</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted">{opt.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSwitchEpubEngine(getAlternateEpubEngineId(activeEpubEngine))
+                  }
+                  className="min-h-[44px] flex-1 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted"
+                >
+                  Usar outro motor neste livro
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSwitchEpubEngine(activeEpubEngine, {
+                      saveAsGlobal: true,
+                      clearPerBook: true,
+                    })
+                  }
+                  className="min-h-[44px] rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
+                >
+                  Definir como padrão
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tipografia (EPUB; desabilitada com rótulo claro em PDF/CBZ) */}
           <div className="space-y-3 border-t border-line pt-4">
             <div className="flex items-center justify-between gap-2">
@@ -2258,26 +2599,42 @@ export function EinkReaderModal({
                 </p>
               ) : (
                 <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
-                  {book.highlights.map((hl) => (
-                    <article key={hl.id} className="space-y-1 p-3">
-                      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-subtle">
-                        <span>
-                          {hl.location
-                            ? `Pos. ${hl.location}`
-                            : hl.page
-                              ? `Pág. ${hl.page}`
-                              : 'Destaque'}
-                          {hl.source === 'kindle' ? ' · Kindle' : ''}
-                        </span>
-                      </div>
-                      {hl.text && (
-                        <blockquote className="border-l-2 border-accent pl-2.5 text-xs leading-relaxed text-ink">
-                          {hl.text}
-                        </blockquote>
-                      )}
-                      {hl.note && <p className="text-xs text-muted">{hl.note}</p>}
-                    </article>
-                  ))}
+                  {book.highlights.map((hl) => {
+                    const originLabel = formatHighlightEngineLabel(hl);
+                    const fromOtherEngine =
+                      book.format === 'epub' &&
+                      hl.engine &&
+                      hl.engine !== activeEpubEngine;
+                    return (
+                      <article key={hl.id} className="space-y-1 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-subtle">
+                          <span>
+                            {hl.location
+                              ? `Pos. ${hl.location}`
+                              : hl.page
+                                ? `Pág. ${hl.page}`
+                                : 'Destaque'}
+                          </span>
+                          {originLabel && (
+                            <span className="rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                              {originLabel}
+                            </span>
+                          )}
+                        </div>
+                        {hl.text && (
+                          <blockquote className="border-l-2 border-accent pl-2.5 text-xs leading-relaxed text-ink">
+                            {hl.text}
+                          </blockquote>
+                        )}
+                        {hl.note && <p className="text-xs text-muted">{hl.note}</p>}
+                        {fromOtherEngine && (
+                          <p className="text-[10px] text-subtle">
+                            Criado em {originLabel} · preservado na lista e na exportação .md
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2294,21 +2651,26 @@ export function EinkReaderModal({
                 <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
                   {book.bookmarks.map((bm) => (
                     <div key={bm.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (book.format === 'epub' && bm.locator?.chapterIndex !== undefined) {
-                            loadEpubChapter(bm.locator.chapterIndex, bm.locator.charOffset || 0);
-                          } else if (bm.locator?.pageIndex !== undefined) {
-                            setFixedPageIndex(bm.locator.pageIndex);
-                          }
-                          setActiveSheet(null);
-                          setHudOpen(false);
-                        }}
-                        className="min-h-[44px] flex-1 text-left text-xs font-medium text-ink hover:text-accent"
-                      >
-                        {bm.label || `Página ${bm.page || 1}`}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (book.format === 'epub' && bm.locator?.chapterIndex !== undefined) {
+                              loadEpubChapter(bm.locator.chapterIndex, bm.locator.charOffset || 0);
+                            } else if (bm.locator?.pageIndex !== undefined) {
+                              setFixedPageIndex(bm.locator.pageIndex);
+                            }
+                            setActiveSheet(null);
+                            setHudOpen(false);
+                          }}
+                          className="min-h-[44px] flex-1 text-left text-xs font-medium text-ink hover:text-accent"
+                        >
+                          <span className="block">{bm.label || `Página ${bm.page || 1}`}</span>
+                          {bm.engine && (
+                            <span className="block text-[10px] text-subtle">
+                              Motor: {getEpubEngineMeta(bm.engine).shortLabel}
+                            </span>
+                          )}
+                        </button>
                       <button
                         type="button"
                         aria-label="Remover marcador"

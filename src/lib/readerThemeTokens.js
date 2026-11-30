@@ -9,6 +9,11 @@
  * esquentam ou escurecem.
  */
 
+import {
+  EPUB_ENGINE_OMNIPRISM,
+  normalizeEpubEngineId,
+} from './readerEngineRegistry.js';
+
 export const READER_PREFS_STORAGE_KEY = 'omniprism_reader_prefs_v1';
 
 export const READER_THEMES = Object.freeze(['white', 'sepia', 'dark', 'oled']);
@@ -53,6 +58,7 @@ export const DEFAULT_READER_PREFS = Object.freeze({
   fontFamily: 'serif',
   readingMode: 'swipe', // 'swipe' | 'scroll'
   mangaDirection: 'rtl', // 'rtl' | 'ltr'
+  epubEngine: EPUB_ENGINE_OMNIPRISM, // 'omniprism' | 'foliate'
 });
 
 const BASE_PALETTES = Object.freeze({
@@ -244,6 +250,7 @@ export function normalizeReaderPreferences(raw = {}) {
 
   const readingMode = raw?.readingMode === 'scroll' ? 'scroll' : 'swipe';
   const mangaDirection = raw?.mangaDirection === 'ltr' ? 'ltr' : 'rtl';
+  const epubEngine = normalizeEpubEngineId(raw?.epubEngine, DEFAULT_READER_PREFS.epubEngine);
 
   return {
     theme,
@@ -255,6 +262,7 @@ export function normalizeReaderPreferences(raw = {}) {
     fontFamily,
     readingMode,
     mangaDirection,
+    epubEngine,
   };
 }
 

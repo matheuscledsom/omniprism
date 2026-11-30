@@ -423,6 +423,7 @@ export async function openEpubDocument(blobOrBytes) {
       toc = parseNcxToc(ncxXml, structure.ncxPath, spineByPath);
     }
   }
+  const hasNativeToc = toc.length > 0;
   if (toc.length === 0) {
     toc = structure.spine.map((ch, idx) => ({
       id: `toc-${idx}`,
@@ -599,6 +600,8 @@ export async function openEpubDocument(blobOrBytes) {
   }
 
   return {
+    engineId: 'omniprism',
+    hasNativeToc,
     title: meta.title || '',
     author: meta.author || '',
     language: meta.language || '',
@@ -610,6 +613,7 @@ export async function openEpubDocument(blobOrBytes) {
     loadChapter,
     preloadNextChapterIdle,
     searchBook,
+    destroy() {},
   };
 }
 
