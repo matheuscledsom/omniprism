@@ -190,6 +190,12 @@ function parseTagAttributes(rawAttrs = '') {
 /**
  * Extrai metadados seguros do OPF (sem executar scripts nem rede).
  */
+export function parseContainerOpfPath(containerXml = '') {
+  const match = String(containerXml || '').match(/full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+  const raw = match ? match[1] || match[2] : '';
+  return resolveSafeZipPath('', raw);
+}
+
 export function parseOpfMetadata(opfXml = '', opfPath = '') {
   const xml = String(opfXml || '');
   const titleMatch = xml.match(/<(?:[a-z0-9_-]+:)?title\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?title>/i);
@@ -435,9 +441,7 @@ export async function inspectEpubBuffer(
 
   onStage?.('Lendo metadados OPF...', 50);
   const containerXml = await containerEntry.async('string');
-  const rootfileMatch = containerXml.match(/full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
-  const rawOpfPath = rootfileMatch ? rootfileMatch[1] || rootfileMatch[2] : '';
-  const opfPath = resolveSafeZipPath('', rawOpfPath);
+  const opfPath = parseContainerOpfPath(containerXml);
   if (!opfPath) {
     throw new Error('EPUB inválido: caminho do documento OPF ausente em container.xml.');
   }

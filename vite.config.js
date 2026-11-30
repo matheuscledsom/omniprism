@@ -98,6 +98,12 @@ export default defineConfig({
           '**/opendyslexic-*',
           '**/vendor-foliate-*.js',
           '**/epubFoliateEngine-*.js',
+          '**/pdfToEpubConverter-*.js',
+          '**/xteinkOptimizer-*.js',
+          '**/epubValidator-*.js',
+          '**/bookCoverLayout-*.js',
+          '**/BookCoverStudioModal-*.js',
+          '**/LibraryToolsSheets-*.js',
         ],
         runtimeCaching: [
           {
