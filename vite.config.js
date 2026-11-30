@@ -92,7 +92,10 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
         globIgnores: [
           '**/version.json',
-          '**/opendyslexic-*.woff2',
+          '**/pdf.worker.min-*.mjs',
+          '**/pdf-*.js',
+          '**/jszip.min-*.js',
+          '**/opendyslexic-*',
           '**/vendor-foliate-*.js',
           '**/epubFoliateEngine-*.js',
         ],
