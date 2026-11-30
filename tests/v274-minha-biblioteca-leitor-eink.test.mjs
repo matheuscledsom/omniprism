@@ -9,6 +9,23 @@ import {
   formatBookCardPageSummary,
 } from '../src/lib/libraryMetrics.js';
 import {
+  computeIdealFontSizeForWidth,
+  computeReadingSpeedWpm,
+  computeRemainingReadingTime,
+  estimateCharsPerVirtualPage,
+  recalculateEpubPositionFromLocator,
+  resolveDisplayedPageNumbers,
+} from '../src/lib/readerPosition.js';
+import {
+  createReadingSessionTracker,
+  MIN_SESSION_DURATION_SECONDS,
+} from '../src/lib/readerSessionTracker.js';
+import {
+  buildReaderThemeTokens,
+  loadReaderPreferences,
+  saveReaderPreferences,
+} from '../src/lib/readerThemeTokens.js';
+import {
   exportSignedBackupPayload,
   inspectBackupPayload,
 } from '../src/services/backupEngine.js';
@@ -25,6 +42,7 @@ import {
   checkLargeBookFileWarning,
   clearBookStorageMemoryForTests,
   computeBinarySha256Hex,
+  formatHighlightsForExport,
   getBookFileById,
   linkBookToCatalogWork,
   listBookFiles,
@@ -39,6 +57,17 @@ import {
   stripBookFileForBackup,
 } from '../src/services/bookStorage.js';
 import { buildCodiceDatabase } from '../src/services/codiceDatabase.js';
+import {
+  addWordToVocabularyList,
+  clearDictionaryCacheMemoryForTests,
+  lookupDictionaryWord,
+  resolveDictionaryLanguage,
+} from '../src/services/dictionaryService.js';
+import {
+  buildSandboxedChapterSrcDoc,
+  openEpubDocument,
+  sanitizeEpubXhtml,
+} from '../src/services/epubEngine.js';
 import {
   matchKindleBooksToLibrary,
   normalizeClippingsBookTitle,
@@ -263,14 +292,14 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
     });
 
     assert.equal(RELATIONAL_DB_NAME, 'cine_codice_relational_v2');
-    assert.equal(RELATIONAL_DB_VERSION, 3);
+    assert.equal(RELATIONAL_DB_VERSION, 4);
 
     const db = await openRelationalDb(mockIdb);
     assert.ok(db);
     db.close();
 
-    // Todas as 5 stores antigas preservadas + 2 novas stores criadas
-    assert.equal(mockIdb.getVersion(), 3);
+    // Todas as 5 stores antigas preservadas + 3 novas stores (book_files, reading_sessions, dictionary_cache)
+    assert.equal(mockIdb.getVersion(), 4);
     for (const storeName of [
       RELATIONAL_STORES.works,
       RELATIONAL_STORES.seasonProgress,
@@ -279,10 +308,11 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
       RELATIONAL_STORES.apiCache,
       RELATIONAL_STORES.bookFiles,
       RELATIONAL_STORES.readingSessions,
+      RELATIONAL_STORES.dictionaryCache,
     ]) {
       assert.ok(
         mockIdb.getStoreNames().includes(storeName),
-        `Store esperada ausente após migração v3: ${storeName}`
+        `Store esperada ausente após migração v4: ${storeName}`
       );
     }
 
@@ -981,5 +1011,515 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
     assert.equal(/^import\s+.*['"](?:jszip|pdfjs-dist)/m.test(importerSrc), false);
     assert.match(importerSrc, /import\(['"]jszip['"]\)/);
     assert.match(importerSrc, /import\(['"]pdfjs-dist\/legacy\/build\/pdf\.mjs['"]\)/);
+  });
+});
+
+describe('OmniPrism v2.7.4 — Fase 5B: Leitor estilo Kindle e OLED', () => {
+  beforeEach(() => {
+    clearBookStorageMemoryForTests();
+    clearRelationalMemoryForTests();
+    clearDictionaryCacheMemoryForTests();
+  });
+
+  it('8. Tokens de tema: 4 temas sem overlay e OLED permanece EXATAMENTE #000000 com luz quente 60% e brilho 65%', () => {
+    const oledBase = buildReaderThemeTokens({ theme: 'oled', warmth: 0, dimmer: 0 });
+    const oledWarm = buildReaderThemeTokens({ theme: 'oled', warmth: 60, dimmer: 0 });
+    const oledWarmDim = buildReaderThemeTokens({ theme: 'oled', warmth: 60, dimmer: 65 });
+
+    assert.equal(oledBase.background, '#000000');
+    assert.equal(oledWarm.background, '#000000');
+    assert.equal(oledWarmDim.background, '#000000');
+    assert.equal(oledWarmDim.usesOverlay, false);
+
+    // Texto realmente esquenta e escurece no OLED enquanto o fundo continua #000000
+    assert.notEqual(oledWarm.text, oledBase.text);
+    assert.notEqual(oledWarmDim.text, oledWarm.text);
+    const parseHex = (h) => [
+      parseInt(h.slice(1, 3), 16),
+      parseInt(h.slice(3, 5), 16),
+      parseInt(h.slice(5, 7), 16),
+    ];
+    const [rWarm, , bWarm] = parseHex(oledWarm.text);
+    assert.ok(rWarm > bWarm, 'Luz quente 60% deve puxar texto OLED para o âmbar (R > B)');
+    const [rDim] = parseHex(oledWarmDim.text);
+    assert.ok(rDim < rWarm, 'Brilho interno 65% deve escurecer o texto OLED');
+
+    // Outros 3 temas também funcionam com luz quente e brilho sem overlay
+    for (const theme of ['white', 'sepia', 'dark']) {
+      const base = buildReaderThemeTokens({ theme, warmth: 0, dimmer: 0 });
+      const adjusted = buildReaderThemeTokens({ theme, warmth: 60, dimmer: 50 });
+      assert.equal(adjusted.usesOverlay, false);
+      assert.notEqual(adjusted.background, base.background);
+      assert.notEqual(adjusted.text, base.text);
+    }
+
+    // PDF aplica inversão e escala de cinza nos temas escuros
+    assert.match(oledBase.pdfCanvasFilter, /grayscale\(1\).*invert\(1\)/);
+    assert.match(buildReaderThemeTokens({ theme: 'dark' }).pdfCanvasFilter, /grayscale\(1\).*invert\(1\)/);
+    assert.equal(buildReaderThemeTokens({ theme: 'white' }).pdfCanvasFilter.includes('invert(1)'), false);
+
+    // Persistência das preferências do leitor entre livros
+    const memMap = new Map();
+    const fakeStorage = {
+      getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+      setItem: (k, v) => memMap.set(k, String(v)),
+    };
+    saveReaderPreferences(
+      {
+        theme: 'oled',
+        warmth: 45,
+        dimmer: 30,
+        fontSize: 22,
+        lineHeight: 1.6,
+        marginPreset: 'wide',
+        fontFamily: 'opendyslexic',
+        readingMode: 'swipe',
+        mangaDirection: 'rtl',
+      },
+      fakeStorage
+    );
+    const reloaded = loadReaderPreferences(fakeStorage);
+    assert.equal(reloaded.theme, 'oled');
+    assert.equal(reloaded.warmth, 45);
+    assert.equal(reloaded.dimmer, 30);
+    assert.equal(reloaded.fontSize, 22);
+    assert.equal(reloaded.lineHeight, 1.6);
+    assert.equal(reloaded.marginPreset, 'wide');
+    assert.equal(reloaded.fontFamily, 'opendyslexic');
+  });
+
+  it('9. Posição fiel (locator): mantém posição textual ao mudar fonte/margem, recalcula páginas virtuais, aplica preset 8–12 palavras e mapeia totalPages do catálogo', () => {
+    const chapterCharLengths = [8000, 12000, 10000]; // 30.000 chars totais
+    const savedLocator = { kind: 'epub', chapterIndex: 1, charOffset: 6000 }; // exatamente 50% do cap. 2 (14k/30k = 46.7%)
+
+    const charsSmallFont = estimateCharsPerVirtualPage({
+      viewportWidthPx: 390,
+      viewportHeightPx: 700,
+      fontSize: 16,
+      lineHeight: 1.4,
+      marginPreset: 'narrow',
+      fontFamily: 'serif',
+    });
+    const charsLargeFontWideMargin = estimateCharsPerVirtualPage({
+      viewportWidthPx: 390,
+      viewportHeightPx: 700,
+      fontSize: 24,
+      lineHeight: 1.7,
+      marginPreset: 'wide',
+      fontFamily: 'serif',
+    });
+
+    const posBefore = recalculateEpubPositionFromLocator({
+      chapterCharLengths,
+      locator: savedLocator,
+      charsPerVirtualPage: charsSmallFont,
+    });
+    const posAfter = recalculateEpubPositionFromLocator({
+      chapterCharLengths,
+      locator: savedLocator,
+      charsPerVirtualPage: charsLargeFontWideMargin,
+    });
+
+    // Mudar fonte e margem aumenta o total de páginas virtuais, mas mantém o locator fiel e o % estável
+    assert.ok(posAfter.totalVirtualPages > posBefore.totalVirtualPages);
+    assert.deepEqual(posAfter.locator, savedLocator);
+    assert.equal(posAfter.progressPct, posBefore.progressPct);
+    assert.ok(posAfter.currentVirtualPage > posBefore.currentVirtualPage);
+
+    // Quando vinculado a obra com totalPages no catálogo: página = round(progresso × totalPages)
+    const mapped = resolveDisplayedPageNumbers({
+      progressPct: posAfter.progressPct,
+      currentPage: posAfter.currentVirtualPage,
+      totalPages: posAfter.totalVirtualPages,
+      catalogTotalPages: 400,
+    });
+    assert.equal(mapped.usingCatalogPages, true);
+    assert.equal(mapped.totalPages, 400);
+    assert.equal(mapped.currentPage, Math.round((posAfter.progressPct / 100) * 400));
+    assert.equal(mapped.remainingPages, 400 - mapped.currentPage);
+
+    // Preset de 8 a 12 palavras por linha em tela mobile e desktop
+    const mobilePreset = computeIdealFontSizeForWidth({
+      viewportWidthPx: 390,
+      marginPreset: 'medium',
+      fontFamily: 'serif',
+    });
+    assert.ok(mobilePreset.estimatedWordsPerLine >= 7.5 && mobilePreset.estimatedWordsPerLine <= 12.5);
+    const desktopPreset = computeIdealFontSizeForWidth({
+      viewportWidthPx: 1024,
+      marginPreset: 'medium',
+      fontFamily: 'serif',
+    });
+    assert.ok(desktopPreset.estimatedWordsPerLine >= 8 && desktopPreset.estimatedWordsPerLine <= 12);
+  });
+
+  it('10. Estimativa de tempo restante: usa 230 WPM até 3 sessões válidas e calcula velocidade real depois', () => {
+    const twoSessions = [
+      {
+        startedAt: '2026-11-28T10:00:00.000Z',
+        endedAt: '2026-11-28T10:10:00.000Z',
+        pagesRead: 10,
+        wordsRead: 3000,
+      },
+      {
+        startedAt: '2026-11-28T11:00:00.000Z',
+        endedAt: '2026-11-28T11:10:00.000Z',
+        pagesRead: 10,
+        wordsRead: 3000,
+      },
+      // Sessão curta < 20s ignorada
+      {
+        startedAt: '2026-11-28T12:00:00.000Z',
+        endedAt: '2026-11-28T12:00:12.000Z',
+        pagesRead: 5,
+        wordsRead: 1500,
+      },
+    ];
+    const defaultSpeed = computeReadingSpeedWpm(twoSessions);
+    assert.equal(defaultSpeed.wpm, 230);
+    assert.equal(defaultSpeed.isDefault, true);
+    assert.equal(defaultSpeed.validSessionsCount, 2);
+
+    const threeSessions = [
+      ...twoSessions,
+      {
+        startedAt: '2026-11-29T10:00:00.000Z',
+        endedAt: '2026-11-29T10:10:00.000Z',
+        pagesRead: 10,
+        wordsRead: 3000,
+      },
+    ];
+    const personalSpeed = computeReadingSpeedWpm(threeSessions);
+    assert.equal(personalSpeed.isDefault, false);
+    assert.equal(personalSpeed.wpm, 300); // 9000 palavras / 30 min
+
+    const timeEst = computeRemainingReadingTime({
+      remainingChapterWords: 1500,
+      remainingBookWords: 27000,
+      wpm: personalSpeed.wpm,
+    });
+    assert.equal(timeEst.chapterMinutes, 5);
+    assert.equal(timeEst.bookMinutes, 90);
+    assert.equal(timeEst.chapterLabel, '5 min');
+    assert.equal(timeEst.bookLabel, '1h 30 min');
+  });
+
+  it('11. Gravador de sessões: ignora sessões < 20 s, pausa ao ocultar e persiste >= 20 s sem duplicar', async () => {
+    const persisted = [];
+    let clockMs = Date.parse('2026-11-29T20:00:00.000Z');
+
+    // Sessão curta de 14 segundos -> ignorada!
+    const shortTracker = createReadingSessionTracker({
+      bookId: 'book-sess-1',
+      nowFn: () => clockMs,
+      persistSession: async (rec) => {
+        persisted.push(rec);
+        return { ok: true };
+      },
+    });
+    assert.equal(MIN_SESSION_DURATION_SECONDS, 20);
+    shortTracker.recordProgress({ deltaPages: 2, deltaWords: 520 });
+    clockMs += 14_000;
+    const shortRes = await shortTracker.flush({ forceClose: true });
+    assert.equal(shortRes.saved, false);
+    assert.equal(shortRes.ignoredTooShort, true);
+    assert.equal(persisted.length, 0);
+
+    // Sessão válida: 15 s ativo -> pausa 60 s em background -> +10 s ativo = 25 s ativo (>= 20 s)
+    const validTracker = createReadingSessionTracker({
+      bookId: 'book-sess-1',
+      nowFn: () => clockMs,
+      persistSession: async (rec) => {
+        persisted.push(rec);
+        return { ok: true };
+      },
+    });
+    validTracker.recordProgress({ deltaPages: 3, deltaWords: 780 });
+    clockMs += 15_000;
+    const midRes = await validTracker.flush();
+    assert.equal(midRes.saved, false, 'Aos 15 s ainda está abaixo de 20 s');
+
+    validTracker.pause();
+    clockMs += 60_000; // tempo em background não deve contar como leitura ativa
+    validTracker.resume();
+    clockMs += 10_000; // total ativo = 25 s
+    validTracker.recordProgress({ deltaPages: 4, deltaWords: 1040 });
+
+    const savedRes = await validTracker.flush({ forceClose: true });
+    assert.equal(savedRes.saved, true);
+    assert.equal(savedRes.ignoredTooShort, false);
+    assert.equal(Math.round(savedRes.durationSeconds), 25);
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].id, validTracker.id);
+    assert.equal(persisted[0].pagesRead, 7);
+    assert.equal(persisted[0].wordsRead, 1820);
+  });
+
+  it('12. Dicionário offline-first (dictionary_cache): consulta EN e PT, acerta cache offline, trata 404/timeout e salva no vocabulário sem duplicata', async () => {
+    const mockIdb = createStatefulMockIdbFactory({ initialVersion: 0 });
+    assert.equal(resolveDictionaryLanguage('en-US'), 'en');
+    assert.equal(resolveDictionaryLanguage('pt-BR'), 'pt');
+    assert.equal(resolveDictionaryLanguage(''), 'pt');
+
+    let fetchCalls = 0;
+    const fakeFetch = async (url, { signal } = {}) => {
+      fetchCalls += 1;
+      if (url.includes('dictionaryapi.dev') && url.endsWith('/solitude')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return [
+              {
+                word: 'solitude',
+                phonetic: '/ˈsɒl.ɪ.tjuːd/',
+                meanings: [
+                  {
+                    partOfSpeech: 'noun',
+                    definitions: [{ definition: 'The state or situation of being alone.' }],
+                  },
+                ],
+              },
+            ];
+          },
+        };
+      }
+      if (url.includes('pt.wiktionary.org') && url.endsWith('/ef%C3%AAmero')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              title: 'efêmero',
+              source:
+                '={{-pt-}}=\n==Adjetivo==\n# que dura pouco tempo; [[passageiro]], [[transitório]]\n#* Exemplo ignorado.',
+            };
+          },
+        };
+      }
+      if (url.endsWith('/inexistente')) {
+        return { ok: false, status: 404, async json() { return {}; } };
+      }
+      if (url.endsWith('/lenta')) {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return { ok: false, status: 500, async json() { return {}; } };
+    };
+
+    // 1. Consulta EN -> salva em dictionary_cache
+    const enFirst = await lookupDictionaryWord('Solitude', {
+      language: 'en-US',
+      fetchImpl: fakeFetch,
+      idbFactory: mockIdb,
+    });
+    assert.equal(enFirst.ok, true);
+    assert.equal(enFirst.fromCache, false);
+    assert.equal(enFirst.definitions[0].definition, 'The state or situation of being alone.');
+    assert.equal(fetchCalls, 1);
+
+    // 2. Segunda consulta offline -> lê de dictionary_cache sem chamar rede!
+    const enCached = await lookupDictionaryWord('solitude', {
+      language: 'en',
+      fetchImpl: null,
+      idbFactory: mockIdb,
+    });
+    assert.equal(enCached.ok, true);
+    assert.equal(enCached.fromCache, true);
+    assert.equal(enCached.definitions[0].definition, 'The state or situation of being alone.');
+    assert.equal(fetchCalls, 1);
+
+    // 3. Consulta PT (Wiktionary REST v1) -> extrai definição limpa sem marcação wiki
+    const ptFirst = await lookupDictionaryWord('Efêmero', {
+      language: 'pt-BR',
+      fetchImpl: fakeFetch,
+      idbFactory: mockIdb,
+    });
+    assert.equal(ptFirst.ok, true);
+    assert.equal(ptFirst.definitions[0].partOfSpeech, 'Adjetivo');
+    assert.equal(ptFirst.definitions[0].definition, 'que dura pouco tempo; passageiro, transitório');
+
+    // 4. Palavra não encontrada (404) -> mensagem própria em português
+    const notFound = await lookupDictionaryWord('inexistente', {
+      language: 'pt',
+      fetchImpl: fakeFetch,
+      idbFactory: mockIdb,
+    });
+    assert.equal(notFound.ok, false);
+    assert.equal(notFound.notFound, true);
+    assert.match(notFound.error, /não encontrada/i);
+
+    // 5. Timeout de rede -> aborta e informa sem travar
+    const timedOut = await lookupDictionaryWord('lenta', {
+      language: 'pt',
+      fetchImpl: fakeFetch,
+      idbFactory: mockIdb,
+      timeoutMs: 600,
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(timedOut.timedOut, true);
+    assert.match(timedOut.error, /demorou/i);
+
+    // 6. Salvar no vocabulário sem duplicata
+    const v1 = addWordToVocabularyList([], {
+      word: 'Efêmero',
+      definition: ptFirst.definitions[0].definition,
+      context: 'O momento foi efêmero.',
+    });
+    assert.equal(v1.added, true);
+    assert.equal(v1.vocabulary.length, 1);
+
+    const vDup = addWordToVocabularyList(v1.vocabulary, {
+      word: 'efêmero',
+      definition: 'Outra definição',
+      context: 'Outro contexto.',
+    });
+    assert.equal(vDup.added, false);
+    assert.equal(vDup.duplicate, true);
+    assert.equal(vDup.vocabulary.length, 1);
+  });
+
+  it('13. Busca em EPUB de fixture, TOC navegável, sanitização XSS/bloqueio de rede e exportação de destaques', async () => {
+    // Testa sanitizador contra XSS, on*, javascript:, iframe, object e URLs remotas
+    const dirtyXhtml = `
+      <html><body>
+        <h1>Capítulo 1</h1>
+        <script>window.pwned = true;</script>
+        <iframe src="https://evil.example/frame"></iframe>
+        <object data="https://evil.example/obj.swf"></object>
+        <p onclick="alert(1)" style="background:url(https://evil.example/bg.png); text-align:left;">
+          Texto limpo sobre <a href="javascript:alert(2)">alquimia</a> e
+          <a href="https://tracker.example/ping">estrela</a>.
+        </p>
+        <img src="https://evil.example/pixel.gif" onerror="alert(3)" />
+        <img src="images/mapa.jpg" alt="Mapa local" />
+      </body></html>
+    `;
+    const clean = sanitizeEpubXhtml(dirtyXhtml);
+    assert.equal(/<script/i.test(clean), false);
+    assert.equal(/<iframe/i.test(clean), false);
+    assert.equal(/<object/i.test(clean), false);
+    assert.equal(/\bonclick\s*=|\bonerror\s*=/i.test(clean), false);
+    assert.equal(/javascript:/i.test(clean), false);
+    assert.equal(/https:\/\/evil\.example|https:\/\/tracker\.example/i.test(clean), false);
+    assert.match(clean, /Texto limpo sobre/);
+    assert.match(clean, /images\/mapa\.jpg/);
+
+    // Monta EPUB fixture multi-capítulo com nav.xhtml e imagem local
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+    zip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="Book/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    zip.file(
+      'Book/content.opf',
+      `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>O Labirinto de Papel</dc:title><dc:creator>Autora Teste</dc:creator><dc:language>pt-BR</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/><item id="img1" href="images/mapa.jpg" media-type="image/jpeg"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`
+    );
+    zip.file(
+      'Book/nav.xhtml',
+      `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Prólogo das Sombras</a></li><li><a href="ch2.xhtml">A Torre de Obsidiana</a></li></ol></nav></body></html>`
+    );
+    zip.file(
+      'Book/ch1.xhtml',
+      `<html><body><h1>Prólogo</h1><script>alert('xss')</script><p>Na biblioteca antiga havia um astrolábio dourado guardado sob sete chaves.</p><img src="images/mapa.jpg" /></body></html>`
+    );
+    zip.file(
+      'Book/ch2.xhtml',
+      `<html><body><h1>A Torre</h1><p>Quando o astrolábio girou, o mapa revelou a passagem secreta no norte.</p></body></html>`
+    );
+    zip.file('Book/images/mapa.jpg', new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+
+    const epubBytes = await zip.generateAsync({ type: 'uint8array' });
+    const doc = await openEpubDocument(epubBytes);
+
+    assert.equal(doc.chapterCount, 2);
+    assert.equal(doc.toc.length, 2);
+    assert.equal(doc.toc[0].label, 'Prólogo das Sombras');
+    assert.equal(doc.toc[1].label, 'A Torre de Obsidiana');
+
+    const ch1 = await doc.loadChapter(0);
+    assert.equal(/<script/i.test(ch1.sanitizedHtml), false);
+    assert.match(ch1.sanitizedHtml, /data:image\/jpeg;base64,/);
+
+    // Busca em todos os capítulos (case/acento-insensível) com trecho e salto
+    const results = await doc.searchBook('astrolabio');
+    assert.equal(results.length, 2);
+    assert.equal(results[0].chapterIndex, 0);
+    assert.equal(results[0].chapterTitle, 'Prólogo das Sombras');
+    assert.ok(results[0].charOffset > 0);
+    assert.match(results[0].snippet, /astrolábio dourado/i);
+    assert.equal(results[1].chapterIndex, 1);
+    assert.equal(results[1].chapterTitle, 'A Torre de Obsidiana');
+
+    // srcDoc inclui CSP bloqueando rede e usa cor direta sem overlay
+    const oledTokens = buildReaderThemeTokens({ theme: 'oled', warmth: 40, dimmer: 20 });
+    const srcDoc = buildSandboxedChapterSrcDoc({
+      sanitizedHtml: ch1.sanitizedHtml,
+      themeTokens: oledTokens,
+      readingMode: 'swipe',
+    });
+    assert.match(srcDoc, /Content-Security-Policy" content="default-src 'none'/);
+    assert.match(srcDoc, /background: #000000/);
+
+    // Exportação de destaques (leitor + Kindle + notas)
+    const exported = formatHighlightsForExport({
+      title: 'O Labirinto de Papel',
+      author: 'Autora Teste',
+      highlights: [
+        {
+          type: 'highlight',
+          text: 'Havia um astrolábio dourado.',
+          note: 'Objeto central da trama.',
+          page: 14,
+          style: 'amber',
+          source: 'reader',
+        },
+        {
+          type: 'highlight',
+          text: 'O mapa revelou a passagem.',
+          location: '812-820',
+          source: 'kindle',
+        },
+      ],
+    });
+    assert.match(exported, /# O Labirinto de Papel/);
+    assert.match(exported, /Pág\. 14/);
+    assert.match(exported, /Objeto central da trama\./);
+    assert.match(exported, /Pos\. 812-820 · Kindle/);
+  });
+
+  it('14. Integridade da arquitetura 5B: iframe sandbox sem allow-scripts, carregamento dinâmico de EinkReaderModal/OpenDyslexic e CSP atualizada', () => {
+    const libSrc = readText('src/components/MyLibrarySection.jsx');
+    const readerSrc = readText('src/components/EinkReaderModal.jsx');
+    const headersSrc = readText('public/_headers');
+
+    // EinkReaderModal e OpenDyslexic entram somente via import() dinâmico
+    assert.match(libSrc, /lazy\(\(\) =>\s*import\(['"]\.\/EinkReaderModal\.jsx['"]\)/);
+    assert.equal(/^import\s+.*opendyslexic/im.test(readerSrc), false);
+    assert.match(readerSrc, /import\(['"]\.\.\/lib\/loadOpenDyslexicFont\.js['"]\)/);
+
+    // Iframe sandbox estritamente SEM allow-scripts
+    assert.match(readerSrc, /sandbox="allow-same-origin"/);
+    assert.equal(readerSrc.includes('allow-scripts'), false);
+
+    // Busca oculta no CBZ, vibração opcional protegida e zero violações Fase 3/4
+    assert.match(readerSrc, /book\?\.format !== 'cbz'/);
+    assert.match(readerSrc, /typeof navigator\.vibrate === 'function'/);
+    assert.match(readerSrc, /prefers-reduced-motion/);
+    assert.equal(/type\s*=\s*["']number["']/.test(readerSrc), false);
+    assert.equal(/<table\b/i.test(readerSrc), false);
+    assert.equal(/dangerouslySetInnerHTML/.test(readerSrc), false);
+    assert.equal(/bg-gradient-|linear-gradient|radial-gradient/.test(readerSrc), false);
+
+    // CSP inclui as duas APIs de dicionário verificadas com CORS
+    assert.match(headersSrc, /https:\/\/api\.dictionaryapi\.dev/);
+    assert.match(headersSrc, /https:\/\/pt\.wiktionary\.org/);
   });
 });

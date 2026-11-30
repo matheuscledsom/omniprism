@@ -1,0 +1,2357 @@
+import {
+  ArrowLeft,
+  Bookmark,
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileText,
+  Highlighter,
+  List,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '../context/ToastContext.jsx';
+import { hapticSuccess, hapticTap } from '../lib/haptics.js';
+import {
+  computeIdealFontSizeForWidth,
+  computeReadingSpeedWpm,
+  computeRemainingReadingTime,
+  ESTIMATED_WORDS_PER_PAGE,
+  estimateCharsPerVirtualPage,
+  recalculateEpubPositionFromLocator,
+  resolveDisplayedPageNumbers,
+} from '../lib/readerPosition.js';
+import {
+  createReadingSessionTracker,
+  SESSION_AUTOSAVE_INTERVAL_MS,
+} from '../lib/readerSessionTracker.js';
+import {
+  buildReaderThemeTokens,
+  HIGHLIGHT_STYLE_OPTIONS,
+  loadReaderPreferences,
+  READER_FONT_FAMILIES,
+  READER_FONT_SIZE_STEPS,
+  READER_LINE_HEIGHTS,
+  READER_MARGIN_PRESETS,
+  saveReaderPreferences,
+} from '../lib/readerThemeTokens.js';
+import { filterAndSortCbzImageEntries } from '../services/bookImporter.js';
+import {
+  bookStatusToCatalogStatus,
+  formatHighlightsForExport,
+  getBookFileById,
+  listBookReadingSessions,
+  mergeBookHighlights,
+  saveBookReadingSession,
+  updateBookFileMetadata,
+} from '../services/bookStorage.js';
+import { createUuid, triggerFileDownload } from '../services/codiceDatabase.js';
+import {
+  addWordToVocabularyList,
+  lookupDictionaryWord,
+  normalizeLookupWord,
+  resolveDictionaryLanguage,
+} from '../services/dictionaryService.js';
+import {
+  buildSandboxedChapterSrcDoc,
+  openEpubDocument,
+} from '../services/epubEngine.js';
+import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
+import { NativeSheet } from './native/NativeSheet.jsx';
+import { NativeSkeleton } from './native/NativeSkeleton.jsx';
+
+const THEME_OPTIONS = Object.freeze([
+  { value: 'white', label: 'White' },
+  { value: 'sepia', label: 'Sépia' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'oled', label: 'OLED' },
+]);
+
+let cachedPdfWorkerUrl = null;
+
+async function loadPdfJsForReader() {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  if (
+    typeof window !== 'undefined' &&
+    pdfjs?.GlobalWorkerOptions &&
+    !pdfjs.GlobalWorkerOptions.workerSrc
+  ) {
+    if (!cachedPdfWorkerUrl) {
+      cachedPdfWorkerUrl = new URL(
+        'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
+        import.meta.url
+      ).toString();
+    }
+    pdfjs.GlobalWorkerOptions.workerSrc = cachedPdfWorkerUrl;
+  }
+  return pdfjs;
+}
+
+function triggerOptionalVibrate(ms = 8) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {
+    // Nunca quebra no iOS Safari ou navegadores restritos
+  }
+}
+
+function prefersReducedMotionNow() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function isSingleWordSelection(rawText = '') {
+  const clean = String(rawText || '').trim();
+  if (!clean || clean.length > 42) return false;
+  return clean.split(/\s+/).length === 1;
+}
+
+export function EinkReaderModal({
+  bookId,
+  catalogWork = null,
+  onClose,
+  onSyncLinkedWork = null,
+  onBookUpdated = null,
+}) {
+  const { showToast } = useToast();
+
+  // Preferências persistidas globalmente no aparelho
+  const [prefs, setPrefs] = useState(() => loadReaderPreferences());
+  const updatePrefs = useCallback((patch) => {
+    setPrefs((prev) => {
+      const next = saveReaderPreferences({ ...prev, ...patch });
+      return next;
+    });
+  }, []);
+
+  const themeTokens = useMemo(
+    () =>
+      buildReaderThemeTokens({
+        theme: prefs.theme,
+        warmth: prefs.warmth,
+        dimmer: prefs.dimmer,
+      }),
+    [prefs.theme, prefs.warmth, prefs.dimmer]
+  );
+
+  // Estado do livro e ciclo de vida
+  const [book, setBook] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  // Motores por formato
+  const epubDocRef = useRef(null);
+  const pdfDocRef = useRef(null);
+  const cbzZipRef = useRef(null);
+  const cbzPathsRef = useRef([]);
+  const cbzUrlsRef = useRef(new Map());
+
+  // Estado de navegação
+  const [toc, setToc] = useState([]);
+  const [currentChapterIndex, setCurrentChapterIndex] = useState(0);
+  const [currentCharOffset, setCurrentCharOffset] = useState(0);
+  const [chapterData, setChapterData] = useState(null);
+  const [chapterPageIndex, setChapterPageIndex] = useState(0);
+  const [chapterPageCount, setChapterPageCount] = useState(1);
+  const [chapterCharLengths, setChapterCharLengths] = useState([]);
+  const [chapterWordCounts, setChapterWordCounts] = useState([]);
+
+  // PDF / CBZ página atual (0-based)
+  const [fixedPageIndex, setFixedPageIndex] = useState(0);
+  const [fixedTotalPages, setFixedTotalPages] = useState(1);
+  const [pdfPageDataUrls, setPdfPageDataUrls] = useState({});
+  const pdfRenderedCanvasesRef = useRef(new Map());
+  const pdfTextCacheRef = useRef(new Map());
+  const [cbzCurrentUrl, setCbzCurrentUrl] = useState('');
+
+  // Dimensões do viewport de leitura
+  const stageRef = useRef(null);
+  const iframeRef = useRef(null);
+  const [stageSize, setStageSize] = useState({ width: 390, height: 640 });
+
+  // OpenDyslexic carregada sob demanda
+  const [openDyslexicCss, setOpenDyslexicCss] = useState('');
+
+  // HUD e folhas auxiliares
+  const [hudOpen, setHudOpen] = useState(false);
+  const [activeSheet, setActiveSheet] = useState(null); // null | 'appearance' | 'toc' | 'search' | 'notes'
+  const [notesTab, setNotesTab] = useState('highlights'); // 'highlights' | 'bookmarks' | 'vocabulary'
+
+  // Busca interna com debounce
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const searchAbortRef = useRef(null);
+
+  // Seleção de texto (destaque + dicionário)
+  const [selectionState, setSelectionState] = useState(null); // { text, context }
+  const [highlightStyle, setHighlightStyle] = useState('amber');
+  const [highlightNote, setHighlightNote] = useState('');
+  const [pdfQuickNoteText, setPdfQuickNoteText] = useState('');
+  const [dictState, setDictState] = useState(null); // { loading, result, lang }
+
+  // Swipe sem rebote (< 180 ms)
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const pointerGestureRef = useRef(null);
+  const reducedMotion = prefersReducedMotionNow();
+
+  // Sessões e velocidade WPM
+  const [wpmInfo, setWpmInfo] = useState({ wpm: 230, isDefault: true, validSessionsCount: 0 });
+  const sessionTrackerRef = useRef(null);
+  const lastSavedProgressRef = useRef(0);
+  const progressThrottleRef = useRef(null);
+  const latestProgressPayloadRef = useRef(null);
+
+  // Mede viewport responsivo
+  useEffect(() => {
+    const updateSize = () => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 100 && rect.height > 150) {
+        setStageSize({
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      } else if (typeof window !== 'undefined') {
+        setStageSize({
+          width: Math.max(300, window.innerWidth),
+          height: Math.max(400, window.innerHeight - 34),
+        });
+      }
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  // Carrega OpenDyslexic somente quando escolhida
+  useEffect(() => {
+    if (prefs.fontFamily !== 'opendyslexic' || openDyslexicCss) return;
+    let cancelled = false;
+    import('../lib/loadOpenDyslexicFont.js')
+      .then((m) => m.loadOpenDyslexicFontCss())
+      .then((css) => {
+        if (!cancelled && css) setOpenDyslexicCss(css);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [prefs.fontFamily, openDyslexicCss]);
+
+  // Limpeza geral de recursos (PDF bitmaps + CBZ objectURLs) ao fechar
+  const cleanupFormatResources = useCallback(() => {
+    for (const url of cbzUrlsRef.current.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Silencioso
+      }
+    }
+    cbzUrlsRef.current.clear();
+    for (const canvas of pdfRenderedCanvasesRef.current.values()) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    pdfRenderedCanvasesRef.current.clear();
+    pdfTextCacheRef.current.clear();
+    if (pdfDocRef.current) {
+      try {
+        pdfDocRef.current.destroy();
+      } catch {
+        // Silencioso
+      }
+      pdfDocRef.current = null;
+    }
+    epubDocRef.current = null;
+    cbzZipRef.current = null;
+    cbzPathsRef.current = [];
+  }, []);
+
+  // Carrega livro e inicializa motor do formato
+  useEffect(() => {
+    let cancelled = false;
+
+    const init = async () => {
+      setLoading(true);
+      setLoadError('');
+      cleanupFormatResources();
+
+      try {
+        const [loadedBook, allSessions] = await Promise.all([
+          getBookFileById(bookId, { includeBlob: true }),
+          listBookReadingSessions(),
+        ]);
+        if (cancelled) return;
+
+        if (!loadedBook) {
+          setLoadError('Livro não encontrado na Biblioteca local.');
+          setLoading(false);
+          return;
+        }
+        if (!loadedBook.blob || loadedBook.hasLocalFile === false) {
+          setBook(loadedBook);
+          setLoadError(
+            'Este arquivo não está salvo neste aparelho. Volte à Biblioteca e use “Reimportar arquivo” para ler.'
+          );
+          setLoading(false);
+          return;
+        }
+
+        setBook(loadedBook);
+        setWpmInfo(computeReadingSpeedWpm(allSessions));
+
+        if (loadedBook.format === 'epub') {
+          const epubDoc = await openEpubDocument(loadedBook.blob);
+          if (cancelled) return;
+          epubDocRef.current = epubDoc;
+          setToc(epubDoc.toc);
+          setChapterCharLengths(epubDoc.getChapterCharLengths());
+          setChapterWordCounts(epubDoc.getChapterWordCounts());
+
+          const initCh = Math.max(
+            0,
+            Math.min(
+              epubDoc.chapterCount - 1,
+              Math.round(Number(loadedBook.locator?.chapterIndex) || 0)
+            )
+          );
+          const initOffset = Math.max(0, Math.round(Number(loadedBook.locator?.charOffset) || 0));
+          setCurrentChapterIndex(initCh);
+          setCurrentCharOffset(initOffset);
+
+          const chData = await epubDoc.loadChapter(initCh);
+          if (cancelled) return;
+          setChapterData(chData);
+          setChapterCharLengths(epubDoc.getChapterCharLengths());
+          setChapterWordCounts(epubDoc.getChapterWordCounts());
+        } else if (loadedBook.format === 'pdf') {
+          const pdfjs = await loadPdfJsForReader();
+          const buf =
+            loadedBook.blob instanceof Uint8Array
+              ? new Uint8Array(loadedBook.blob)
+              : new Uint8Array(await loadedBook.blob.arrayBuffer());
+          const loadingTask = pdfjs.getDocument({
+            data: buf,
+            disableAutoFetch: true,
+            disableStream: true,
+            isEvalSupported: false,
+            useSystemFonts: false,
+          });
+          const pdfDoc = await loadingTask.promise;
+          if (cancelled) {
+            pdfDoc.destroy();
+            return;
+          }
+          pdfDocRef.current = pdfDoc;
+          const total = Math.max(1, Number(pdfDoc.numPages) || 1);
+          setFixedTotalPages(total);
+          const initPage = Math.max(
+            0,
+            Math.min(
+              total - 1,
+              Math.round(
+                Number(
+                  loadedBook.locator?.pageIndex ??
+                    (loadedBook.currentPage > 0 ? loadedBook.currentPage - 1 : 0)
+                ) || 0
+              )
+            )
+          );
+          setFixedPageIndex(initPage);
+
+          // Extrai outline do PDF para o Sumário (TOC)
+          try {
+            const outline = await pdfDoc.getOutline();
+            if (!cancelled && Array.isArray(outline) && outline.length > 0) {
+              const items = [];
+              for (const entry of outline.slice(0, 80)) {
+                let targetPage = 0;
+                try {
+                  const dest =
+                    typeof entry.dest === 'string'
+                      ? await pdfDoc.getDestination(entry.dest)
+                      : entry.dest;
+                  if (Array.isArray(dest) && dest[0]) {
+                    targetPage = await pdfDoc.getPageIndex(dest[0]);
+                  }
+                } catch {
+                  targetPage = 0;
+                }
+                items.push({
+                  id: `pdf-toc-${items.length}`,
+                  label: String(entry.title || `Seção ${items.length + 1}`).trim(),
+                  pageIndex: Math.max(0, Math.min(total - 1, targetPage)),
+                });
+              }
+              setToc(items);
+            } else {
+              setToc([]);
+            }
+          } catch {
+            setToc([]);
+          }
+        } else if (loadedBook.format === 'cbz') {
+          const JSZip = (await import('jszip')).default;
+          const buf =
+            loadedBook.blob instanceof Uint8Array
+              ? loadedBook.blob
+              : new Uint8Array(await loadedBook.blob.arrayBuffer());
+          const zip = await JSZip.loadAsync(buf);
+          if (cancelled) return;
+          const allPaths = Object.keys(zip.files).filter((p) => !zip.files[p].dir);
+          const imgPaths = filterAndSortCbzImageEntries(allPaths);
+          if (imgPaths.length === 0) {
+            throw new Error('Este CBZ não contém páginas de imagem válidas.');
+          }
+          cbzZipRef.current = zip;
+          cbzPathsRef.current = imgPaths;
+          setFixedTotalPages(imgPaths.length);
+          const initPage = Math.max(
+            0,
+            Math.min(
+              imgPaths.length - 1,
+              Math.round(
+                Number(
+                  loadedBook.locator?.pageIndex ??
+                    (loadedBook.currentPage > 0 ? loadedBook.currentPage - 1 : 0)
+                ) || 0
+              )
+            )
+          );
+          setFixedPageIndex(initPage);
+          setToc([]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err?.message || 'Não foi possível abrir este arquivo no leitor. Tente novamente.'
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    init();
+    return () => {
+      cancelled = true;
+      cleanupFormatResources();
+    };
+  }, [bookId, reloadNonce, cleanupFormatResources]);
+
+  // Gravador de sessões (salva a cada ~15 s, visibilitychange, pagehide e ao fechar; ignora < 20 s)
+  useEffect(() => {
+    if (!book?.id || loading || loadError) return undefined;
+
+    const tracker = createReadingSessionTracker({
+      bookId: book.id,
+      persistSession: (record) => saveBookReadingSession(record),
+    });
+    sessionTrackerRef.current = tracker;
+
+    const interval = setInterval(() => {
+      tracker.flush().catch(() => {});
+    }, SESSION_AUTOSAVE_INTERVAL_MS);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        tracker.pause();
+        tracker.flush().catch(() => {});
+        flushProgressNow();
+      } else {
+        tracker.resume();
+      }
+    };
+
+    const handlePageHide = () => {
+      tracker.flush({ forceClose: true }).catch(() => {});
+      flushProgressNow();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      tracker.flush({ forceClose: true }).catch(() => {});
+      sessionTrackerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book?.id, loading, loadError]);
+
+  // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo
+  const loadEpubChapter = useCallback(async (chIndex, targetCharOffset = 0) => {
+    const epubDoc = epubDocRef.current;
+    if (!epubDoc) return;
+    const safeIdx = Math.max(0, Math.min(epubDoc.chapterCount - 1, chIndex));
+    const data = await epubDoc.loadChapter(safeIdx);
+    setCurrentChapterIndex(safeIdx);
+    setCurrentCharOffset(Math.max(0, Math.min(data.charLength, targetCharOffset)));
+    setChapterData(data);
+    setChapterCharLengths(epubDoc.getChapterCharLengths());
+    setChapterWordCounts(epubDoc.getChapterWordCounts());
+  }, []);
+
+  useEffect(() => {
+    if (book?.format !== 'epub' || !epubDocRef.current || loading) return undefined;
+    return epubDocRef.current.preloadNextChapterIdle(currentChapterIndex);
+  }, [book?.format, currentChapterIndex, loading]);
+
+  // PDF: renderiza somente página atual ±1 e libera bitmaps fora da janela
+  useEffect(() => {
+    if (book?.format !== 'pdf' || !pdfDocRef.current || loading) return undefined;
+    let cancelled = false;
+    const pdfDoc = pdfDocRef.current;
+    const total = Math.max(1, Number(pdfDoc.numPages) || 1);
+    const desiredPages = new Set(
+      [fixedPageIndex - 1, fixedPageIndex, fixedPageIndex + 1].filter(
+        (p) => p >= 0 && p < total
+      )
+    );
+
+    // Libera bitmaps fora da janela atual ±1
+    for (const [pageIdx, canvas] of Array.from(pdfRenderedCanvasesRef.current.entries())) {
+      if (!desiredPages.has(pageIdx)) {
+        canvas.width = 0;
+        canvas.height = 0;
+        pdfRenderedCanvasesRef.current.delete(pageIdx);
+      }
+    }
+
+    const renderWindow = async () => {
+      const ordered = [fixedPageIndex, fixedPageIndex + 1, fixedPageIndex - 1].filter((p) =>
+        desiredPages.has(p)
+      );
+      for (const pIdx of ordered) {
+        if (cancelled) return;
+        if (pdfRenderedCanvasesRef.current.has(pIdx)) continue;
+        let page = null;
+        try {
+          page = await pdfDoc.getPage(pIdx + 1);
+          if (cancelled) return;
+          const baseVp = page.getViewport({ scale: 1 });
+          const maxW = Math.min(960, Math.max(320, stageSize.width * (window.devicePixelRatio || 1)));
+          const scale = baseVp.width > 0 ? Math.min(2.2, Math.max(0.75, maxW / baseVp.width)) : 1.2;
+          const vp = page.getViewport({ scale });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(vp.width));
+          canvas.height = Math.max(1, Math.round(vp.height));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            if (!cancelled) {
+              const dataUrl = canvas.toDataURL('image/png');
+              pdfRenderedCanvasesRef.current.set(pIdx, canvas);
+              setPdfPageDataUrls((prev) => {
+                const next = {};
+                for (const keepIdx of desiredPages) {
+                  if (prev[keepIdx]) next[keepIdx] = prev[keepIdx];
+                }
+                next[pIdx] = dataUrl;
+                return next;
+              });
+            }
+          }
+        } catch {
+          // Isola erro de renderização individual
+        } finally {
+          page?.cleanup?.();
+        }
+      }
+    };
+
+    renderWindow();
+    return () => {
+      cancelled = true;
+    };
+  }, [book?.format, fixedPageIndex, stageSize.width, loading]);
+
+  // CBZ: carrega página atual e pré-carrega a próxima, liberando URLs antigas
+  useEffect(() => {
+    if (book?.format !== 'cbz' || !cbzZipRef.current || loading) return undefined;
+    let cancelled = false;
+    const zip = cbzZipRef.current;
+    const paths = cbzPathsRef.current;
+    const keep = new Set([fixedPageIndex, fixedPageIndex + 1, fixedPageIndex - 1]);
+
+    for (const [idx, url] of Array.from(cbzUrlsRef.current.entries())) {
+      if (!keep.has(idx)) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Silencioso
+        }
+        cbzUrlsRef.current.delete(idx);
+      }
+    }
+
+    const loadImgUrl = async (idx) => {
+      if (idx < 0 || idx >= paths.length) return '';
+      if (cbzUrlsRef.current.has(idx)) return cbzUrlsRef.current.get(idx);
+      const entry = zip.file(paths[idx]);
+      if (!entry) return '';
+      const blob = await entry.async('blob');
+      const url = URL.createObjectURL(blob);
+      cbzUrlsRef.current.set(idx, url);
+      return url;
+    };
+
+    loadImgUrl(fixedPageIndex)
+      .then((url) => {
+        if (!cancelled) setCbzCurrentUrl(url);
+        // Pré-carga ociosa da próxima página
+        if (!cancelled && fixedPageIndex + 1 < paths.length) {
+          loadImgUrl(fixedPageIndex + 1).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [book?.format, fixedPageIndex, loading]);
+
+  // Cálculo de paginação virtual EPUB fiel ao locator
+  const charsPerPage = useMemo(
+    () =>
+      estimateCharsPerVirtualPage({
+        viewportWidthPx: stageSize.width,
+        viewportHeightPx: stageSize.height,
+        fontSize: prefs.fontSize,
+        lineHeight: prefs.lineHeight,
+        marginPreset: prefs.marginPreset,
+        fontFamily: prefs.fontFamily,
+      }),
+    [stageSize.width, stageSize.height, prefs.fontSize, prefs.lineHeight, prefs.marginPreset, prefs.fontFamily]
+  );
+
+  const epubPosition = useMemo(
+    () =>
+      recalculateEpubPositionFromLocator({
+        chapterCharLengths,
+        locator: {
+          kind: 'epub',
+          chapterIndex: currentChapterIndex,
+          charOffset: currentCharOffset,
+        },
+        charsPerVirtualPage: charsPerPage,
+      }),
+    [chapterCharLengths, currentChapterIndex, currentCharOffset, charsPerPage]
+  );
+
+  // Calcula progresso, páginas exibidas (respeitando catálogo vinculado) e tempo restante
+  const progressSnapshot = useMemo(() => {
+    const isEpub = book?.format === 'epub';
+    const rawPct = isEpub
+      ? epubPosition.progressPct
+      : fixedTotalPages > 0
+        ? Math.round(((fixedPageIndex + 1) / fixedTotalPages) * 1000) / 10
+        : 0;
+
+    const displayed = resolveDisplayedPageNumbers({
+      progressPct: rawPct,
+      currentPage: isEpub ? epubPosition.currentVirtualPage : fixedPageIndex + 1,
+      totalPages: isEpub ? epubPosition.totalVirtualPages : fixedTotalPages,
+      catalogTotalPages: catalogWork?.totalPages || null,
+    });
+
+    let remainingChapterWords = 0;
+    let remainingBookWords = 0;
+    if (isEpub && chapterWordCounts.length > 0) {
+      const chWords = chapterWordCounts[currentChapterIndex] || 0;
+      const chLen = Math.max(1, chapterCharLengths[currentChapterIndex] || 1);
+      const chRatioDone = Math.max(0, Math.min(1, currentCharOffset / chLen));
+      remainingChapterWords = Math.round(chWords * (1 - chRatioDone));
+      remainingBookWords = remainingChapterWords;
+      for (let i = currentChapterIndex + 1; i < chapterWordCounts.length; i += 1) {
+        remainingBookWords += chapterWordCounts[i] || 0;
+      }
+    } else {
+      const remPages = Math.max(0, fixedTotalPages - (fixedPageIndex + 1));
+      remainingChapterWords = remPages > 0 ? ESTIMATED_WORDS_PER_PAGE : 0;
+      remainingBookWords = remPages * ESTIMATED_WORDS_PER_PAGE;
+    }
+
+    const timeRemaining = computeRemainingReadingTime({
+      remainingChapterWords,
+      remainingBookWords,
+      wpm: wpmInfo.wpm,
+    });
+
+    const activeLocator = isEpub
+      ? {
+          kind: 'epub',
+          chapterIndex: currentChapterIndex,
+          charOffset: currentCharOffset,
+        }
+      : {
+          kind: book?.format || 'pdf',
+          pageIndex: fixedPageIndex,
+          ...(book?.format === 'cbz' ? { direction: prefs.mangaDirection } : {}),
+        };
+
+    return {
+      ...displayed,
+      rawProgressPct: rawPct,
+      locator: activeLocator,
+      chapterTitle: isEpub
+        ? epubDocRef.current?.getChapterTitle(currentChapterIndex) || `Capítulo ${currentChapterIndex + 1}`
+        : toc.findLast?.((t) => t.pageIndex <= fixedPageIndex)?.label ||
+          `Página ${fixedPageIndex + 1}`,
+      timeRemaining,
+    };
+  }, [
+    book?.format,
+    epubPosition,
+    fixedPageIndex,
+    fixedTotalPages,
+    catalogWork?.totalPages,
+    chapterWordCounts,
+    chapterCharLengths,
+    currentChapterIndex,
+    currentCharOffset,
+    wpmInfo.wpm,
+    prefs.mangaDirection,
+    toc,
+  ]);
+
+  // Persistência de progresso com throttle + flush imediato ao sair/ocultar
+  const flushProgressNow = useCallback(async () => {
+    const payload = latestProgressPayloadRef.current;
+    if (!payload || !payload.bookId) return;
+    if (progressThrottleRef.current) {
+      clearTimeout(progressThrottleRef.current);
+      progressThrottleRef.current = null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextStatus =
+      payload.progressPct >= 99.5 ||
+      (payload.totalPages > 0 && payload.currentPage >= payload.totalPages)
+        ? 'completed'
+        : payload.currentPage > 0 || payload.progressPct > 0
+          ? 'reading'
+          : 'unread';
+
+    const saved = await updateBookFileMetadata(payload.bookId, {
+      locator: payload.locator,
+      currentPage: payload.currentPage,
+      totalPages: payload.totalPages,
+      progressPct: payload.progressPct,
+      status: nextStatus,
+      lastReadAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    if (saved.ok && payload.workId && typeof onSyncLinkedWork === 'function') {
+      onSyncLinkedWork(payload.workId, {
+        pagesRead: payload.currentPage,
+        currentPage: payload.currentPage,
+        totalPages: catalogWork?.totalPages || payload.totalPages,
+        status: bookStatusToCatalogStatus(nextStatus),
+        updatedAt: nowIso,
+        updated_at: nowIso,
+      });
+    }
+    onBookUpdated?.();
+  }, [catalogWork?.totalPages, onSyncLinkedWork, onBookUpdated]);
+
+  useEffect(() => {
+    if (!book?.id || loading || loadError) return;
+    const prevPage = lastSavedProgressRef.current;
+    const nextPage = progressSnapshot.currentPage;
+    if (prevPage > 0 && nextPage > prevPage) {
+      const delta = nextPage - prevPage;
+      sessionTrackerRef.current?.recordProgress({
+        deltaPages: delta,
+        deltaWords: delta * ESTIMATED_WORDS_PER_PAGE,
+      });
+    }
+    lastSavedProgressRef.current = nextPage;
+
+    latestProgressPayloadRef.current = {
+      bookId: book.id,
+      workId: book.workId,
+      locator: progressSnapshot.locator,
+      currentPage: progressSnapshot.currentPage,
+      totalPages: progressSnapshot.totalPages,
+      progressPct: progressSnapshot.progressPct,
+    };
+
+    if (progressThrottleRef.current) {
+      clearTimeout(progressThrottleRef.current);
+    }
+    progressThrottleRef.current = setTimeout(() => {
+      flushProgressNow().catch(() => {});
+    }, 1500);
+  }, [
+    book?.id,
+    book?.workId,
+    loading,
+    loadError,
+    progressSnapshot.currentPage,
+    progressSnapshot.totalPages,
+    progressSnapshot.progressPct,
+    progressSnapshot.locator,
+    flushProgressNow,
+  ]);
+
+  // Navegação de página (EPUB colunas CSS, PDF, CBZ)
+  const goForwardPage = useCallback(() => {
+    triggerOptionalVibrate(8);
+    if (book?.format === 'epub') {
+      if (prefs.readingMode === 'scroll') {
+        const epubDoc = epubDocRef.current;
+        if (epubDoc && currentChapterIndex + 1 < epubDoc.chapterCount) {
+          loadEpubChapter(currentChapterIndex + 1, 0);
+        }
+        return;
+      }
+
+      if (chapterPageIndex + 1 < chapterPageCount) {
+        const nextPageIdx = chapterPageIndex + 1;
+        setChapterPageIndex(nextPageIdx);
+        const chLen = chapterData?.charLength || 1;
+        setCurrentCharOffset(Math.round((nextPageIdx / Math.max(1, chapterPageCount)) * chLen));
+      } else {
+        const epubDoc = epubDocRef.current;
+        if (epubDoc && currentChapterIndex + 1 < epubDoc.chapterCount) {
+          setChapterPageIndex(0);
+          loadEpubChapter(currentChapterIndex + 1, 0);
+        }
+      }
+      return;
+    }
+
+    setFixedPageIndex((curr) => Math.min(fixedTotalPages - 1, curr + 1));
+  }, [
+    book?.format,
+    prefs.readingMode,
+    chapterPageIndex,
+    chapterPageCount,
+    chapterData?.charLength,
+    currentChapterIndex,
+    loadEpubChapter,
+    fixedTotalPages,
+  ]);
+
+  const goBackwardPage = useCallback(() => {
+    triggerOptionalVibrate(8);
+    if (book?.format === 'epub') {
+      if (prefs.readingMode === 'scroll') {
+        if (currentChapterIndex > 0) {
+          loadEpubChapter(currentChapterIndex - 1, 0);
+        }
+        return;
+      }
+
+      if (chapterPageIndex > 0) {
+        const prevPageIdx = chapterPageIndex - 1;
+        setChapterPageIndex(prevPageIdx);
+        const chLen = chapterData?.charLength || 1;
+        setCurrentCharOffset(Math.round((prevPageIdx / Math.max(1, chapterPageCount)) * chLen));
+      } else if (currentChapterIndex > 0) {
+        const prevChIdx = currentChapterIndex - 1;
+        const prevLen = chapterCharLengths[prevChIdx] || 1;
+        loadEpubChapter(prevChIdx, Math.max(0, prevLen - 1));
+      }
+      return;
+    }
+
+    setFixedPageIndex((curr) => Math.max(0, curr - 1));
+  }, [
+    book?.format,
+    prefs.readingMode,
+    chapterPageIndex,
+    chapterPageCount,
+    chapterData?.charLength,
+    currentChapterIndex,
+    chapterCharLengths,
+    loadEpubChapter,
+  ]);
+
+  // Atalhos de teclado no desktop (Esc fecha, setas viram página)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+        if (e.key === 'Escape') {
+          setActiveSheet(null);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (selectionState) {
+          setSelectionState(null);
+          setDictState(null);
+        } else if (activeSheet) {
+          setActiveSheet(null);
+        } else {
+          flushProgressNow().finally(() => onClose?.());
+        }
+        return;
+      }
+      if (activeSheet) return;
+      const isMangaRtl = book?.format === 'cbz' && prefs.mangaDirection === 'rtl';
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (isMangaRtl) goBackwardPage();
+        else goForwardPage();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (isMangaRtl) goForwardPage();
+        else goBackwardPage();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    activeSheet,
+    selectionState,
+    book?.format,
+    prefs.mangaDirection,
+    goForwardPage,
+    goBackwardPage,
+    flushProgressNow,
+    onClose,
+  ]);
+
+  // Calcula srcDoc do iframe sandboxed (EPUB)
+  const activeFontMeta = useMemo(
+    () =>
+      READER_FONT_FAMILIES.find((f) => f.id === prefs.fontFamily) || READER_FONT_FAMILIES[0],
+    [prefs.fontFamily]
+  );
+
+  const activeMarginPx = useMemo(() => {
+    const preset =
+      READER_MARGIN_PRESETS.find((m) => m.id === prefs.marginPreset) || READER_MARGIN_PRESETS[1];
+    return Math.max(preset.px, Math.round(stageSize.width * preset.ratio));
+  }, [prefs.marginPreset, stageSize.width]);
+
+  const epubSrcDoc = useMemo(() => {
+    if (book?.format !== 'epub' || !chapterData) return '';
+    return buildSandboxedChapterSrcDoc({
+      sanitizedHtml: chapterData.sanitizedHtml,
+      themeTokens,
+      fontCssStack: activeFontMeta.cssStack,
+      fontSize: prefs.fontSize,
+      lineHeight: prefs.lineHeight,
+      marginPx: activeMarginPx,
+      readingMode: prefs.readingMode,
+      viewportWidth: stageSize.width,
+      viewportHeight: stageSize.height,
+      extraFontFaceCss: prefs.fontFamily === 'opendyslexic' ? openDyslexicCss : '',
+      highlights: book?.highlights || [],
+    });
+  }, [
+    book?.format,
+    book?.highlights,
+    chapterData,
+    themeTokens,
+    activeFontMeta.cssStack,
+    prefs.fontSize,
+    prefs.lineHeight,
+    prefs.readingMode,
+    prefs.fontFamily,
+    activeMarginPx,
+    stageSize.width,
+    stageSize.height,
+    openDyslexicCss,
+  ]);
+
+  // Aplica translação das colunas CSS no iframe EPUB (sem rebote, < 180 ms)
+  const applyIframeColumnTransform = useCallback(
+    (pageIdx, extraDx = 0, animate = true) => {
+      const doc = iframeRef.current?.contentDocument;
+      const flow = doc?.getElementById('omniprism-reader-flow');
+      if (!flow || prefs.readingMode !== 'swipe') return;
+      const offsetPx = -(pageIdx * stageSize.width) + extraDx;
+      flow.style.transition =
+        animate && !reducedMotion ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)' : 'none';
+      flow.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+    },
+    [prefs.readingMode, stageSize.width, reducedMotion]
+  );
+
+  useEffect(() => {
+    applyIframeColumnTransform(chapterPageIndex, dragOffsetX, !isDragging);
+  }, [chapterPageIndex, dragOffsetX, isDragging, applyIframeColumnTransform]);
+
+  // Captura gestos (swipe + toque central 40% para HUD) e seleção dentro do iframe EPUB
+  const handleSwipeStart = useCallback((clientX, clientY) => {
+    pointerGestureRef.current = {
+      startX: clientX,
+      startY: clientY,
+      startTime: Date.now(),
+      moved: false,
+      horizontal: false,
+    };
+  }, []);
+
+  const handleSwipeMove = useCallback(
+    (clientX, clientY) => {
+      const g = pointerGestureRef.current;
+      if (!g) return;
+      const dx = clientX - g.startX;
+      const dy = clientY - g.startY;
+      if (!g.moved && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+        g.moved = true;
+        g.horizontal = Math.abs(dx) > Math.abs(dy) * 1.15;
+      }
+      if (g.horizontal && prefs.readingMode === 'swipe') {
+        setIsDragging(true);
+        setDragOffsetX(dx);
+      }
+    },
+    [prefs.readingMode]
+  );
+
+  const handleSwipeEnd = useCallback(
+    (clientX, hasActiveSelection = false) => {
+      const g = pointerGestureRef.current;
+      pointerGestureRef.current = null;
+      if (!g) return;
+
+      const dx = clientX - g.startX;
+      const elapsed = Math.max(1, Date.now() - g.startTime);
+      setIsDragging(false);
+      setDragOffsetX(0);
+
+      // Se arrastou horizontalmente em modo Somente Swipe, vira página sem rebote
+      if (g.horizontal && prefs.readingMode === 'swipe') {
+        const threshold = Math.min(72, stageSize.width * 0.16);
+        const fastFlick = Math.abs(dx) > 28 && elapsed < 240;
+        if (Math.abs(dx) >= threshold || fastFlick) {
+          const isMangaRtl = book?.format === 'cbz' && prefs.mangaDirection === 'rtl';
+          if (dx < 0) {
+            if (isMangaRtl) goBackwardPage();
+            else goForwardPage();
+          } else {
+            if (isMangaRtl) goForwardPage();
+            else goBackwardPage();
+          }
+        }
+        return;
+      }
+
+      // Toque limpo (sem seleção de texto): APENAS os 40% centrais (30%..70%) abrem/fecham o HUD.
+      // As bordas NÃO viram página por toque no modo Somente Swipe!
+      if (!g.moved && !hasActiveSelection) {
+        const relX = stageSize.width > 0 ? clientX / stageSize.width : 0.5;
+        if (relX >= 0.3 && relX <= 0.7) {
+          setHudOpen((open) => !open);
+        }
+      }
+    },
+    [prefs.readingMode, stageSize.width, book?.format, prefs.mangaDirection, goForwardPage, goBackwardPage]
+  );
+
+  const handleIframeLoad = useCallback(() => {
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    const win = iframe?.contentWindow;
+    if (!doc || !win) return;
+
+    const flow = doc.getElementById('omniprism-reader-flow');
+    if (flow && prefs.readingMode === 'swipe') {
+      const totalScrollW = Math.max(stageSize.width, flow.scrollWidth);
+      const computedPages = Math.max(1, Math.round(totalScrollW / stageSize.width));
+      setChapterPageCount(computedPages);
+
+      const chLen = Math.max(1, chapterData?.charLength || 1);
+      const anchoredIdx = Math.max(
+        0,
+        Math.min(computedPages - 1, Math.floor((currentCharOffset / chLen) * computedPages))
+      );
+      setChapterPageIndex(anchoredIdx);
+      applyIframeColumnTransform(anchoredIdx, 0, false);
+    } else if (flow && prefs.readingMode === 'scroll') {
+      const chLen = Math.max(1, chapterData?.charLength || 1);
+      const ratio = Math.max(0, Math.min(1, currentCharOffset / chLen));
+      const maxScroll = Math.max(0, doc.documentElement.scrollHeight - stageSize.height);
+      win.scrollTo(0, Math.round(ratio * maxScroll));
+    }
+
+    const onScroll = () => {
+      if (prefs.readingMode !== 'scroll') return;
+      const maxScroll = Math.max(1, doc.documentElement.scrollHeight - stageSize.height);
+      const ratio = Math.max(0, Math.min(1, win.scrollY / maxScroll));
+      const chLen = Math.max(1, chapterData?.charLength || 1);
+      setCurrentCharOffset(Math.round(ratio * chLen));
+    };
+
+    const captureSelection = () => {
+      const sel = win.getSelection?.();
+      const rawText = String(sel?.toString() || '').trim();
+      if (rawText.length >= 2) {
+        const anchorText = String(sel?.anchorNode?.textContent || '').trim();
+        setSelectionState({
+          text: rawText.slice(0, 1200),
+          context: anchorText.slice(0, 260) || rawText.slice(0, 260),
+        });
+        setHighlightNote('');
+        if (isSingleWordSelection(rawText)) {
+          const lang = resolveDictionaryLanguage(book?.language || '');
+          setDictState({ loading: true, result: null, lang });
+          lookupDictionaryWord(rawText, { language: lang }).then((res) => {
+            setDictState({ loading: false, result: res, lang });
+          });
+        } else {
+          setDictState(null);
+        }
+      }
+    };
+
+    const onPointerDown = (e) => {
+      handleSwipeStart(e.clientX, e.clientY);
+    };
+    const onPointerMove = (e) => {
+      if (pointerGestureRef.current) {
+        handleSwipeMove(e.clientX, e.clientY);
+      }
+    };
+    const onPointerUp = (e) => {
+      const hasSel = String(win.getSelection?.()?.toString() || '').trim().length >= 2;
+      if (hasSel) {
+        captureSelection();
+      }
+      handleSwipeEnd(e.clientX, hasSel);
+    };
+
+    doc.addEventListener('pointerdown', onPointerDown, { passive: true });
+    doc.addEventListener('pointermove', onPointerMove, { passive: true });
+    doc.addEventListener('pointerup', onPointerUp, { passive: true });
+    win.addEventListener('scroll', onScroll, { passive: true });
+  }, [
+    prefs.readingMode,
+    stageSize.width,
+    stageSize.height,
+    chapterData?.charLength,
+    currentCharOffset,
+    applyIframeColumnTransform,
+    book?.language,
+    handleSwipeStart,
+    handleSwipeMove,
+    handleSwipeEnd,
+  ]);
+
+  // Busca interna com debounce (EPUB e PDF; oculta no CBZ)
+  useEffect(() => {
+    if (activeSheet !== 'search' || book?.format === 'cbz') return undefined;
+    const clean = searchQuery.trim();
+    if (clean.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = controller;
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        if (book?.format === 'epub' && epubDocRef.current) {
+          const hits = await epubDocRef.current.searchBook(clean, {
+            signal: controller.signal,
+            maxResults: 60,
+          });
+          if (!controller.signal.aborted) setSearchResults(hits);
+        } else if (book?.format === 'pdf' && pdfDocRef.current) {
+          const pdfDoc = pdfDocRef.current;
+          const normQ = clean
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+          const hits = [];
+          for (let p = 0; p < pdfDoc.numPages && hits.length < 60; p += 1) {
+            if (controller.signal.aborted) break;
+            let pageText = pdfTextCacheRef.current.get(p);
+            if (pageText === undefined) {
+              const page = await pdfDoc.getPage(p + 1);
+              const content = await page.getTextContent();
+              pageText = (content.items || []).map((it) => it.str || '').join(' ');
+              page.cleanup?.();
+              pdfTextCacheRef.current.set(p, pageText);
+            }
+            const normText = pageText
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .toLowerCase();
+            const idx = normText.indexOf(normQ);
+            if (idx !== -1) {
+              const start = Math.max(0, idx - 45);
+              const end = Math.min(pageText.length, idx + clean.length + 75);
+              hits.push({
+                id: `pdf-sr-${p}-${idx}`,
+                pageIndex: p,
+                chapterTitle: `Página ${p + 1}`,
+                snippet: `${start > 0 ? '…' : ''}${pageText.slice(start, end).trim()}${end < pageText.length ? '…' : ''}`,
+              });
+            }
+          }
+          if (!controller.signal.aborted) setSearchResults(hits);
+        }
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeSheet, searchQuery, book?.format]);
+
+  // Marcadores de página
+  const isCurrentBookmarked = useMemo(() => {
+    const list = Array.isArray(book?.bookmarks) ? book.bookmarks : [];
+    return list.some((bm) => {
+      if (book?.format === 'epub') {
+        return (
+          bm.locator?.chapterIndex === currentChapterIndex &&
+          Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+        );
+      }
+      return bm.page === progressSnapshot.currentPage;
+    });
+  }, [book?.bookmarks, book?.format, currentChapterIndex, currentCharOffset, progressSnapshot.currentPage]);
+
+  const handleToggleBookmark = async () => {
+    if (!book?.id) return;
+    hapticTap();
+    const list = Array.isArray(book.bookmarks) ? book.bookmarks : [];
+    let nextBookmarks;
+    if (isCurrentBookmarked) {
+      nextBookmarks = list.filter((bm) => {
+        if (book.format === 'epub') {
+          return !(
+            bm.locator?.chapterIndex === currentChapterIndex &&
+            Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+          );
+        }
+        return bm.page !== progressSnapshot.currentPage;
+      });
+    } else {
+      nextBookmarks = [
+        {
+          id: createUuid(),
+          locator: progressSnapshot.locator,
+          page: progressSnapshot.currentPage,
+          label: `${progressSnapshot.chapterTitle} · Pág. ${progressSnapshot.currentPage}`,
+          createdAt: new Date().toISOString(),
+        },
+        ...list,
+      ];
+    }
+
+    const res = await updateBookFileMetadata(book.id, { bookmarks: nextBookmarks });
+    if (res.ok) {
+      setBook((prev) => (prev ? { ...prev, bookmarks: nextBookmarks } : prev));
+      showToast({
+        message: isCurrentBookmarked ? 'Marcador removido.' : 'Página marcada.',
+        type: 'success',
+      });
+    }
+  };
+
+  // Salvar destaque + nota (3 estilos sólidos)
+  const handleSaveHighlight = async () => {
+    if (!book?.id || !selectionState?.text) return;
+    const entry = {
+      id: createUuid(),
+      type: 'highlight',
+      text: selectionState.text,
+      note: highlightNote.trim(),
+      location: '',
+      page: progressSnapshot.currentPage,
+      locator: progressSnapshot.locator,
+      style: highlightStyle,
+      source: 'reader',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const merged = mergeBookHighlights(book.highlights, [entry]);
+    const res = await updateBookFileMetadata(book.id, { highlights: merged });
+    if (res.ok) {
+      setBook((prev) => (prev ? { ...prev, highlights: merged } : prev));
+      setSelectionState(null);
+      setDictState(null);
+      setHighlightNote('');
+      hapticSuccess();
+      showToast({ message: 'Destaque salvo no livro.', type: 'success' });
+      onBookUpdated?.();
+    }
+  };
+
+  const handleSavePdfQuickNote = async () => {
+    if (!book?.id || !pdfQuickNoteText.trim()) return;
+    const entry = {
+      id: createUuid(),
+      type: 'note',
+      text: '',
+      note: pdfQuickNoteText.trim(),
+      location: '',
+      page: progressSnapshot.currentPage,
+      locator: progressSnapshot.locator,
+      style: highlightStyle,
+      source: 'reader',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const merged = mergeBookHighlights(book.highlights, [entry]);
+    const res = await updateBookFileMetadata(book.id, { highlights: merged });
+    if (res.ok) {
+      setBook((prev) => (prev ? { ...prev, highlights: merged } : prev));
+      setPdfQuickNoteText('');
+      hapticSuccess();
+      showToast({ message: 'Nota salva na página atual.', type: 'success' });
+      onBookUpdated?.();
+    }
+  };
+
+  const handleSaveVocabularyWord = async () => {
+    if (!book?.id || !dictState?.result?.ok) return;
+    const primaryDef = dictState.result.definitions?.[0]?.definition || '';
+    const outcome = addWordToVocabularyList(book.vocabulary, {
+      word: dictState.result.word || normalizeLookupWord(selectionState?.text || ''),
+      definition: primaryDef,
+      context: selectionState?.context || '',
+    });
+
+    if (outcome.duplicate) {
+      showToast({ message: 'Esta palavra já está no seu vocabulário.', type: 'info' });
+      return;
+    }
+    if (!outcome.added) return;
+
+    const res = await updateBookFileMetadata(book.id, { vocabulary: outcome.vocabulary });
+    if (res.ok) {
+      setBook((prev) => (prev ? { ...prev, vocabulary: outcome.vocabulary } : prev));
+      hapticSuccess();
+      showToast({ message: 'Palavra salva no vocabulário.', type: 'success' });
+      onBookUpdated?.();
+    }
+  };
+
+  const handleRetryDictionaryInLang = async (nextLang) => {
+    const word = selectionState?.text || '';
+    if (!word) return;
+    setDictState({ loading: true, result: null, lang: nextLang });
+    const res = await lookupDictionaryWord(word, { language: nextLang });
+    setDictState({ loading: false, result: res, lang: nextLang });
+  };
+
+  const handleExportBookHighlights = async (mode = 'copy') => {
+    if (!book) return;
+    const text = formatHighlightsForExport(book);
+    if (mode === 'copy') {
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          hapticSuccess();
+          showToast({ message: 'Destaques copiados para a ficha do livro.', type: 'success' });
+          return;
+        }
+      } catch {
+        // Fallback download
+      }
+    }
+    triggerFileDownload(text, `${book.title || 'livro'}-destaques.md`, 'text/markdown;charset=utf-8');
+    hapticSuccess();
+    showToast({ message: 'Destaques exportados em .md.', type: 'success' });
+  };
+
+  const handleScrubProgress = (pctVal) => {
+    const pct = Math.max(0, Math.min(100, Number(pctVal) || 0));
+    if (book?.format === 'epub' && chapterCharLengths.length > 0) {
+      const totalChars = chapterCharLengths.reduce((acc, n) => acc + n, 0);
+      let targetChar = Math.round((pct / 100) * totalChars);
+      let chIdx = 0;
+      while (chIdx < chapterCharLengths.length - 1 && targetChar > chapterCharLengths[chIdx]) {
+        targetChar -= chapterCharLengths[chIdx];
+        chIdx += 1;
+      }
+      loadEpubChapter(chIdx, targetChar);
+    } else {
+      const idx = Math.max(0, Math.min(fixedTotalPages - 1, Math.round((pct / 100) * (fixedTotalPages - 1))));
+      setFixedPageIndex(idx);
+    }
+  };
+
+  const isFixedLayout = book?.format === 'pdf' || book?.format === 'cbz';
+  const currentFontIdx = READER_FONT_SIZE_STEPS.indexOf(prefs.fontSize);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Leitor: ${book?.title || 'Livro'}`}
+      data-testid="eink-reader-modal"
+      data-reader-theme={themeTokens.theme}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden select-none"
+      style={{
+        backgroundColor: themeTokens.background,
+        color: themeTokens.text,
+      }}
+    >
+      {/* HUD Superior (aparece apenas no toque dos 40% centrais) */}
+      {hudOpen && (
+        <header
+          data-testid="reader-top-hud"
+          className="fixed left-0 right-0 top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2"
+          style={{
+            backgroundColor: themeTokens.surface,
+            borderColor: themeTokens.border,
+            color: themeTokens.text,
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Fechar leitor"
+              onClick={() => {
+                hapticTap();
+                flushProgressNow().finally(() => onClose?.());
+              }}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+              style={{ color: themeTokens.text }}
+            >
+              <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
+            </button>
+            <div className="min-w-0">
+              <p className="font-editorial truncate text-sm font-semibold leading-tight">
+                {book?.title || 'Leitor'}
+              </p>
+              <p className="truncate text-[11px]" style={{ color: themeTokens.muted }}>
+                {progressSnapshot.chapterTitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {toc.length > 0 && (
+              <button
+                type="button"
+                aria-label="Abrir sumário"
+                onClick={() => {
+                  hapticTap();
+                  setActiveSheet('toc');
+                }}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+                style={{ color: themeTokens.text }}
+              >
+                <List className="h-5 w-5" strokeWidth={1.6} />
+              </button>
+            )}
+
+            {book?.format !== 'cbz' && (
+              <button
+                type="button"
+                aria-label="Buscar dentro do livro"
+                data-testid="reader-search-btn"
+                onClick={() => {
+                  hapticTap();
+                  setActiveSheet('search');
+                }}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+                style={{ color: themeTokens.text }}
+              >
+                <Search className="h-5 w-5" strokeWidth={1.6} />
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-label={isCurrentBookmarked ? 'Remover marcador desta página' : 'Marcar esta página'}
+              onClick={handleToggleBookmark}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+              style={{ color: isCurrentBookmarked ? themeTokens.accent : themeTokens.text }}
+            >
+              <Bookmark
+                className="h-5 w-5"
+                strokeWidth={1.6}
+                fill={isCurrentBookmarked ? 'currentColor' : 'none'}
+              />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Destaques, marcadores e vocabulário"
+              onClick={() => {
+                hapticTap();
+                setActiveSheet('notes');
+              }}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+              style={{ color: themeTokens.text }}
+            >
+              <Highlighter className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Aparência, luz e tipografia"
+              data-testid="reader-appearance-btn"
+              onClick={() => {
+                hapticTap();
+                setActiveSheet('appearance');
+              }}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
+              style={{ color: themeTokens.text }}
+            >
+              <SlidersHorizontal className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Palco 100% dedicado à leitura */}
+      <main
+        ref={stageRef}
+        className="relative flex-1 overflow-hidden"
+        style={{ backgroundColor: themeTokens.background }}
+        onPointerDown={(e) => {
+          if (book?.format !== 'epub') {
+            handleSwipeStart(e.clientX, e.clientY);
+          }
+        }}
+        onPointerMove={(e) => {
+          if (book?.format !== 'epub' && pointerGestureRef.current) {
+            handleSwipeMove(e.clientX, e.clientY);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (book?.format !== 'epub') {
+            handleSwipeEnd(e.clientX, false);
+          }
+        }}
+      >
+        {loading ? (
+          <div
+            aria-busy="true"
+            className="mx-auto flex h-full max-w-md flex-col justify-center gap-4 px-6"
+          >
+            <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: themeTokens.muted }}>
+              Abrindo livro...
+            </p>
+            <NativeSkeleton variant="row" count={4} />
+            <button
+              type="button"
+              aria-label="Cancelar abertura do livro"
+              onClick={() => onClose?.()}
+              className="inline-flex min-h-[44px] self-start items-center gap-1.5 rounded-[6px] border px-4 text-xs font-semibold"
+              style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+              <span>Cancelar</span>
+            </button>
+          </div>
+        ) : loadError ? (
+          <div className="mx-auto flex h-full max-w-md flex-col items-start justify-center gap-4 px-6">
+            <BookOpen className="h-6 w-6" strokeWidth={1.5} style={{ color: themeTokens.accent }} />
+            <p className="text-sm leading-relaxed">{loadError}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="min-h-[44px] rounded-[6px] border px-4 text-xs font-semibold"
+                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+              >
+                Tentar novamente
+              </button>
+              <button
+                type="button"
+                onClick={() => onClose?.()}
+                className="min-h-[44px] rounded-[6px] px-4 text-xs font-semibold"
+                style={{
+                  backgroundColor: themeTokens.accent,
+                  color: themeTokens.background,
+                }}
+              >
+                Voltar à Biblioteca
+              </button>
+            </div>
+          </div>
+        ) : book?.format === 'epub' ? (
+          <iframe
+            ref={iframeRef}
+            title={`Conteúdo de ${book.title}`}
+            sandbox="allow-same-origin"
+            srcDoc={epubSrcDoc}
+            onLoad={handleIframeLoad}
+            className="block h-full w-full border-0"
+            style={{ backgroundColor: themeTokens.background }}
+          />
+        ) : book?.format === 'pdf' ? (
+          <div
+            className="flex h-full w-full items-center justify-center overflow-auto p-2"
+            style={{
+              transform: `translate3d(${dragOffsetX}px, 0, 0)`,
+              transition:
+                !isDragging && !reducedMotion
+                  ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)'
+                  : 'none',
+            }}
+          >
+            {pdfPageDataUrls[fixedPageIndex] ? (
+              <img
+                src={pdfPageDataUrls[fixedPageIndex]}
+                alt={`Página ${fixedPageIndex + 1} de ${book.title}`}
+                draggable={false}
+                className="max-h-full max-w-full object-contain"
+                style={{ filter: themeTokens.pdfCanvasFilter }}
+              />
+            ) : (
+              <p className="text-xs tabular-nums" style={{ color: themeTokens.muted }}>
+                Renderizando página {fixedPageIndex + 1}...
+              </p>
+            )}
+          </div>
+        ) : book?.format === 'cbz' ? (
+          <div
+            className="flex h-full w-full items-center justify-center overflow-hidden p-1"
+            style={{
+              transform: `translate3d(${dragOffsetX}px, 0, 0)`,
+              transition:
+                !isDragging && !reducedMotion
+                  ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)'
+                  : 'none',
+            }}
+          >
+            {cbzCurrentUrl ? (
+              <img
+                src={cbzCurrentUrl}
+                alt={`Página ${fixedPageIndex + 1} de ${book.title}`}
+                draggable={false}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <p className="text-xs tabular-nums" style={{ color: themeTokens.muted }}>
+                Carregando página {fixedPageIndex + 1}...
+              </p>
+            )}
+          </div>
+        ) : null}
+      </main>
+
+      {/* Popover de Seleção (Destaque em 3 estilos + Dicionário / Vocabulário) */}
+      {selectionState && (
+        <aside
+          data-testid="reader-selection-popover"
+          className="fixed bottom-12 left-3 right-3 z-40 mx-auto max-w-lg rounded-[12px] border p-3.5 space-y-3"
+          style={{
+            backgroundColor: themeTokens.surface,
+            borderColor: themeTokens.border,
+            color: themeTokens.text,
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="line-clamp-2 text-xs italic" style={{ color: themeTokens.muted }}>
+              “{selectionState.text}”
+            </p>
+            <button
+              type="button"
+              aria-label="Fechar seleção"
+              onClick={() => {
+                setSelectionState(null);
+                setDictState(null);
+              }}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px]"
+              style={{ color: themeTokens.muted }}
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
+
+          {/* Dicionário para seleção de 1 palavra */}
+          {dictState && (
+            <div
+              className="rounded-[6px] border p-2.5 space-y-2"
+              style={{ borderColor: themeTokens.border, backgroundColor: themeTokens.background }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: themeTokens.muted }}>
+                  Dicionário ({dictState.lang.toUpperCase()})
+                  {dictState.result?.fromCache ? ' · Offline' : ''}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Consultar em Português"
+                    onClick={() => handleRetryDictionaryInLang('pt')}
+                    className="min-h-[44px] min-w-[44px] rounded-[6px] border px-2 text-[11px] font-semibold"
+                    style={{
+                      borderColor: dictState.lang === 'pt' ? themeTokens.accent : themeTokens.border,
+                      color: dictState.lang === 'pt' ? themeTokens.accent : themeTokens.muted,
+                    }}
+                  >
+                    PT
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Consultar em Inglês"
+                    onClick={() => handleRetryDictionaryInLang('en')}
+                    className="min-h-[44px] min-w-[44px] rounded-[6px] border px-2 text-[11px] font-semibold"
+                    style={{
+                      borderColor: dictState.lang === 'en' ? themeTokens.accent : themeTokens.border,
+                      color: dictState.lang === 'en' ? themeTokens.accent : themeTokens.muted,
+                    }}
+                  >
+                    EN
+                  </button>
+                </div>
+              </div>
+
+              {dictState.loading ? (
+                <p className="text-xs" style={{ color: themeTokens.muted }}>
+                  Consultando dicionário...
+                </p>
+              ) : dictState.result?.ok ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold">
+                    {dictState.result.word}
+                    {dictState.result.phonetic ? ` · ${dictState.result.phonetic}` : ''}
+                  </p>
+                  <p className="text-xs leading-relaxed">
+                    {dictState.result.definitions[0]?.partOfSpeech
+                      ? `(${dictState.result.definitions[0].partOfSpeech}) `
+                      : ''}
+                    {dictState.result.definitions[0]?.definition}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSaveVocabularyWord}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                    style={{ borderColor: themeTokens.accent, color: themeTokens.accent }}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Salvar palavra no vocabulário</span>
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs" style={{ color: themeTokens.muted }}>
+                  {dictState.result?.error || 'Palavra não encontrada no dicionário.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 3 estilos sólidos de destaque + nota opcional */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              {HIGHLIGHT_STYLE_OPTIONS.map((opt) => {
+                const isSelected = highlightStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-label={`Estilo de destaque ${opt.label}`}
+                    aria-pressed={isSelected}
+                    onClick={() => setHighlightStyle(opt.id)}
+                    className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border text-xs font-semibold"
+                    style={{
+                      backgroundColor: themeTokens.highlights[opt.id],
+                      borderColor: isSelected ? themeTokens.accent : themeTokens.border,
+                      color: themeTokens.text,
+                    }}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={highlightNote}
+                onChange={(e) => setHighlightNote(e.target.value)}
+                placeholder="Adicionar nota opcional..."
+                aria-label="Nota opcional do destaque"
+                className="min-h-[44px] flex-1 rounded-[6px] border px-3 text-xs focus:outline-none"
+                style={{
+                  backgroundColor: themeTokens.background,
+                  borderColor: themeTokens.border,
+                  color: themeTokens.text,
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleSaveHighlight}
+                className="min-h-[44px] shrink-0 rounded-[6px] px-4 text-xs font-semibold"
+                style={{
+                  backgroundColor: themeTokens.accent,
+                  color: themeTokens.background,
+                }}
+              >
+                Destacar
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* HUD Inferior (aparece apenas quando HUD está aberto) */}
+      {hudOpen && !loading && !loadError && (
+        <div
+          data-testid="reader-bottom-hud"
+          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-3 space-y-2"
+          style={{
+            backgroundColor: themeTokens.surface,
+            borderColor: themeTokens.border,
+            color: themeTokens.text,
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Página anterior"
+              onClick={goBackwardPage}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] border"
+              style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+            >
+              <ChevronLeft className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Math.round(progressSnapshot.progressPct)}
+              onChange={(e) => handleScrubProgress(e.target.value)}
+              aria-label="Posição de leitura no livro"
+              className="min-h-[44px] flex-1 cursor-pointer accent-current"
+              style={{ color: themeTokens.accent }}
+            />
+
+            <button
+              type="button"
+              aria-label="Próxima página"
+              onClick={goForwardPage}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] border"
+              style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+            >
+              <ChevronRight className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Rodapé discreto sempre visível em tabular-nums */}
+      <footer
+        data-testid="reader-footer-status"
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 text-[11px] tabular-nums"
+        style={{
+          backgroundColor: themeTokens.background,
+          borderColor: themeTokens.border,
+          color: themeTokens.muted,
+        }}
+      >
+        <span className="truncate">
+          Pág. {progressSnapshot.currentPage} de {progressSnapshot.totalPages} · Faltam{' '}
+          {progressSnapshot.remainingPages} págs · {Math.round(progressSnapshot.progressPct)}%
+        </span>
+        <span className="shrink-0">
+          Cap. {progressSnapshot.timeRemaining.chapterLabel} · Livro{' '}
+          {progressSnapshot.timeRemaining.bookLabel}
+        </span>
+      </footer>
+
+      {/* Folha 1: Aparência, Luz e Tipografia */}
+      <NativeSheet
+        isOpen={activeSheet === 'appearance'}
+        onClose={() => setActiveSheet(null)}
+        title="Aparência e leitura"
+        cancelLabel="Fechar"
+      >
+        <div className="space-y-5">
+          {/* 4 Temas */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted">Tema</p>
+            <NativeSegmentedControl
+              ariaLabel="Tema de leitura"
+              value={prefs.theme}
+              onChange={(val) => updatePrefs({ theme: val })}
+              options={THEME_OPTIONS}
+            />
+          </div>
+
+          {/* Filtro de luz quente (0%..60%) e brilho interno (0%..65%) */}
+          <div className="space-y-3 border-t border-line pt-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="reader-warmth-slider" className="font-medium text-ink">
+                  Luz quente
+                </label>
+                <span className="font-semibold tabular-nums text-muted">{prefs.warmth}%</span>
+              </div>
+              <input
+                id="reader-warmth-slider"
+                type="range"
+                min={0}
+                max={60}
+                step={1}
+                value={prefs.warmth}
+                onChange={(e) => updatePrefs({ warmth: Number(e.target.value) })}
+                className="min-h-[44px] w-full cursor-pointer accent-accent"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="reader-dimmer-slider" className="font-medium text-ink">
+                  Brilho interno (escurecer)
+                </label>
+                <span className="font-semibold tabular-nums text-muted">{prefs.dimmer}%</span>
+              </div>
+              <input
+                id="reader-dimmer-slider"
+                type="range"
+                min={0}
+                max={65}
+                step={1}
+                value={prefs.dimmer}
+                onChange={(e) => updatePrefs({ dimmer: Number(e.target.value) })}
+                className="min-h-[44px] w-full cursor-pointer accent-accent"
+              />
+            </div>
+          </div>
+
+          {/* Modo de navegação */}
+          <div className="space-y-2 border-t border-line pt-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Navegação
+            </p>
+            <NativeSegmentedControl
+              ariaLabel="Modo de navegação"
+              value={prefs.readingMode}
+              onChange={(val) => updatePrefs({ readingMode: val })}
+              options={[
+                { value: 'swipe', label: 'Somente Swipe' },
+                { value: 'scroll', label: 'Rolagem Contínua' },
+              ]}
+            />
+            {book?.format === 'cbz' && (
+              <div className="pt-2 space-y-1.5">
+                <p className="text-xs font-medium text-muted">Direção Mangá / HQ</p>
+                <NativeSegmentedControl
+                  ariaLabel="Direção de leitura do CBZ"
+                  value={prefs.mangaDirection}
+                  onChange={(val) => updatePrefs({ mangaDirection: val })}
+                  options={[
+                    { value: 'rtl', label: 'Mangá (Dir → Esq)' },
+                    { value: 'ltr', label: 'HQ (Esq → Dir)' },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Tipografia (EPUB; desabilitada com rótulo claro em PDF/CBZ) */}
+          <div className="space-y-3 border-t border-line pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Tipografia
+              </p>
+              {isFixedLayout && (
+                <span className="text-[11px] text-subtle">
+                  {book?.format === 'pdf'
+                    ? 'Não se aplica a PDF (layout fixo)'
+                    : 'Não se aplica a imagens CBZ'}
+                </span>
+              )}
+            </div>
+
+            <div className={isFixedLayout ? 'pointer-events-none opacity-45 space-y-3' : 'space-y-3'}>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isFixedLayout || currentFontIdx <= 0}
+                  aria-label="Diminuir tamanho da fonte"
+                  onClick={() =>
+                    updatePrefs({
+                      fontSize: READER_FONT_SIZE_STEPS[Math.max(0, currentFontIdx - 1)],
+                    })
+                  }
+                  className="min-h-[44px] min-w-[44px] rounded-[6px] border border-line bg-app px-3 text-sm font-semibold text-ink disabled:opacity-40"
+                >
+                  A-
+                </button>
+                <span className="flex-1 text-center text-xs font-semibold tabular-nums text-ink">
+                  {prefs.fontSize} px
+                </span>
+                <button
+                  type="button"
+                  disabled={
+                    isFixedLayout || currentFontIdx >= READER_FONT_SIZE_STEPS.length - 1
+                  }
+                  aria-label="Aumentar tamanho da fonte"
+                  onClick={() =>
+                    updatePrefs({
+                      fontSize:
+                        READER_FONT_SIZE_STEPS[
+                          Math.min(READER_FONT_SIZE_STEPS.length - 1, currentFontIdx + 1)
+                        ],
+                    })
+                  }
+                  className="min-h-[44px] min-w-[44px] rounded-[6px] border border-line bg-app px-3 text-sm font-semibold text-ink disabled:opacity-40"
+                >
+                  A+
+                </button>
+                <button
+                  type="button"
+                  disabled={isFixedLayout}
+                  onClick={() => {
+                    const ideal = computeIdealFontSizeForWidth({
+                      viewportWidthPx: stageSize.width,
+                      marginPreset: prefs.marginPreset,
+                      fontFamily: prefs.fontFamily,
+                    });
+                    updatePrefs({ fontSize: ideal.fontSize });
+                    showToast({
+                      message: `Ajustado para ${ideal.fontSize} px (~${Math.round(ideal.estimatedWordsPerLine)} palavras/linha).`,
+                      type: 'info',
+                    });
+                  }}
+                  className="min-h-[44px] rounded-[6px] border border-line bg-app px-2.5 text-[11px] font-semibold text-ink"
+                >
+                  8–12 palavras
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Entrelinha</p>
+                <NativeSegmentedControl
+                  ariaLabel="Entrelinha"
+                  value={String(prefs.lineHeight)}
+                  onChange={(val) => updatePrefs({ lineHeight: Number(val) })}
+                  options={READER_LINE_HEIGHTS.map((lh) => ({
+                    value: String(lh),
+                    label: lh.toFixed(1),
+                  }))}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Margem lateral</p>
+                <NativeSegmentedControl
+                  ariaLabel="Margem lateral"
+                  value={prefs.marginPreset}
+                  onChange={(val) => updatePrefs({ marginPreset: val })}
+                  options={READER_MARGIN_PRESETS.map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                  }))}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Família tipográfica</p>
+                <NativeSegmentedControl
+                  ariaLabel="Família de fonte"
+                  value={prefs.fontFamily}
+                  onChange={(val) => updatePrefs({ fontFamily: val })}
+                  options={READER_FONT_FAMILIES.map((f) => ({
+                    value: f.id,
+                    label: f.label,
+                  }))}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </NativeSheet>
+
+      {/* Folha 2: Sumário (TOC) */}
+      <NativeSheet
+        isOpen={activeSheet === 'toc'}
+        onClose={() => setActiveSheet(null)}
+        title="Sumário"
+        cancelLabel="Fechar"
+      >
+        {toc.length === 0 ? (
+          <p className="py-4 text-xs text-muted">Este livro não possui sumário embutido.</p>
+        ) : (
+          <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
+            {toc.map((entry) => {
+              const isActive =
+                book?.format === 'epub'
+                  ? entry.chapterIndex === currentChapterIndex
+                  : entry.pageIndex === fixedPageIndex;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    if (book?.format === 'epub') {
+                      setChapterPageIndex(0);
+                      loadEpubChapter(entry.chapterIndex, 0);
+                    } else if (entry.pageIndex !== undefined) {
+                      setFixedPageIndex(entry.pageIndex);
+                    }
+                    setActiveSheet(null);
+                    setHudOpen(false);
+                  }}
+                  className={`flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs ${
+                    isActive ? 'font-semibold text-accent' : 'text-ink hover:bg-app'
+                  }`}
+                >
+                  <span className="truncate">{entry.label}</span>
+                  {entry.pageIndex !== undefined && (
+                    <span className="shrink-0 tabular-nums text-[11px] text-subtle">
+                      Pág. {entry.pageIndex + 1}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </NativeSheet>
+
+      {/* Folha 3: Busca dentro do livro (EPUB e PDF) */}
+      <NativeSheet
+        isOpen={activeSheet === 'search' && book?.format !== 'cbz'}
+        onClose={() => setActiveSheet(null)}
+        title="Buscar no livro"
+        cancelLabel="Fechar"
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
+              strokeWidth={1.5}
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Digite pelo menos 2 letras..."
+              aria-label="Termo de busca no livro"
+              className="min-h-[44px] w-full rounded-[6px] border border-line bg-app pl-9 pr-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+          </div>
+
+          {searching ? (
+            <p className="py-3 text-xs text-muted">Buscando nos capítulos...</p>
+          ) : searchQuery.trim().length < 2 ? (
+            <p className="py-3 text-xs text-muted">
+              A busca indexa os capítulos sob demanda e leva você direto ao trecho escolhido.
+            </p>
+          ) : searchResults.length === 0 ? (
+            <p className="py-3 text-xs text-muted">
+              Nenhuma ocorrência encontrada para “{searchQuery.trim()}”.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-[11px] tabular-nums text-subtle">
+                {searchResults.length} resultado(s)
+              </p>
+              <div className="max-h-80 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
+                {searchResults.map((hit) => (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    onClick={() => {
+                      hapticTap();
+                      if (book?.format === 'epub') {
+                        loadEpubChapter(hit.chapterIndex, hit.charOffset || 0);
+                      } else if (hit.pageIndex !== undefined) {
+                        setFixedPageIndex(hit.pageIndex);
+                      }
+                      setActiveSheet(null);
+                      setHudOpen(false);
+                    }}
+                    className="block min-h-[52px] w-full space-y-1 px-3.5 py-2.5 text-left hover:bg-app"
+                  >
+                    <p className="text-[11px] font-semibold text-accent">{hit.chapterTitle}</p>
+                    <p className="text-xs leading-relaxed text-ink">{hit.snippet}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </NativeSheet>
+
+      {/* Folha 4: Destaques, Marcadores e Vocabulário */}
+      <NativeSheet
+        isOpen={activeSheet === 'notes'}
+        onClose={() => setActiveSheet(null)}
+        title="Anotações do livro"
+        cancelLabel="Fechar"
+      >
+        <div className="space-y-4">
+          <NativeSegmentedControl
+            ariaLabel="Seções de anotações"
+            value={notesTab}
+            onChange={setNotesTab}
+            options={[
+              { value: 'highlights', label: `Destaques (${book?.highlights?.length || 0})` },
+              { value: 'bookmarks', label: `Marcadores (${book?.bookmarks?.length || 0})` },
+              { value: 'vocabulary', label: `Vocabulário (${book?.vocabulary?.length || 0})` },
+            ]}
+          />
+
+          {notesTab === 'highlights' && (
+            <div className="space-y-3">
+              {book?.format === 'pdf' && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={pdfQuickNoteText}
+                    onChange={(e) => setPdfQuickNoteText(e.target.value)}
+                    placeholder={`Nota rápida na página ${progressSnapshot.currentPage}...`}
+                    aria-label="Adicionar nota rápida nesta página"
+                    className="min-h-[44px] flex-1 rounded-[6px] border border-line bg-app px-3 text-xs text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSavePdfQuickNote}
+                    className="min-h-[44px] rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink"
+                  >
+                    Salvar
+                  </button>
+                </div>
+              )}
+
+              {(book?.highlights?.length || 0) > 0 && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleExportBookHighlights('copy')}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Copiar para ficha</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportBookHighlights('download')}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                  >
+                    <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Exportar .md</span>
+                  </button>
+                </div>
+              )}
+
+              {!book?.highlights || book.highlights.length === 0 ? (
+                <p className="py-3 text-xs text-muted">
+                  Selecione qualquer trecho durante a leitura para destacar e anotar.
+                </p>
+              ) : (
+                <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
+                  {book.highlights.map((hl) => (
+                    <article key={hl.id} className="space-y-1 p-3">
+                      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-subtle">
+                        <span>
+                          {hl.location
+                            ? `Pos. ${hl.location}`
+                            : hl.page
+                              ? `Pág. ${hl.page}`
+                              : 'Destaque'}
+                          {hl.source === 'kindle' ? ' · Kindle' : ''}
+                        </span>
+                      </div>
+                      {hl.text && (
+                        <blockquote className="border-l-2 border-accent pl-2.5 text-xs leading-relaxed text-ink">
+                          {hl.text}
+                        </blockquote>
+                      )}
+                      {hl.note && <p className="text-xs text-muted">{hl.note}</p>}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {notesTab === 'bookmarks' && (
+            <div className="space-y-2">
+              {!book?.bookmarks || book.bookmarks.length === 0 ? (
+                <p className="py-3 text-xs text-muted">
+                  Nenhum marcador salvo ainda. Toque no ícone de marcador no topo para salvar sua
+                  página atual.
+                </p>
+              ) : (
+                <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
+                  {book.bookmarks.map((bm) => (
+                    <div key={bm.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (book.format === 'epub' && bm.locator?.chapterIndex !== undefined) {
+                            loadEpubChapter(bm.locator.chapterIndex, bm.locator.charOffset || 0);
+                          } else if (bm.locator?.pageIndex !== undefined) {
+                            setFixedPageIndex(bm.locator.pageIndex);
+                          }
+                          setActiveSheet(null);
+                          setHudOpen(false);
+                        }}
+                        className="min-h-[44px] flex-1 text-left text-xs font-medium text-ink hover:text-accent"
+                      >
+                        {bm.label || `Página ${bm.page || 1}`}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Remover marcador"
+                        onClick={async () => {
+                          const next = (book.bookmarks || []).filter((x) => x.id !== bm.id);
+                          await updateBookFileMetadata(book.id, { bookmarks: next });
+                          setBook((prev) => (prev ? { ...prev, bookmarks: next } : prev));
+                        }}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] text-muted hover:text-ink"
+                      >
+                        <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {notesTab === 'vocabulary' && (
+            <div className="space-y-2">
+              {!book?.vocabulary || book.vocabulary.length === 0 ? (
+                <p className="py-3 text-xs text-muted">
+                  Selecione uma palavra durante a leitura para abrir o dicionário e salvar no seu
+                  vocabulário.
+                </p>
+              ) : (
+                <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
+                  {book.vocabulary.map((entry) => (
+                    <article key={entry.id || entry.word} className="space-y-1 p-3">
+                      <p className="text-xs font-semibold text-ink">{entry.word}</p>
+                      <p className="text-xs leading-relaxed text-muted">{entry.definition}</p>
+                      {entry.context && (
+                        <p className="text-[11px] italic text-subtle">“{entry.context}”</p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </NativeSheet>
+    </div>
+  );
+}

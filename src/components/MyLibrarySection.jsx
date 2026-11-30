@@ -13,7 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferDomainFromWork } from '../config/domainConfig.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics.js';
@@ -42,6 +42,10 @@ import {
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
+
+const EinkReaderModal = lazy(() =>
+  import('./EinkReaderModal.jsx').then((m) => ({ default: m.EinkReaderModal }))
+);
 
 const FORMAT_LABELS = Object.freeze({
   epub: 'EPUB',
@@ -92,8 +96,9 @@ export function MyLibrarySection({
   const [relinkTargetId, setRelinkTargetId] = useState(null);
   const [relinkingId, setRelinkingId] = useState(null);
 
-  // Folha de detalhes do livro
+  // Folha de detalhes do livro e Leitor Kindle/OLED (5B)
   const [selectedBookId, setSelectedBookId] = useState(null);
+  const [readingBookId, setReadingBookId] = useState(null);
   const [linkSearchQuery, setLinkSearchQuery] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busyDetailAction, setBusyDetailAction] = useState(false);
@@ -936,8 +941,8 @@ export function MyLibrarySection({
                   </div>
                 </button>
 
-                {/* Estado de arquivo ausente neste aparelho (após restaurar backup) */}
-                {isMissingFile && (
+                {/* Ação de leitura ou religação de arquivo ausente */}
+                {isMissingFile ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                     <span className="text-[11px] font-medium text-muted">
                       Arquivo não está neste aparelho
@@ -952,6 +957,22 @@ export function MyLibrarySection({
                       <span>
                         {relinkingId === book.id ? 'Religando...' : 'Reimportar arquivo'}
                       </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
+                    <button
+                      type="button"
+                      data-testid={`library-read-btn-${book.id}`}
+                      onClick={() => {
+                        hapticTap();
+                        setSelectedBookId(null);
+                        setReadingBookId(book.id);
+                      }}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                    >
+                      <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+                      <span>Ler</span>
                     </button>
                   </div>
                 )}
@@ -1014,6 +1035,22 @@ export function MyLibrarySection({
                 </p>
               </div>
             </div>
+
+            {selectedBook.hasLocalFile !== false && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = selectedBook.id;
+                  hapticTap();
+                  setSelectedBookId(null);
+                  setReadingBookId(targetId);
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
+              >
+                <BookOpen className="h-4 w-4" strokeWidth={1.6} />
+                <span>Ler agora</span>
+              </button>
+            )}
 
             {selectedBook.hasLocalFile === false && (
               <div className="rounded-[12px] border border-line bg-card p-3.5 space-y-2.5">
@@ -1323,6 +1360,29 @@ export function MyLibrarySection({
           </div>
         </div>
       </NativeSheet>
+
+      {/* Leitor estilo Kindle / OLED (5B — carregado sob demanda via import()) */}
+      <Suspense fallback={null}>
+        {readingBookId && (
+          <EinkReaderModal
+            bookId={readingBookId}
+            catalogWork={
+              (() => {
+                const readingBook = books.find((b) => b.id === readingBookId);
+                return readingBook?.workId
+                  ? catalogWorkById.get(String(readingBook.workId)) || null
+                  : null;
+              })()
+            }
+            onClose={() => {
+              setReadingBookId(null);
+              loadLibrary();
+            }}
+            onSyncLinkedWork={onUpdateItem}
+            onBookUpdated={loadLibrary}
+          />
+        )}
+      </Suspense>
     </section>
   );
 }

@@ -87,7 +87,7 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/version\.json$/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
-        globIgnores: ['**/version.json'],
+        globIgnores: ['**/version.json', '**/opendyslexic-*.woff2'],
         runtimeCaching: [
           {
             urlPattern: PWA_EXTERNAL_COVER_URL_PATTERN,
