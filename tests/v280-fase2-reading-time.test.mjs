@@ -452,8 +452,8 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
     assert.equal(loaded.includeLegacyReadingHistory, false);
   });
 
-  it('7. Backup v2 preserva activeMs, wordsRead, posições e datas sem subir RELATIONAL_DB_VERSION', () => {
-    assert.equal(RELATIONAL_DB_VERSION, 5);
+  it('7. Backup v2 preserva activeMs, wordsRead, posições e datas (IndexedDB aditivo v6 após Fase 4)', () => {
+    assert.equal(RELATIONAL_DB_VERSION, 6);
 
     const db = buildCodiceDatabase({
       items: [

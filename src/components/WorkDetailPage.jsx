@@ -178,6 +178,7 @@ export function WorkDetailPage({
   onToggleCollection,
   onCreateCollection,
   onRemoveItem,
+  onOpenJournal = null,
   onOpenGeminiSettings,
 }) {
   ensureWorkDetailSectionsRegistered();
@@ -1198,6 +1199,19 @@ export function WorkDetailPage({
       icon: Share2,
       onSelect: () => openShareCardModal(),
     },
+    ...(typeof onOpenJournal === 'function'
+      ? [
+          {
+            id: 'ctx-publish-work',
+            label: 'Publicar sobre esta obra',
+            icon: Edit3,
+            onSelect: () => {
+              onClose?.();
+              onOpenJournal(item.id);
+            },
+          },
+        ]
+      : []),
     {
       id: 'ctx-export',
       label: 'Exportar ficha (.md)',

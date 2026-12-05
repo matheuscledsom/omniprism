@@ -13,6 +13,8 @@ import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
 import { applyCanonicalIdsToWork } from '../lib/idBridge.js';
 import { classifyLegacyRatingSource, normalizeViewerFocusList } from '../lib/migrations.js';
+import { normalizeProfilePins } from '../lib/profilePinsMeta.js';
+import { sanitizePostForMetadataOnly } from '../lib/profilePostMeta.js';
 import { createEmptyExternalRatings, normalizeExternalRatings } from '../lib/ratings.js';
 import { safeSetLocalStorageJson } from '../lib/storagePersistence.js';
 import {
@@ -153,6 +155,9 @@ function buildDefaultUserProfile(profileData) {
       typeof (profileData?.activeTitleBadge ?? profileData?.active_title_badge) === 'string'
         ? profileData.activeTitleBadge ?? profileData.active_title_badge
         : '',
+    profilePins: normalizeProfilePins(
+      profileData?.profilePins ?? profileData?.profile_pins
+    ),
     onboardingCompleted:
       profileData?.onboardingCompleted !== undefined
         ? Boolean(profileData.onboardingCompleted)
@@ -706,21 +711,15 @@ export function buildCodiceDatabase({
     .filter((post) => post && typeof post === 'object')
     .map((post, pIdx) => {
       const createdAt = post.createdAt || fallbackNow;
-      return {
+      const sanitized = sanitizePostForMetadataOnly({
+        ...post,
         id: String(post.id || deterministicUuid(`post:${pIdx}:${post.title || ''}`)),
-        workId: post.workId ?? post.itemId ?? null,
-        itemTitle: String(post.itemTitle || ''),
-        itemSnapshot: post.itemSnapshot || null,
-        progressMarker: String(post.progressMarker || ''),
-        title: String(post.title || ''),
-        caption: String(post.caption || ''),
-        media: Array.isArray(post.media) ? post.media : [],
-        comments: Array.isArray(post.comments) ? post.comments : [],
-        visibility: post.visibility || 'inherit',
         createdAt,
         updatedAt: post.updatedAt || createdAt,
-      };
-    });
+      });
+      return sanitized;
+    })
+    .filter(Boolean);
 
   return {
     schemaVersion: CODICE_SCHEMA_VERSION,
@@ -966,10 +965,9 @@ export function hydrateAppSnapshotFromDatabase(db) {
     });
   });
 
-  const posts = journal_entries.map((entry) => ({
-    ...entry,
-    itemId: entry.workId || null,
-  }));
+  const posts = journal_entries
+    .map((entry) => sanitizePostForMetadataOnly(entry))
+    .filter(Boolean);
 
   return {
     items,

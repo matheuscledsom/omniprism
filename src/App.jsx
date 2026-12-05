@@ -318,7 +318,9 @@ export function App() {
   const [journalComposer, setJournalComposer] = useState({
     open: false,
     itemId: null,
+    editingPost: null,
   });
+  const [postsReadyForMirror, setPostsReadyForMirror] = useState(false);
   const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
   const [backupReminderTick, setBackupReminderTick] = useState(0);
 
@@ -530,6 +532,8 @@ export function App() {
     posts,
     updateProfile,
     addPost,
+    updatePost,
+    replacePosts,
     deletePost,
     addPostComment,
     deletePostComment,
@@ -1702,13 +1706,75 @@ export function App() {
   };
 
   const handleOpenJournalComposer = (itemId = null) => {
-    setJournalComposer({ open: true, itemId });
+    setJournalComposer({ open: true, itemId, editingPost: null });
   };
 
-  const handlePublishPost = (postData) => {
-    addPost(postData);
-    setActiveTab('profile');
-    showToast({ message: 'Registro salvo no Diário de Sessões', type: 'success' });
+  const handleOpenEditPost = (post) => {
+    if (!post?.id) return;
+    setJournalComposer({
+      open: true,
+      itemId: post.workId ?? post.itemId ?? null,
+      editingPost: post,
+    });
+  };
+
+  const handlePublishPost = async (postData, { isEdit = false } = {}) => {
+    try {
+      const postsMod = await import('./services/profilePostsStorage.js');
+      if (isEdit && postData?.id) {
+        const updated = await postsMod.updateProfilePost(postData.id, postData);
+        updatePost(updated.id, updated);
+        showToast({ message: 'Publicação atualizada', type: 'success' });
+        return { ok: true, post: updated };
+      }
+      const created = await postsMod.createProfilePost(postData);
+      addPost(created);
+      setActiveTab('profile');
+      showToast({ message: 'Publicação salva no Perfil', type: 'success' });
+      return { ok: true, post: created };
+    } catch (err) {
+      const msg =
+        err?.message || 'Não foi possível salvar a publicação no aparelho.';
+      showToast({ message: msg, type: 'error' });
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleDeleteProfilePost = async (postId) => {
+    if (!postId) return;
+    try {
+      const postsMod = await import('./services/profilePostsStorage.js');
+      await postsMod.deleteProfilePost(postId);
+      deletePost(postId);
+      showToast({ message: 'Publicação excluída', type: 'info' });
+    } catch (err) {
+      showToast({
+        message: err?.message || 'Não foi possível excluir a publicação.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleAddProfilePostComment = async (postId, text) => {
+    addPostComment(postId, text);
+    try {
+      const postsMod = await import('./services/profilePostsStorage.js');
+      const updated = await postsMod.addProfilePostComment(postId, text);
+      if (updated) updatePost(updated.id, updated);
+    } catch {
+      // Estado em memória já refletido
+    }
+  };
+
+  const handleDeleteProfilePostComment = async (postId, commentId) => {
+    deletePostComment(postId, commentId);
+    try {
+      const postsMod = await import('./services/profilePostsStorage.js');
+      const updated = await postsMod.deleteProfilePostComment(postId, commentId);
+      if (updated) updatePost(updated.id, updated);
+    } catch {
+      // Estado em memória já refletido
+    }
   };
 
   const handleExportBackup = async () => {
@@ -1732,7 +1798,16 @@ export function App() {
   const handleImportBackup = async (file) => {
     const result = await importBackup(file);
     if (result.ok) {
-      restoreSocialBackup({ profile: result.profile, posts: result.posts });
+      let hydratedPosts = result.posts || [];
+      if (Array.isArray(hydratedPosts) && hydratedPosts.length > 0) {
+        try {
+          const postsMod = await import('./services/profilePostsStorage.js');
+          hydratedPosts = await postsMod.hydratePostsFromBackupMetadata(hydratedPosts);
+        } catch {
+          // Mantém metadados do backup em memória
+        }
+      }
+      restoreSocialBackup({ profile: result.profile, posts: hydratedPosts });
       restoreStreakBackup(result.streak);
       const orphanCount = result.integrity?.orphanCount || 0;
       showToast({
@@ -1815,9 +1890,18 @@ export function App() {
         readingSessions: nextWs.readingSessions || [],
         collections: nextWs.collections || [],
       });
+      let restoredPosts = nextWs.posts || [];
+      if (Array.isArray(restoredPosts) && restoredPosts.length > 0) {
+        try {
+          const postsMod = await import('./services/profilePostsStorage.js');
+          restoredPosts = await postsMod.hydratePostsFromBackupMetadata(restoredPosts);
+        } catch {
+          // Mantém metadados do snapshot restaurado
+        }
+      }
       restoreSocialBackup({
         profile: nextWs.profile,
-        posts: nextWs.posts || [],
+        posts: restoredPosts,
       });
       restoreStreakBackup(
         nextWs.streak || { count: 0, lastDate: null, history: [] }
@@ -1915,8 +1999,47 @@ export function App() {
 
   const mirrorRecoveryDoneRef = useRef(false);
 
+  // Migração idempotente e verificada dos posts antigos (Base64 -> Blob no IndexedDB `profile_posts`)
   useEffect(() => {
     if (migrationState.locked) return undefined;
+    let cancelled = false;
+
+    import('./services/profilePostsStorage.js')
+      .then(async (postsMod) => {
+        const migrationRes = await postsMod.migrateLegacyPostsToIndexedDb();
+        if (cancelled) return;
+        if (!migrationRes?.ok) {
+          showToast({
+            message:
+              migrationRes?.error ||
+              'Falha ao migrar publicações antigas. Os registros originais foram preservados.',
+            type: 'error',
+          });
+          return;
+        }
+        const storedPosts = await postsMod.listProfilePosts();
+        if (cancelled) return;
+        replacePosts(storedPosts);
+        setPostsReadyForMirror(true);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast({
+            message:
+              err?.message ||
+              'Erro ao carregar publicações locais do IndexedDB.',
+            type: 'error',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [migrationState.locked, replacePosts, showToast]);
+
+  useEffect(() => {
+    if (migrationState.locked || !postsReadyForMirror) return undefined;
     let cancelled = false;
 
     const syncLocalMirrors = async () => {
@@ -1971,7 +2094,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [migrationState.locked, items, profile, posts, streakData, readingSessions, collections]);
+  }, [migrationState.locked, postsReadyForMirror, items, profile, posts, streakData, readingSessions, collections]);
 
   useEffect(() => {
     requestPersistentStorage().catch(() => {});
@@ -2327,10 +2450,11 @@ export function App() {
   );
 
   const handleRecommendWorkToFeed = useCallback(
-    (work, noteText = '') => {
+    async (work, noteText = '') => {
       if (!work?.title) return;
       const creator = work.director || work.studio || work.author || '';
-      addPost({
+      const payload = {
+        workId: work.id || null,
         itemId: work.id || null,
         itemTitle: work.title,
         itemSnapshot: {
@@ -2344,11 +2468,21 @@ export function App() {
           noteText ||
           `Recomendo assistir "${work.title}"${creator ? ` (${creator})` : ''}.`,
         visibility: 'private',
-      });
-      showToast({
-        message: `"${work.title}" registrada no Diário`,
-        type: 'success',
-      });
+      };
+      try {
+        const postsMod = await import('./services/profilePostsStorage.js');
+        const created = await postsMod.createProfilePost(payload);
+        addPost(created);
+        showToast({
+          message: `"${work.title}" publicada no Perfil`,
+          type: 'success',
+        });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Não foi possível publicar a indicação.',
+          type: 'error',
+        });
+      }
     },
     [addPost, showToast]
   );
@@ -2858,9 +2992,10 @@ export function App() {
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onOpenDedicatedLibrary={() => handleChangeTabWithHistory('library')}
                   onOpenJournalComposer={handleOpenJournalComposer}
-                  onDeletePost={deletePost}
-                  onAddPostComment={addPostComment}
-                  onDeletePostComment={deletePostComment}
+                  onEditPost={handleOpenEditPost}
+                  onDeletePost={handleDeleteProfilePost}
+                  onAddPostComment={handleAddProfilePostComment}
+                  onDeletePostComment={handleDeleteProfilePostComment}
                   onExportBackup={handleExportBackup}
                   onExportCsv={handleExportCsv}
                   onExportBibtex={handleExportMarkdown}
@@ -2995,9 +3130,12 @@ export function App() {
           {journalComposer.open && (
             <JournalComposerModal
               isOpen={journalComposer.open}
-              onClose={() => setJournalComposer({ open: false, itemId: null })}
+              onClose={() =>
+                setJournalComposer({ open: false, itemId: null, editingPost: null })
+              }
               items={items}
               initialItemId={journalComposer.itemId}
+              editingPost={journalComposer.editingPost}
               onPublish={handlePublishPost}
             />
           )}

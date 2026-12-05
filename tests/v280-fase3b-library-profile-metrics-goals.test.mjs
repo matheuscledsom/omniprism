@@ -206,55 +206,74 @@ describe('OMNIPRISM v2.8.0 — Fase 3B: Biblioteca com Gavetas, Alias Único, Pe
     assert.equal(sheetHtml.includes('Importar CSV'), false);
   });
 
-  it('3. Perfil enxuto: 1 linha de Biblioteca, sem 4 cards de mundos nem histograma, Conquistas unificada, Top 4 intacto e Registrar Nota sem rolagem', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(profileScreenMod.ProfileScreen, {
-        items: [
-          {
-            id: 'w1',
-            domain: 'cinema',
-            title: 'Stalker',
-            status: 'completed',
-            rating: 96,
-            ratingSource: 'manual',
-            favoriteRank: 1,
-            lifeWork: true,
-          },
-        ],
-        profile: {
-          displayName: 'Leitor Teste',
-          handle: '@leitor',
+  it('3. Perfil enxuto em abas por ícone: Publicar no topo, Biblioteca + Top 4 em Coleção, Conquistas unificada em Conquistas, sem 4 cards de mundos nem histograma', () => {
+    const baseProps = {
+      items: [
+        {
+          id: 'w1',
+          domain: 'cinema',
+          title: 'Stalker',
+          status: 'completed',
+          rating: 96,
+          ratingSource: 'manual',
+          favoriteRank: 1,
+          lifeWork: true,
         },
-        posts: [],
-        storedReaderBooksCount: 3,
-        onOpenDedicatedLibrary: () => {},
-        onOpenJournalComposer: () => {},
+      ],
+      profile: {
+        displayName: 'Leitor Teste',
+        handle: '@leitor',
+      },
+      posts: [],
+      storedReaderBooksCount: 3,
+      onOpenDedicatedLibrary: () => {},
+      onOpenJournalComposer: () => {},
+    };
+
+    // Aba padrão: Publicações (botão Publicar no topo sem rolagem)
+    const postsTabHtml = renderToStaticMarkup(
+      React.createElement(profileScreenMod.ProfileScreen, {
+        ...baseProps,
+        initialTab: 'posts',
       })
     );
+    assert.match(postsTabHtml, /data-testid="profile-quick-post-btn"/);
+    assert.match(postsTabHtml, /Publicar/);
+    assert.match(postsTabHtml, /data-testid="profile-posts-tab-panel"/);
+    assert.equal(postsTabHtml.includes('data-testid="collector-top4-showcase"'), false);
+    assert.equal(postsTabHtml.includes('data-testid="four-worlds-progress-panel"'), false);
+    assert.equal(postsTabHtml.includes('Histograma de Notas (0–100)'), false);
 
-    // 1 linha compacta da Biblioteca -> Abrir (sem bloco expandido)
-    assert.match(html, /data-testid="profile-library-summary-row"/);
-    assert.match(html, /Minha Biblioteca/);
-    assert.match(html, /3 livros · 0% lidos/);
-    assert.match(html, /Abrir/);
+    // Aba Coleção: 1 linha compacta da Biblioteca -> Abrir + Vitrine Top 4 preservada intacta
+    const collectionTabHtml = renderToStaticMarkup(
+      React.createElement(profileScreenMod.ProfileScreen, {
+        ...baseProps,
+        initialTab: 'collection',
+      })
+    );
+    assert.match(collectionTabHtml, /data-testid="profile-library-summary-row"/);
+    assert.match(collectionTabHtml, /Minha Biblioteca/);
+    assert.match(collectionTabHtml, /3 livros · 0% lidos/);
+    assert.match(collectionTabHtml, /Abrir/);
+    assert.match(collectionTabHtml, /data-testid="collector-top4-showcase"/);
+    assert.equal(collectionTabHtml.includes('data-testid="profile-achievements-section"'), false);
 
-    // 4 cards de mundos e histograma removidos do Perfil
-    assert.equal(html.includes('data-testid="four-worlds-progress-panel"'), false);
-    assert.equal(html.includes('Histograma de Notas (0–100)'), false);
-
-    // Vitrine Top 4 preservada intacta
-    assert.match(html, /data-testid="collector-top4-showcase"/);
-
-    // Conquistas unificando Marcos e Insígnias em NativeGroupedList
-    assert.match(html, /data-testid="profile-achievements-section"/);
-    assert.match(html, /Conquistas/);
-    assert.match(html, /data-testid="collector-milestones-shelf"/);
-    assert.match(html, /Insígnias &amp; Passaporte/);
-
-    // Botão de postar acessível no topo do Perfil (antes da Vitrine Top 4 / sem rolagem)
-    const postBtnIdx = html.indexOf('data-testid="profile-quick-post-btn"');
-    const top4Idx = html.indexOf('data-testid="collector-top4-showcase"');
+    // Botão Publicar permanece no topo (antes da Vitrine Top 4 / sem rolagem)
+    const postBtnIdx = collectionTabHtml.indexOf('data-testid="profile-quick-post-btn"');
+    const top4Idx = collectionTabHtml.indexOf('data-testid="collector-top4-showcase"');
     assert.ok(postBtnIdx > 0 && postBtnIdx < top4Idx);
+
+    // Aba Conquistas: Marcos + Insígnias unificados em NativeGroupedList
+    const achievementsTabHtml = renderToStaticMarkup(
+      React.createElement(profileScreenMod.ProfileScreen, {
+        ...baseProps,
+        initialTab: 'achievements',
+      })
+    );
+    assert.match(achievementsTabHtml, /data-testid="profile-achievements-section"/);
+    assert.match(achievementsTabHtml, /Conquistas/);
+    assert.match(achievementsTabHtml, /data-testid="collector-milestones-shelf"/);
+    assert.match(achievementsTabHtml, /Insígnias &amp; Passaporte/);
   });
 
   it('4. Métricas enxutas: 1 botão Compartilhar, seletor de mundo/período, KPIs e 5 seções recolhidas por padrão em NativeGroupedList', () => {

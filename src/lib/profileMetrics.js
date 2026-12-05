@@ -237,6 +237,97 @@ export function computeProfileMetrics(items = []) {
   };
 }
 
+export function formatPtBrDecimal(value, digits = 1) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '—';
+  return new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(num);
+}
+
+/**
+ * Contagens discretas do cabeçalho do Perfil (Obras · Publicações · Média em pt-BR).
+ */
+export function computeProfileHeaderStats(items = [], posts = []) {
+  const metrics = computeProfileMetrics(items);
+  const averageStars =
+    metrics.averageRating !== null
+      ? Math.round((metrics.averageRating / 20) * 10) / 10
+      : null;
+  return {
+    worksCount: metrics.totalWorks,
+    completedCount: metrics.completedWorks,
+    postsCount: Array.isArray(posts) ? posts.length : 0,
+    ratedWorksCount: metrics.ratedWorksCount,
+    averageRating: metrics.averageRating,
+    averageStars,
+    averageLabel: averageStars !== null ? formatPtBrDecimal(averageStars, 1) : '—',
+  };
+}
+
+/**
+ * Ranking determinístico do Top N de obras por nota dentro de um mundo (Métricas, Wrapped e Pins).
+ * Critérios de ordenação (todos determinísticos em caso de empate):
+ * 1) Nota confirmada decrescente (`resolveGameRating11` em Games; `rating` 0..100 nos demais)
+ * 2) Obra da Vida (`lifeWork`)
+ * 3) Posição em Favoritos (`favoriteRank` 1..4, menor vence)
+ * 4) Data mais recente (`completedDate || updatedAt || createdAt`)
+ * 5) Título alfabético (pt-BR)
+ * 6) `id` lexicográfico
+ */
+export function computeDomainTopRatedWorks(items = [], domainId = 'cinema', limit = 5) {
+  const cleanDomain = normalizeDomainId(domainId);
+  const safeLimit = Math.max(1, Math.round(Number(limit) || 5));
+
+  const candidates = (Array.isArray(items) ? items : []).filter((work) => {
+    if (!work || work.inBacklog === false) return false;
+    if (inferDomainFromWork(work) !== cleanDomain) return false;
+    if (cleanDomain === 'games') {
+      const g11 = resolveGameRating11(work);
+      return g11 !== null && g11 > 0;
+    }
+    return isConfirmedUserRating(work) && Number(work.rating) > 0;
+  });
+
+  const getScore = (w) =>
+    cleanDomain === 'games' ? resolveGameRating11(w) || 0 : Number(w.rating) || 0;
+
+  const getFavRank = (w) => {
+    const r = Number(w?.favoriteRank);
+    return Number.isInteger(r) && r >= 1 && r <= 4 ? r : 99;
+  };
+
+  const getTimestamp = (w) =>
+    Date.parse(w?.completedDate || w?.updatedAt || w?.createdAt || '') || 0;
+
+  return [...candidates]
+    .sort((a, b) => {
+      const scoreDiff = getScore(b) - getScore(a);
+      if (scoreDiff !== 0) return scoreDiff;
+
+      const lifeDiff =
+        (resolveLifeWorkFlag(b) ? 1 : 0) - (resolveLifeWorkFlag(a) ? 1 : 0);
+      if (lifeDiff !== 0) return lifeDiff;
+
+      const favDiff = getFavRank(a) - getFavRank(b);
+      if (favDiff !== 0) return favDiff;
+
+      const timeDiff = getTimestamp(b) - getTimestamp(a);
+      if (timeDiff !== 0) return timeDiff;
+
+      const titleDiff = String(a?.title || '').localeCompare(
+        String(b?.title || ''),
+        'pt-BR',
+        { sensitivity: 'base' }
+      );
+      if (titleDiff !== 0) return titleDiff;
+
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    })
+    .slice(0, safeLimit);
+}
+
 export const PROFILE_AVATAR_EMBLEMS = [
   { id: 'Film', label: 'Película 35mm' },
   { id: 'Clapperboard', label: 'Claquete de Direção' },
@@ -344,16 +435,26 @@ export function buildProfilePersonalFeed(items = [], posts = [], { limit = 16 } 
 
   for (const post of Array.isArray(posts) ? posts : []) {
     if (!post?.id) continue;
-    const linked = post.itemId ? backlog.find((w) => w.id === post.itemId) : null;
+    const resolvedWorkId = post.workId ?? post.itemId ?? null;
+    const linked = resolvedWorkId ? backlog.find((w) => w.id === resolvedWorkId) : null;
+    const captionText = String(post.caption ?? post.content ?? '').trim();
+    const postMedia = Array.isArray(post.media) ? post.media : [];
+    const mediaCount = Math.max(
+      postMedia.length,
+      Math.max(0, Math.round(Number(post.mediaCount) || 0))
+    );
     entries.push({
       id: `feed-post-${post.id}`,
       kind: 'post',
-      badge: post.progressMarker || 'Diário de Sessão',
-      workId: linked?.id || post.itemId || null,
+      badge: post.progressMarker || 'Publicação',
+      workId: linked?.id || resolvedWorkId || null,
       work: linked || post.itemSnapshot || null,
       post,
-      title: post.title || linked?.title || 'Nota de Sessão',
-      reviewText: post.content || '',
+      title: post.title || linked?.title || (captionText ? captionText.split('\n')[0].slice(0, 60) : 'Publicação'),
+      caption: captionText,
+      reviewText: captionText,
+      media: postMedia,
+      mediaCount,
       timestamp: Date.parse(post.createdAt || '') || 0,
     });
   }
@@ -822,6 +923,7 @@ export function computeDomainStatsMetrics(items = [], domainId = 'cinema') {
   const domainItems = (Array.isArray(items) ? items : []).filter(
     (w) => w && w.inBacklog !== false && inferDomainFromWork(w) === cleanDomain
   );
+  const topRatedWorks = computeDomainTopRatedWorks(domainItems, cleanDomain, 5);
 
   const totalCount = domainItems.length;
   const completedCount = domainItems.filter((w) => w.status === 'completed').length;
@@ -844,6 +946,7 @@ export function computeDomainStatsMetrics(items = [], domainId = 'cinema') {
     return {
       domainId: 'cinema',
       domainMeta,
+      topRatedWorks,
       totalCount: cinema.totalCount,
       completedCount: cinema.completedCount,
       inProgressCount: cinema.inProgressCount,
@@ -1098,6 +1201,7 @@ export function computeDomainStatsMetrics(items = [], domainId = 'cinema') {
         primaryRows: topAuthors,
         secondaryRows: topGenres,
       },
+      topRatedWorks,
     };
   }
 
@@ -1199,6 +1303,7 @@ export function computeDomainStatsMetrics(items = [], domainId = 'cinema') {
     return {
       domainId: 'games',
       domainMeta,
+      topRatedWorks,
       totalCount,
       completedCount,
       inProgressCount,
@@ -1439,6 +1544,7 @@ export function computeDomainStatsMetrics(items = [], domainId = 'cinema') {
       primaryRows: topArtists,
       secondaryRows: topSubgenres,
     },
+    topRatedWorks,
   };
 }
 

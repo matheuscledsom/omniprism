@@ -181,13 +181,9 @@ describe('Fase 6 — Perfil, social oculto (SOCIAL_ENABLED) e limpeza R7', () =>
     assert.match(bottomNavSrc, /item\.id !== 'community'/);
 
     const profileSrc = readSrc('src/screens/ProfileScreen.jsx');
-    assert.match(profileSrc, /resolveProfileHeroBackdrop/);
     assert.match(profileSrc, /computeProfileMetrics/);
-    assert.match(profileSrc, /rgba\(10,12,16,0\.72\)/);
-    assert.match(profileSrc, /heroBanner\.statusLabel/);
-    assert.match(profileSrc, /Episódios \/ Horas/);
-    assert.match(profileSrc, /Média Geral/);
-    assert.match(profileSrc, /sem duração excluída/);
+    assert.match(profileSrc, /computeProfileHeaderStats/);
+    assert.match(profileSrc, /data-testid="profile-header-stats"/);
     assert.match(profileSrc, /favoritesVocab\.favoritesTitle/);
 
     const settingsSrc = readSrc('src/components/ProfileSettingsDrawer.jsx');
@@ -201,7 +197,7 @@ describe('Fase 6 — Perfil, social oculto (SOCIAL_ENABLED) e limpeza R7', () =>
 
     const composerSrc = readSrc('src/components/JournalComposerModal.jsx');
     assert.equal(/Página ou Capítulo/i.test(composerSrc), false);
-    assert.match(composerSrc, /Temporada, Episódio ou Minuto/);
+    assert.match(composerSrc, /Vincular a uma obra \(opcional\)/);
 
     const tokensSrc = readSrc('src/utils/themeTokens.js');
     assert.equal(/Editorial \/ Livro/i.test(tokensSrc), false);
