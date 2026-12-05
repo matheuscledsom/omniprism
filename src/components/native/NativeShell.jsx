@@ -79,6 +79,7 @@ export function NativeShell({
   onCheckPwaUpdate,
   onOpenThemeStudio,
   onOpenCommandPalette = null,
+  onOpenMyLibrary = null,
   showCommandPaletteButton = true,
   canGoBack = false,
   onNavigateBack = null,
@@ -168,6 +169,16 @@ export function NativeShell({
         icon: Palette,
         onSelect: () => onOpenThemeStudio?.(),
       },
+      ...(typeof onOpenMyLibrary === 'function'
+        ? [
+            {
+              id: 'my-library',
+              label: 'Minha Biblioteca',
+              icon: BookOpen,
+              onSelect: () => onOpenMyLibrary(),
+            },
+          ]
+        : []),
       {
         id: 'profile',
         label: 'Abrir Perfil',
@@ -182,6 +193,7 @@ export function NativeShell({
       onOpenDiagnostics,
       onCheckPwaUpdate,
       onOpenThemeStudio,
+      onOpenMyLibrary,
       onChangeTab,
       pwaCheckState,
     ]
@@ -339,6 +351,21 @@ export function NativeShell({
                 </button>
               );
             })}
+            {typeof onOpenMyLibrary === 'function' && (
+              <button
+                type="button"
+                data-testid="sidebar-my-library-shortcut"
+                onClick={() => {
+                  hapticTap();
+                  onOpenMyLibrary();
+                }}
+                className="native-touch-target native-callout flex min-h-[44px] w-full items-center gap-3 rounded-[12px] px-3 text-left font-medium"
+                style={{ color: 'var(--native-text-primary)' }}
+              >
+                <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.5} />
+                <span className="truncate">Minha Biblioteca</span>
+              </button>
+            )}
           </nav>
 
           {/* Seletor de 4 Mundos */}
@@ -485,6 +512,23 @@ export function NativeShell({
           }
           trailing={
             <div className="flex items-center gap-1">
+              {typeof onOpenMyLibrary === 'function' && (
+                <button
+                  type="button"
+                  data-testid="header-my-library-shortcut"
+                  onClick={() => {
+                    hapticTap();
+                    onOpenMyLibrary();
+                  }}
+                  aria-label="Abrir Minha Biblioteca"
+                  title="Minha Biblioteca"
+                  className="native-touch-target flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[12px]"
+                  style={{ color: 'var(--native-text-secondary)' }}
+                >
+                  <BookOpen className="h-5 w-5" strokeWidth={1.5} />
+                </button>
+              )}
+
               {showCommandPaletteButton && typeof onOpenCommandPalette === 'function' && (
                 <button
                   type="button"

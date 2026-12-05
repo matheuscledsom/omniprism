@@ -338,14 +338,14 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
     });
 
     assert.equal(RELATIONAL_DB_NAME, 'cine_codice_relational_v2');
-    assert.equal(RELATIONAL_DB_VERSION, 4);
+    assert.equal(RELATIONAL_DB_VERSION, 5);
 
     const db = await openRelationalDb(mockIdb);
     assert.ok(db);
     db.close();
 
-    // Todas as 5 stores antigas preservadas + 3 novas stores (book_files, reading_sessions, dictionary_cache)
-    assert.equal(mockIdb.getVersion(), 4);
+    // Todas as 5 stores antigas preservadas + 4 novas stores (book_files, reading_sessions, dictionary_cache, library_collections)
+    assert.equal(mockIdb.getVersion(), 5);
     for (const storeName of [
       RELATIONAL_STORES.works,
       RELATIONAL_STORES.seasonProgress,
@@ -355,10 +355,11 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
       RELATIONAL_STORES.bookFiles,
       RELATIONAL_STORES.readingSessions,
       RELATIONAL_STORES.dictionaryCache,
+      RELATIONAL_STORES.libraryCollections,
     ]) {
       assert.ok(
         mockIdb.getStoreNames().includes(storeName),
-        `Store esperada ausente após migração v4: ${storeName}`
+        `Store esperada ausente após migração v5: ${storeName}`
       );
     }
 

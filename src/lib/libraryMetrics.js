@@ -222,3 +222,315 @@ export function formatBookCardPageSummary(book) {
   }
   return `Pág. ${current} × Total não informado`;
 }
+
+// =============================================================================
+// Fase 6A — Métricas detalhadas estilo leitor, filtros, coleções e anti-duplicata
+// =============================================================================
+
+export const LIBRARY_VIEW_MODES = Object.freeze(['list', 'grid']);
+export const LIBRARY_STATUS_FILTERS = Object.freeze([
+  'all',
+  'reading',
+  'completed',
+  'unread',
+]);
+
+export function normalizeLibraryViewMode(raw) {
+  return String(raw || '').trim().toLowerCase() === 'grid' ? 'grid' : 'list';
+}
+
+export function normalizeLibraryStatusFilter(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  return LIBRARY_STATUS_FILTERS.includes(clean) ? clean : 'all';
+}
+
+export function computeSessionDurationSeconds(session) {
+  if (!session || typeof session !== 'object') return 0;
+  const explicitSeconds = Number(session.durationSeconds);
+  if (Number.isFinite(explicitSeconds) && explicitSeconds > 0) {
+    return Math.min(24 * 3600, Math.round(explicitSeconds));
+  }
+  const explicitMinutes = Number(session.durationMinutes);
+  if (Number.isFinite(explicitMinutes) && explicitMinutes > 0) {
+    return Math.min(24 * 3600, Math.round(explicitMinutes * 60));
+  }
+  const startMs = session.startedAt ? Date.parse(String(session.startedAt)) : NaN;
+  const endMs = session.endedAt ? Date.parse(String(session.endedAt)) : NaN;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return 0;
+  }
+  return Math.min(24 * 3600, Math.round((endMs - startMs) / 1000));
+}
+
+export function computeBookReadingTimeSeconds(bookId, sessions = []) {
+  const targetId = String(bookId || '').trim();
+  if (!targetId) return 0;
+  let total = 0;
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    if (!session || String(session.bookId || '').trim() !== targetId) continue;
+    total += computeSessionDurationSeconds(session);
+  }
+  return total;
+}
+
+export function computeReadingTimeByBookMap(sessions = []) {
+  const map = new Map();
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    const id = String(session?.bookId || '').trim();
+    if (!id) continue;
+    const dur = computeSessionDurationSeconds(session);
+    if (dur <= 0) continue;
+    map.set(id, (map.get(id) || 0) + dur);
+  }
+  return map;
+}
+
+export function formatReadingDurationLabel(totalSeconds, { emptyLabel = '' } = {}) {
+  const safe = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (safe <= 0) return emptyLabel;
+  if (safe < 60) return '< 1min lido';
+  const totalMinutes = Math.round(safe / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours <= 0) {
+    return minutes === 1 ? '1min lido' : `${minutes}min lidos`;
+  }
+  if (minutes === 0) {
+    return `${hours}h lidos`;
+  }
+  return `${hours}h ${minutes}min lidos`;
+}
+
+export function formatFileSizePtBr(bytes) {
+  const safe = Math.max(0, Number(bytes) || 0);
+  if (safe === 0) return 'Tamanho não informado';
+  if (safe < 100 * 1024) {
+    return `${Math.max(1, Math.round(safe / 1024))} KB`;
+  }
+  const mb = safe / (1024 * 1024);
+  return `${mb.toFixed(2).replace('.', ',')} MB`;
+}
+
+export function computeBookRemainingMetrics(book = {}) {
+  const currentPage = Math.max(0, Math.round(Number(book?.currentPage) || 0));
+  const rawTotal = Number(book?.totalPages);
+  const totalPages = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : null;
+  const pctRead = Math.round(resolveBookProgressPct(book));
+  const pctRemaining = Math.max(0, Math.min(100, 100 - pctRead));
+
+  if (totalPages !== null) {
+    const pagesRemaining = Math.max(0, totalPages - currentPage);
+    const unit = pagesRemaining === 1 ? 'pág' : 'págs';
+    return {
+      currentPage,
+      totalPages,
+      pagesRemaining,
+      pctRead,
+      pctRemaining,
+      summaryLine: `Pág. ${currentPage} de ${totalPages} · Faltam ${pagesRemaining} ${unit} (${pctRemaining}% restante)`,
+    };
+  }
+
+  return {
+    currentPage,
+    totalPages: null,
+    pagesRemaining: null,
+    pctRead,
+    pctRemaining,
+    summaryLine:
+      currentPage > 0
+        ? `Pág. ${currentPage} · ${pctRemaining}% restante`
+        : 'Não iniciado · Total de páginas não informado',
+  };
+}
+
+function normalizeMatchText(raw = '') {
+  return String(raw || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeIsbnForLibraryMatch(raw = '') {
+  const digits = String(raw || '').replace(/[^0-9xX]/g, '').toUpperCase();
+  if (digits.length === 10 || digits.length === 13) return digits;
+  return '';
+}
+
+function authorsOverlap(authorA = '', authorB = '') {
+  const normA = normalizeMatchText(authorA);
+  const normB = normalizeMatchText(authorB);
+  if (!normA || !normB) return true;
+  if (normA === normB || normA.includes(normB) || normB.includes(normA)) return true;
+  const tokensA = new Set(normA.split(' ').filter((t) => t.length >= 3));
+  const tokensB = normB.split(' ').filter((t) => t.length >= 3);
+  return tokensB.some((t) => tokensA.has(t));
+}
+
+function isReadingCatalogWork(work) {
+  if (!work || typeof work !== 'object' || work.inBacklog === false) return false;
+  const dom = String(work.domain || '').trim().toLowerCase();
+  if (dom) return dom === 'reading';
+  const wt = String(work.workType || work.mediaType || '').trim().toLowerCase();
+  return wt === 'book' || wt === 'manga' || wt === 'academic' || wt === 'article' || wt === 'paper';
+}
+
+export function findExistingCatalogWorkForBook(book, catalogItems = []) {
+  if (!book || typeof book !== 'object') {
+    return { matched: false, work: null, matchReason: null };
+  }
+  const readingWorks = (Array.isArray(catalogItems) ? catalogItems : []).filter(isReadingCatalogWork);
+  if (readingWorks.length === 0) {
+    return { matched: false, work: null, matchReason: null };
+  }
+
+  // 1. Vínculo explícito existente (`workId`)
+  if (book.workId) {
+    const byWorkId = readingWorks.find((w) => String(w.id) === String(book.workId));
+    if (byWorkId) {
+      return { matched: true, work: byWorkId, matchReason: 'workId' };
+    }
+  }
+
+  // 2. ISBN normalizado
+  const bookIsbn = normalizeIsbnForLibraryMatch(book.isbn || book.isbnOrDoi || '');
+  if (bookIsbn) {
+    const byIsbn = readingWorks.find(
+      (w) => normalizeIsbnForLibraryMatch(w.isbnOrDoi || w.isbn || '') === bookIsbn
+    );
+    if (byIsbn) {
+      return { matched: true, work: byIsbn, matchReason: 'isbn' };
+    }
+  }
+
+  // 3. Título normalizado + autor compatível
+  const bookTitleNorm = normalizeMatchText(book.title);
+  if (!bookTitleNorm) {
+    return { matched: false, work: null, matchReason: null };
+  }
+
+  const titleCandidates = readingWorks.filter((w) => {
+    const wTitleNorm = normalizeMatchText(w.title);
+    const wOrigNorm = normalizeMatchText(w.originalTitle);
+    return wTitleNorm === bookTitleNorm || (wOrigNorm && wOrigNorm === bookTitleNorm);
+  });
+
+  if (titleCandidates.length === 0) {
+    return { matched: false, work: null, matchReason: null };
+  }
+
+  const bookAuthor = String(book.author || '').trim();
+  const withAuthorMatch = titleCandidates.find((w) =>
+    authorsOverlap(bookAuthor, w.creator || w.author || w.director || '')
+  );
+  if (withAuthorMatch) {
+    return {
+      matched: true,
+      work: withAuthorMatch,
+      matchReason: bookAuthor ? 'title_author' : 'title',
+    };
+  }
+
+  return { matched: false, work: null, matchReason: null };
+}
+
+export function mapLocalBookStatusToCatalogStatus(bookStatus) {
+  const clean = String(bookStatus || '').trim().toLowerCase();
+  if (clean === 'reading' || clean === 'playing') return 'playing';
+  if (clean === 'rewatching') return 'rewatching';
+  if (clean === 'completed') return 'completed';
+  if (clean === 'paused') return 'paused';
+  if (clean === 'dropped') return 'dropped';
+  return 'queued';
+}
+
+export function buildCatalogWorkPayloadFromBook(
+  book = {},
+  { nowIso = new Date().toISOString() } = {}
+) {
+  const currentPage = Math.max(0, Math.round(Number(book.currentPage) || 0));
+  const totalPages = Number(book.totalPages) > 0 ? Math.round(Number(book.totalPages)) : null;
+  const status = mapLocalBookStatusToCatalogStatus(book.status);
+  const author = String(book.author || '').trim();
+  const coverData =
+    typeof book.coverDataUrl === 'string' && book.coverDataUrl.startsWith('data:image/')
+      ? book.coverDataUrl
+      : '';
+
+  return {
+    domain: 'reading',
+    workType: 'book',
+    title: String(book.title || 'Sem título').trim() || 'Sem título',
+    author,
+    creator: author,
+    director: author,
+    pagesRead: currentPage,
+    currentPage,
+    totalPages,
+    status,
+    inBacklog: true,
+    bookFormat: 'E-book',
+    coverUrl: coverData || null,
+    manualCoverDataUrl: coverData,
+    isManual: true,
+    sourceBadge: 'Biblioteca Local',
+    updatedAt: nowIso,
+    updated_at: nowIso,
+  };
+}
+
+export function applyDefaultEbookFormatToWorkPatch(workPatch = {}, existingWork = {}) {
+  const patch = workPatch && typeof workPatch === 'object' ? { ...workPatch } : {};
+  const hasExistingFormat = Boolean(String(existingWork?.bookFormat || '').trim());
+  if (!hasExistingFormat && !patch.bookFormat) {
+    patch.bookFormat = 'E-book';
+  }
+  return patch;
+}
+
+export function filterLibraryBooks(
+  books = [],
+  { query = '', statusFilter = 'all', collectionId = 'all', collections = [] } = {}
+) {
+  const list = Array.isArray(books) ? books.filter(Boolean) : [];
+  const normStatus = normalizeLibraryStatusFilter(statusFilter);
+  const normQuery = normalizeMatchText(query);
+
+  let collectionBookIdSet = null;
+  if (collectionId && collectionId !== 'all') {
+    const col = (Array.isArray(collections) ? collections : []).find(
+      (c) => c && String(c.id) === String(collectionId)
+    );
+    collectionBookIdSet = new Set(Array.isArray(col?.bookIds) ? col.bookIds.map(String) : []);
+  }
+
+  return list.filter((book) => {
+    if (collectionBookIdSet && !collectionBookIdSet.has(String(book.id))) {
+      return false;
+    }
+
+    if (normStatus === 'reading') {
+      if (!isActiveReadingBook(book)) return false;
+    } else if (normStatus === 'completed') {
+      if (String(book.status || '').trim().toLowerCase() !== 'completed') return false;
+    } else if (normStatus === 'unread') {
+      const s = String(book.status || '').trim().toLowerCase();
+      if (ACTIVE_STATUS_SET.has(s) || s === 'completed') return false;
+    }
+
+    if (normQuery) {
+      const hayTitle = normalizeMatchText(book.title);
+      const hayAuthor = normalizeMatchText(book.author);
+      if (!hayTitle.includes(normQuery) && !hayAuthor.includes(normQuery)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}

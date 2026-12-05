@@ -115,6 +115,9 @@ const ListScreen = lazy(() =>
 const ProfileScreen = lazy(() =>
   import('./screens/ProfileScreen').then((m) => ({ default: m.ProfileScreen }))
 );
+const MyLibraryScreen = lazy(() =>
+  import('./screens/MyLibraryScreen').then((m) => ({ default: m.MyLibraryScreen }))
+);
 const BackupRestoreModal = lazy(() =>
   import('./components/BackupRestoreModal').then((m) => ({
     default: m.BackupRestoreModal,
@@ -268,6 +271,7 @@ function initBootMigrationState() {
 
 export function App() {
   const [activeTab, setActiveTab] = useState('home');
+  const [myLibraryOpen, setMyLibraryOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [geminiModalOpen, setGeminiModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
@@ -416,6 +420,10 @@ export function App() {
       setSelectedItemId(null);
       return;
     }
+    if (myLibraryOpen) {
+      setMyLibraryOpen(false);
+      return;
+    }
     if (nativeGalleryOpen) {
       setNativeGalleryOpen(false);
       return;
@@ -428,7 +436,7 @@ export function App() {
       previousTabRef.current = 'home';
       setActiveTab(target);
     }
-  }, [selectedItemId, nativeGalleryOpen, activeTab]);
+  }, [selectedItemId, myLibraryOpen, nativeGalleryOpen, activeTab]);
 
   const handleOpenDiagnostics = useCallback(() => {
     setRequestedSettingsTab('diagnostics');
@@ -1816,7 +1824,8 @@ export function App() {
       }
       if (
         (Array.isArray(nextWs.bookFiles) && nextWs.bookFiles.length > 0) ||
-        (Array.isArray(nextWs.bookReadingSessions) && nextWs.bookReadingSessions.length > 0)
+        (Array.isArray(nextWs.bookReadingSessions) && nextWs.bookReadingSessions.length > 0) ||
+        (Array.isArray(nextWs.libraryCollections) && nextWs.libraryCollections.length > 0)
       ) {
         try {
           const storageMod = await import('./services/bookStorage.js');
@@ -1829,6 +1838,11 @@ export function App() {
             for (const session of nextWs.bookReadingSessions) {
               await storageMod.saveBookReadingSession(session);
             }
+          }
+          if (Array.isArray(nextWs.libraryCollections) && nextWs.libraryCollections.length > 0) {
+            await storageMod.restoreLibraryCollectionsFromBackup(nextWs.libraryCollections, {
+              mode: restored.mode,
+            });
           }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('omniprism:library-updated'));
@@ -2820,8 +2834,10 @@ export function App() {
                   onUpdateProfile={(updates) =>
                     handleUpdateProfileWithSync(updates, 'Perfil atualizado')
                   }
+                  onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
+                  onOpenDedicatedLibrary={() => setMyLibraryOpen(true)}
                   onOpenJournalComposer={handleOpenJournalComposer}
                   onDeletePost={deletePost}
                   onAddPostComment={addPostComment}
@@ -2906,8 +2922,9 @@ export function App() {
             onOpenCommandPalette={
               featureFlags.commandPalette ? () => setPaletteOpen(true) : null
             }
+            onOpenMyLibrary={() => setMyLibraryOpen(true)}
             showCommandPaletteButton={Boolean(featureFlags.commandPalette)}
-            canGoBack={Boolean(selectedItemId || activeTab !== 'home')}
+            canGoBack={Boolean(selectedItemId || myLibraryOpen || activeTab !== 'home')}
             onNavigateBack={handleNavigateBack}
             pwaCheckState={pwaCheckState}
             headerAlerts={shellAlertsElement}
@@ -2929,6 +2946,18 @@ export function App() {
           />
         </div>
       )}
+
+      <Suspense fallback={<SkeletonScreen variant="list" />}>
+        {myLibraryOpen && (
+          <MyLibraryScreen
+            items={items}
+            onAddItem={handleAddItem}
+            onUpdateItem={handleUpdateItem}
+            onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
+            onClose={() => setMyLibraryOpen(false)}
+          />
+        )}
+      </Suspense>
 
       <Suspense fallback={null}>
           {Boolean(selectedItem) && (

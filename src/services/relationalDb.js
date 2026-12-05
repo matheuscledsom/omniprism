@@ -20,6 +20,7 @@ import {
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
 import { getEditionBaseWorkId } from '../lib/bookEditions.js';
+import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
 import { stripApiKeysFromUrl } from '../api/httpClient.js';
@@ -57,6 +58,7 @@ function createEmptyMemoryDb() {
     [RELATIONAL_STORES.bookFiles]: new Map(),
     [RELATIONAL_STORES.readingSessions]: new Map(),
     [RELATIONAL_STORES.dictionaryCache]: new Map(),
+    [RELATIONAL_STORES.libraryCollections]: new Map(),
   };
 }
 
@@ -171,6 +173,15 @@ export function openRelationalDb(idbFactory = null) {
                 keyPath: 'cacheKey',
               });
               dcStore.createIndex('by_cachedAt', 'cachedAt', { unique: false });
+            }
+          }
+          // v4 -> v5 adiciona apenas `library_collections` para coleções locais da Minha Biblioteca.
+          if (oldVersion < 5) {
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.libraryCollections)) {
+              const lcStore = db.createObjectStore(RELATIONAL_STORES.libraryCollections, {
+                keyPath: 'id',
+              });
+              lcStore.createIndex('by_updatedAt', 'updatedAt', { unique: false });
             }
           }
         } catch {
@@ -342,6 +353,7 @@ export function normalizeRelationalWorkRecord(work = {}) {
       const clean = String(work.editionOf ?? work.progress_data?.editionOf ?? '').trim();
       return clean && clean !== String(work.id || '') ? clean : null;
     })(),
+    ...extractAkashicWorkFields(work, work.progress_data),
     releasedEpisodesCount:
       Number(work.releasedEpisodesCount) > 0
         ? Math.floor(Number(work.releasedEpisodesCount))
@@ -1021,6 +1033,15 @@ export const RELATIONAL_ADDITIVE_MIGRATIONS = Object.freeze([
     id: 'v4-dictionary-cache-store',
     description:
       'Adiciona store dictionary_cache para definições offline do leitor preservando todas as stores anteriores.',
+    migrateWork(work = {}) {
+      return work;
+    },
+  }),
+  Object.freeze({
+    version: 5,
+    id: 'v5-library-collections-store',
+    description:
+      'Adiciona store library_collections para coleções personalizadas da Minha Biblioteca preservando todas as stores e livros existentes.',
     migrateWork(work = {}) {
       return work;
     },

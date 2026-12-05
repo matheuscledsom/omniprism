@@ -61,6 +61,7 @@ import {
 } from '../config/featureFlags';
 import { isFlagEnabled } from '../config/flags';
 import { useToast } from '../context/ToastContext';
+import { hasPhysicalOwnership } from '../lib/akashicFields';
 import { buildEditionLinkPatch } from '../lib/bookEditions';
 import {
   CATALOG_PAGE_BATCH_SIZE,
@@ -236,6 +237,7 @@ export function ListScreen({
   const [selectedGenre, setSelectedGenre] = useState('all');
   const [selectedFormat, setSelectedFormat] = useState('all');
   const [selectedAudioFormat, setSelectedAudioFormat] = useState('all');
+  const [onlyPhysical, setOnlyPhysical] = useState(false);
   const [shelfGroupByTheme, setShelfGroupByTheme] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
@@ -324,6 +326,7 @@ export function ListScreen({
       setSelectedGenre(f.selectedGenre || 'all');
       setSelectedFormat(f.selectedFormat || 'all');
       setSelectedAudioFormat(f.selectedAudioFormat || 'all');
+      setOnlyPhysical(Boolean(f.onlyPhysical));
       setLocalQuery(f.query || '');
       setSortBy(view.sortBy || 'recent');
       setLayoutMode(view.layoutMode || 'grid');
@@ -461,6 +464,9 @@ export function ListScreen({
       ) {
         return false;
       }
+      if (onlyPhysical && !hasPhysicalOwnership(item)) {
+        return false;
+      }
       if (!q) return true;
 
       const inTitle = String(item.title || '').toLowerCase().includes(q);
@@ -550,16 +556,23 @@ export function ListScreen({
     selectedGenre,
     selectedFormat,
     selectedAudioFormat,
+    onlyPhysical,
     deferredQuery,
     sortBy,
     cardFields.rating,
   ]);
 
+  const physicalCount = useMemo(
+    () => domainScopedItems.filter((item) => hasPhysicalOwnership(item)).length,
+    [domainScopedItems]
+  );
+
   useEffect(() => {
     if (
       domainScopedItems.length <= WORKER_ITEM_THRESHOLD ||
       selectedWorkType.startsWith('domain:') ||
-      selectedDomain !== 'cinema'
+      selectedDomain !== 'cinema' ||
+      onlyPhysical
     ) {
       setWorkerResult(null);
       return undefined;
@@ -595,6 +608,7 @@ export function ListScreen({
     selectedGenre,
     selectedFormat,
     selectedAudioFormat,
+    onlyPhysical,
     deferredQuery,
     sortBy,
     cardFields.creator,
@@ -603,6 +617,7 @@ export function ListScreen({
 
   const filteredAndSortedItems =
     domainScopedItems.length > WORKER_ITEM_THRESHOLD &&
+    !onlyPhysical &&
     Array.isArray(workerResult)
       ? workerResult
       : syncFilteredItems;
@@ -617,6 +632,7 @@ export function ListScreen({
     selectedGenre,
     selectedFormat,
     selectedAudioFormat,
+    onlyPhysical,
     deferredQuery,
     sortBy,
     layoutMode,
@@ -1022,6 +1038,7 @@ export function ListScreen({
     if (selectedGenre !== 'all') count += 1;
     if (selectedFormat !== 'all') count += 1;
     if (selectedAudioFormat !== 'all') count += 1;
+    if (onlyPhysical) count += 1;
     return count;
   }, [
     selectedWorkType,
@@ -1029,6 +1046,7 @@ export function ListScreen({
     selectedGenre,
     selectedFormat,
     selectedAudioFormat,
+    onlyPhysical,
   ]);
 
   const filterTabs = [
@@ -1086,6 +1104,7 @@ export function ListScreen({
     setSelectedGenre('all');
     setSelectedFormat('all');
     setSelectedAudioFormat('all');
+    setOnlyPhysical(false);
     setLocalQuery('');
     setCreatorFilterBanner('');
     setActiveSavedViewId(null);
@@ -1111,6 +1130,7 @@ export function ListScreen({
         selectedGenre,
         selectedFormat,
         selectedAudioFormat,
+        onlyPhysical,
         query: localQuery,
       },
       sortBy,
@@ -1519,6 +1539,30 @@ export function ListScreen({
               </button>
             );
           })}
+          {(physicalCount > 0 || onlyPhysical) && (
+            <button
+              type="button"
+              data-testid="list-physical-quick-filter"
+              aria-pressed={onlyPhysical}
+              onClick={() => {
+                hapticTap();
+                setOnlyPhysical((prev) => !prev);
+                setActiveSavedViewId(null);
+              }}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                onlyPhysical
+                  ? 'border-accent bg-accent text-accent-ink'
+                  : 'border-line bg-card text-muted hover:text-ink'
+              }`}
+            >
+              <span>Físicos</span>
+              <span
+                className={`text-[10px] ${onlyPhysical ? 'opacity-90' : 'text-subtle'}`}
+              >
+                {physicalCount}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Filtro ativo por Diretor/Estúdio + Descoberta limitada a 6 */}
@@ -2036,6 +2080,9 @@ export function ListScreen({
             titleModes={TITLE_MODES}
             titleMode={titleMode}
             setTitleMode={setTitleMode}
+            onlyPhysical={onlyPhysical}
+            setOnlyPhysical={setOnlyPhysical}
+            physicalCount={physicalCount}
             filteredCount={filteredAndSortedItems.length}
             onClearAll={clearAllFilters}
           />

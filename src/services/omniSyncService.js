@@ -6,6 +6,7 @@ import {
   normalizeGameEditionType,
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
+import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { recordLocalError } from '../lib/errorLogger.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { normalizeExternalRatings } from '../lib/ratings.js';
@@ -575,6 +576,7 @@ export function mapLocalWorkToCatalogRow(
         ? work.coverSources.map(normalizeHttpUrl).filter(Boolean)
         : [],
       backdropCheckedAt: Number(work.backdropCheckedAt) || null,
+      ...extractAkashicWorkFields(work),
     },
     franchise_key: buildFranchiseKey(work),
     favorite_rank: favoriteRankVal,
@@ -879,6 +881,7 @@ export function mapCatalogRowToLocalWork(row = {}) {
       ? String(pd.franchiseTier).trim().toLowerCase()
       : '',
     editionOf: String(pd.editionOf || '').trim() || null,
+    ...extractAkashicWorkFields(pd),
     releasedEpisodesCount:
       Number(pd.releasedEpisodesCount) > 0
         ? Math.floor(Number(pd.releasedEpisodesCount))

@@ -50,6 +50,9 @@ export function stripBinaryBookFileForBackup(book) {
     contentHash: String(book.contentHash || '').trim().toLowerCase(),
     hasLocalFile,
     preferredEngine: book.preferredEngine ? String(book.preferredEngine) : null,
+    drmStatus: book.drmStatus ? String(book.drmStatus) : null,
+    drmType: book.drmType ? String(book.drmType) : null,
+    epubInspectedAt: book.epubInspectedAt || null,
     locator: book.locator ?? null,
     currentPage: Math.max(0, Math.round(Number(book.currentPage) || 0)),
     totalPages:

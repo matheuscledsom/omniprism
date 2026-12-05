@@ -1,12 +1,23 @@
 import {
   AlertCircle,
+  ArrowLeft,
+  BookmarkPlus,
   BookOpen,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   FileText,
+  FolderOpen,
+  FolderPlus,
   HardDrive,
   Image as ImageIcon,
+  LayoutGrid,
   Link2,
+  List,
+  Lock,
+  MoreHorizontal,
+  Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -20,8 +31,17 @@ import { inferDomainFromWork } from '../config/domainConfig.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics.js';
 import {
+  applyDefaultEbookFormatToWorkPatch,
+  buildCatalogWorkPayloadFromBook,
+  computeBookRemainingMetrics,
   computeLibraryMetrics,
+  computeReadingTimeByBookMap,
+  filterLibraryBooks,
+  findExistingCatalogWorkForBook,
   formatBookCardPageSummary,
+  formatFileSizePtBr,
+  formatReadingDurationLabel,
+  normalizeLibraryViewMode,
   resolveBookProgressPct,
 } from '../lib/libraryMetrics.js';
 import {
@@ -35,25 +55,32 @@ import {
   saveReaderPreferences,
 } from '../lib/readerThemeTokens.js';
 import {
+  createLibraryCollection,
   deleteBookFile,
+  deleteLibraryCollection,
   formatHighlightsForExport,
   linkBookToCatalogWork,
   listBookFiles,
   listBookReadingSessions,
+  listLibraryCollections,
   mergeBookHighlights,
+  renameLibraryCollection,
   resolveLinkedBookCatalogSync,
+  toggleBookInLibraryCollection,
   unlinkBookFromCatalogWork,
   updateBookFileMetadata,
 } from '../services/bookStorage.js';
-import { triggerFileDownload } from '../services/codiceDatabase.js';
+import { createUuid, triggerFileDownload } from '../services/codiceDatabase.js';
 import {
   isKindleClippingsFile,
   matchKindleBooksToLibrary,
   parseKindleClippings,
 } from '../services/kindleClippings.js';
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
+import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
+import { NativeStepper } from './native/NativeStepper.jsx';
 
 const EinkReaderModal = lazy(() =>
   import('./EinkReaderModal.jsx').then((m) => ({ default: m.EinkReaderModal }))
@@ -78,35 +105,75 @@ const FORMAT_LABELS = Object.freeze({
 });
 
 const STATUS_LABELS = Object.freeze({
-  unread: 'Não iniciado',
-  reading: 'Em leitura',
-  playing: 'Em leitura',
+  unread: 'Na fila',
+  reading: 'Lendo',
+  playing: 'Lendo',
   rewatching: 'Relendo',
   completed: 'Concluído',
   paused: 'Pausado',
   dropped: 'Abandonado',
 });
 
+const LIBRARY_VIEW_MODE_KEY = 'omniprism_library_view_mode_v1';
+
+const LIBRARY_STATUS_OPTIONS = Object.freeze([
+  { value: 'all', label: 'Todos' },
+  { value: 'reading', label: 'Lendo' },
+  { value: 'completed', label: 'Concluídos' },
+  { value: 'unread', label: 'Não iniciados' },
+]);
+
+const SUGGESTED_LIBRARY_COLLECTIONS = Object.freeze([
+  'Cosmere',
+  'Estudos ENEM',
+  'Para ler no Xteink',
+]);
+
 function formatFileSizeLabel(bytes) {
-  const safe = Math.max(0, Number(bytes) || 0);
-  if (safe === 0) return 'Tamanho não informado';
-  if (safe < 1024 * 1024) {
-    return `${Math.max(1, Math.round(safe / 1024))} KB`;
+  return formatFileSizePtBr(bytes);
+}
+
+function loadSavedLibraryViewMode() {
+  try {
+    if (typeof localStorage === 'undefined') return 'list';
+    return normalizeLibraryViewMode(localStorage.getItem(LIBRARY_VIEW_MODE_KEY));
+  } catch {
+    return 'list';
   }
-  return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function MyLibrarySection({
   items = [],
+  onAddItem = null,
   onUpdateItem = null,
   onSelectItem = null,
+  mode = 'compact',
+  onOpenDedicatedLibrary = null,
+  onCloseDedicated = null,
 }) {
   const { showToast } = useToast();
+  const isDedicated = mode === 'dedicated';
 
   const [books, setBooks] = useState([]);
   const [sessions, setSessions] = useState([]);
+  const [libraryCollections, setLibraryCollections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+
+  // Filtros, busca interna e alternância Lista/Grade (Fase 6A)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [selectedCollectionId, setSelectedCollectionId] = useState('all');
+  const [viewMode, setViewMode] = useState(loadSavedLibraryViewMode);
+
+  // Coleções locais (`library_collections`)
+  const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [editingCollectionId, setEditingCollectionId] = useState(null);
+  const [editingCollectionName, setEditingCollectionName] = useState('');
+  const [collectionPickerBookId, setCollectionPickerBookId] = useState(null);
+  const [inlineCollectionDraft, setInlineCollectionDraft] = useState('');
+  const [busyBookActionId, setBusyBookActionId] = useState(null);
 
   // Importação múltipla com progresso por arquivo e cancelamento
   const [importing, setImporting] = useState(false);
@@ -142,18 +209,33 @@ export function MyLibrarySection({
     setLoading(true);
     setLoadError('');
     try {
-      const [loadedBooks, loadedSessions] = await Promise.all([
+      const [loadedBooks, loadedSessions, loadedCollections] = await Promise.all([
         listBookFiles({ includeBlob: false }),
         listBookReadingSessions(),
+        listLibraryCollections(),
       ]);
       setBooks(loadedBooks);
       setSessions(loadedSessions);
+      setLibraryCollections(loadedCollections);
     } catch {
       setLoadError(
         'Não foi possível carregar sua Biblioteca local. Verifique as permissões de armazenamento do navegador e tente novamente.'
       );
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const handleChangeViewMode = useCallback((nextMode) => {
+    const clean = normalizeLibraryViewMode(nextMode);
+    setViewMode(clean);
+    hapticTap();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LIBRARY_VIEW_MODE_KEY, clean);
+      }
+    } catch {
+      // Ignora erro de cota
     }
   }, []);
 
@@ -210,6 +292,43 @@ export function MyLibrarySection({
   const metrics = useMemo(
     () => computeLibraryMetrics(books, sessions),
     [books, sessions]
+  );
+
+  const readingTimeByBook = useMemo(
+    () => computeReadingTimeByBookMap(sessions),
+    [sessions]
+  );
+
+  const collectionsByBookId = useMemo(() => {
+    const map = new Map();
+    for (const col of libraryCollections) {
+      for (const bid of col.bookIds || []) {
+        if (!map.has(bid)) map.set(bid, []);
+        map.get(bid).push(col);
+      }
+    }
+    return map;
+  }, [libraryCollections]);
+
+  const filteredBooks = useMemo(
+    () =>
+      filterLibraryBooks(books, {
+        query: searchQuery,
+        statusFilter,
+        collectionId: selectedCollectionId,
+        collections: libraryCollections,
+      }),
+    [books, searchQuery, statusFilter, selectedCollectionId, libraryCollections]
+  );
+
+  const visibleBooks = useMemo(
+    () => (isDedicated || !onOpenDedicatedLibrary ? filteredBooks : filteredBooks.slice(0, 4)),
+    [isDedicated, onOpenDedicatedLibrary, filteredBooks]
+  );
+
+  const collectionPickerBook = useMemo(
+    () => books.find((b) => b.id === collectionPickerBookId) || null,
+    [books, collectionPickerBookId]
   );
 
   const readingCatalogWorks = useMemo(
@@ -554,7 +673,10 @@ export function MyLibrarySection({
         return;
       }
       if (res.workPatch && typeof onUpdateItem === 'function') {
-        onUpdateItem(work.id, res.workPatch);
+        onUpdateItem(
+          work.id,
+          applyDefaultEbookFormatToWorkPatch(res.workPatch, work)
+        );
       }
       await loadLibrary();
       setLinkSearchQuery('');
@@ -565,6 +687,223 @@ export function MyLibrarySection({
       });
     } finally {
       setBusyDetailAction(false);
+    }
+  };
+
+  // Anti-duplicata ao catalogar arquivo local no catálogo de Leitura (Fase 6A)
+  const handleCatalogLocalBook = async (book) => {
+    if (!book?.id) return;
+    setBusyBookActionId(book.id);
+    try {
+      const match = findExistingCatalogWorkForBook(book, items);
+      if (match.matched && match.work) {
+        const res = await linkBookToCatalogWork(book.id, match.work);
+        if (!res.ok) {
+          showToast({ message: res.error || 'Não foi possível vincular.', type: 'error' });
+          return;
+        }
+        if (res.workPatch && typeof onUpdateItem === 'function') {
+          onUpdateItem(
+            match.work.id,
+            applyDefaultEbookFormatToWorkPatch(res.workPatch, match.work)
+          );
+        }
+        await loadLibrary();
+        hapticSuccess();
+        showToast({
+          message: 'Já está no seu catálogo — progresso vinculado sem duplicar',
+          type: 'info',
+        });
+        return;
+      }
+
+      if (typeof onAddItem !== 'function') {
+        setSelectedBookId(book.id);
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const workId = createUuid();
+      const payload = {
+        id: workId,
+        ...buildCatalogWorkPayloadFromBook(book, { nowIso }),
+      };
+      onAddItem(payload);
+      await updateBookFileMetadata(book.id, {
+        workId,
+        updatedAt: nowIso,
+      });
+      await loadLibrary();
+      hapticSuccess();
+      showToast({
+        message: `“${book.title}” catalogado em Leitura (E-book) e vinculado.`,
+        type: 'success',
+      });
+    } finally {
+      setBusyBookActionId(null);
+    }
+  };
+
+  const handleToggleBookStatus = async (book) => {
+    if (!book?.id) return;
+    const prevSnapshot = {
+      status: book.status,
+      currentPage: book.currentPage,
+      progressPct: book.progressPct,
+    };
+    const isAlreadyDone = String(book.status || '').toLowerCase() === 'completed';
+    const nextStatus = isAlreadyDone ? 'reading' : 'completed';
+    const nextPage =
+      nextStatus === 'completed' && Number(book.totalPages) > 0
+        ? Math.round(Number(book.totalPages))
+        : book.currentPage;
+    const nextPct =
+      nextStatus === 'completed'
+        ? 100
+        : Number(book.totalPages) > 0
+          ? Math.min(99, Math.round((nextPage / Number(book.totalPages)) * 100))
+          : Math.min(99, Math.max(1, Math.round(Number(book.progressPct) || 0)));
+    const nowIso = new Date().toISOString();
+
+    setBusyBookActionId(book.id);
+    try {
+      await updateBookFileMetadata(book.id, {
+        status: nextStatus,
+        currentPage: nextPage,
+        progressPct: nextPct,
+        updatedAt: nowIso,
+      });
+      if (book.workId && typeof onUpdateItem === 'function') {
+        onUpdateItem(book.workId, {
+          status: nextStatus === 'completed' ? 'completed' : 'playing',
+          pagesRead: nextPage,
+          currentPage: nextPage,
+          totalPages: book.totalPages ?? null,
+          updatedAt: nowIso,
+          updated_at: nowIso,
+        });
+      }
+      await loadLibrary();
+      hapticSuccess();
+      showToast({
+        message:
+          nextStatus === 'completed'
+            ? `“${book.title}” marcado como concluído.`
+            : `“${book.title}” voltou para Lendo.`,
+        type: 'success',
+        duration: 5000,
+        action: {
+          label: 'Desfazer',
+          onClick: async () => {
+            await updateBookFileMetadata(book.id, {
+              ...prevSnapshot,
+              updatedAt: new Date().toISOString(),
+            });
+            await loadLibrary();
+          },
+        },
+      });
+    } finally {
+      setBusyBookActionId(null);
+    }
+  };
+
+  const handleUpdateManualPages = async (book, { currentPage, totalPages }) => {
+    if (!book?.id) return;
+    const safeTotal =
+      totalPages !== null && totalPages !== undefined && Number(totalPages) > 0
+        ? Math.round(Number(totalPages))
+        : null;
+    const safeCurrent = Math.max(
+      0,
+      safeTotal !== null
+        ? Math.min(safeTotal, Math.round(Number(currentPage) || 0))
+        : Math.round(Number(currentPage) || 0)
+    );
+    const nextPct =
+      safeTotal !== null
+        ? Math.max(0, Math.min(100, Math.round((safeCurrent / safeTotal) * 100)))
+        : book.progressPct || 0;
+    const nextStatus =
+      safeTotal !== null && safeCurrent >= safeTotal
+        ? 'completed'
+        : safeCurrent > 0
+          ? 'reading'
+          : 'unread';
+    const nowIso = new Date().toISOString();
+
+    await updateBookFileMetadata(book.id, {
+      currentPage: safeCurrent,
+      totalPages: safeTotal,
+      progressPct: nextPct,
+      status: nextStatus,
+      updatedAt: nowIso,
+    });
+    if (book.workId && typeof onUpdateItem === 'function') {
+      onUpdateItem(book.workId, {
+        pagesRead: safeCurrent,
+        currentPage: safeCurrent,
+        totalPages: safeTotal,
+        status: nextStatus === 'completed' ? 'completed' : nextStatus === 'reading' ? 'playing' : 'queued',
+        updatedAt: nowIso,
+        updated_at: nowIso,
+      });
+    }
+    await loadLibrary();
+  };
+
+  const handleCreateCollection = async (rawName, { attachBookId = null } = {}) => {
+    const clean = String(rawName || '').trim();
+    if (!clean) return;
+    const res = await createLibraryCollection(clean, {
+      bookIds: attachBookId ? [attachBookId] : [],
+    });
+    if (!res.ok) {
+      showToast({ message: res.error || 'Não foi possível criar a coleção.', type: 'info' });
+      return;
+    }
+    setNewCollectionName('');
+    setInlineCollectionDraft('');
+    await loadLibrary();
+    hapticSuccess();
+    showToast({
+      message: `Coleção “${res.collection.name}” criada.`,
+      type: 'success',
+    });
+  };
+
+  const handleSaveRenameCollection = async (collectionId) => {
+    const clean = String(editingCollectionName || '').trim();
+    if (!clean) return;
+    const res = await renameLibraryCollection(collectionId, clean);
+    if (res.ok) {
+      setEditingCollectionId(null);
+      setEditingCollectionName('');
+      await loadLibrary();
+      hapticSuccess();
+      showToast({ message: `Coleção renomeada para “${res.collection.name}”.`, type: 'success' });
+    }
+  };
+
+  const handleDeleteCollection = async (col) => {
+    if (!col?.id) return;
+    await deleteLibraryCollection(col.id);
+    if (selectedCollectionId === col.id) {
+      setSelectedCollectionId('all');
+    }
+    await loadLibrary();
+    hapticWarning();
+    showToast({
+      message: `Coleção “${col.name}” removida (os arquivos dos livros foram preservados).`,
+      type: 'info',
+    });
+  };
+
+  const handleToggleBookInCollection = async (collectionId, bookId) => {
+    const res = await toggleBookInLibraryCollection(collectionId, bookId);
+    if (res.ok) {
+      await loadLibrary();
+      hapticTap();
     }
   };
 
@@ -670,8 +1009,8 @@ export function MyLibrarySection({
   return (
     <section
       aria-label="Minha Biblioteca local"
-      data-testid="my-library-section"
-      className="border-t border-line pt-5 space-y-4"
+      data-testid={isDedicated ? 'my-library-dedicated-view' : 'my-library-section'}
+      className={isDedicated ? 'space-y-4 pb-10' : 'border-t border-line pt-5 space-y-4'}
     >
       {/* Inputs ocultos para importação múltipla e religação */}
       <input
@@ -692,42 +1031,254 @@ export function MyLibrarySection({
         aria-label="Selecionar arquivo local para religar livro"
       />
 
-      {/* Cabeçalho e barra de ferramentas da Biblioteca (5A + 5C) */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Minha Biblioteca
-              </h2>
+      {/* Cabeçalho dedicado (Fase 6A) vs Resumo compacto no Perfil */}
+      {isDedicated ? (
+        <div className="space-y-3">
+          {/* Barra superior limpa */}
+          <div className="native-chrome-header sticky top-0 z-20 -mx-4 border-b border-line px-4 py-2.5 sm:-mx-6 sm:px-6">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {typeof onCloseDedicated === 'function' && (
+                  <button
+                    type="button"
+                    data-testid="library-dedicated-back-btn"
+                    onClick={() => {
+                      hapticTap();
+                      onCloseDedicated();
+                    }}
+                    aria-label="Voltar"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[12px] text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
+                  </button>
+                )}
+                <div className="min-w-0">
+                  <h1 className="font-editorial truncate text-lg font-semibold leading-tight text-ink">
+                    Minha Biblioteca
+                  </h1>
+                  <p className="text-[11px] tabular-nums text-subtle">
+                    {books.length} {books.length === 1 ? 'arquivo local' : 'arquivos locais'} ·{' '}
+                    {metrics.readingCount} lendo
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {/* Alternador Lista detalhada vs Grade de capas */}
+                <div
+                  role="group"
+                  aria-label="Modo de visualização da Biblioteca"
+                  className="inline-flex items-center rounded-[10px] border border-line bg-card p-0.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="library-view-list"
+                    aria-label="Visualização em Lista detalhada"
+                    aria-pressed={viewMode === 'list'}
+                    onClick={() => handleChangeViewMode('list')}
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                      viewMode === 'list'
+                        ? 'bg-accent text-accent-ink'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    <List className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="library-view-grid"
+                    aria-label="Visualização em Grade de capas"
+                    aria-pressed={viewMode === 'grid'}
+                    onClick={() => handleChangeViewMode('grid')}
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                      viewMode === 'grid'
+                        ? 'bg-accent text-accent-ink'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="library-import-button"
+                  disabled={importing}
+                  onClick={() => {
+                    hapticTap();
+                    fileInputRef.current?.click();
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Plus className="h-4 w-4 shrink-0" strokeWidth={2} />
+                  <span>Adicionar</span>
+                </button>
+              </div>
             </div>
-            <p className="text-[11px] leading-relaxed text-subtle">
-              Os arquivos ficam salvos apenas neste aparelho (não sincronizam entre aparelhos).
-              Somente o progresso das obras vinculadas ao Catálogo é sincronizado.
-            </p>
           </div>
 
-          <button
-            type="button"
-            data-testid="library-import-button"
-            disabled={importing}
-            onClick={() => {
-              hapticTap();
-              fileInputRef.current?.click();
-            }}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-            <span>+ Importar Arquivo</span>
-          </button>
-        </div>
+          {/* Busca interna por título ou autor */}
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
+              strokeWidth={1.5}
+            />
+            <input
+              type="search"
+              data-testid="library-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar por título ou autor..."
+              aria-label="Buscar livros na Minha Biblioteca por título ou autor"
+              className="min-h-[44px] w-full rounded-[12px] border border-line bg-card pl-10 pr-11 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Limpar busca"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-1 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
 
-        {/* Barra de ferramentas 5C: Conversor PDF -> EPUB, Otimizador Xteink e Criador de Capas */}
-        <div
-          data-testid="library-tools-toolbar"
-          className="flex flex-wrap items-center gap-2"
-        >
+          {/* Filtros por status (NativeSegmentedControl) */}
+          <div data-testid="library-status-filter">
+            <NativeSegmentedControl
+              ariaLabel="Filtrar Biblioteca por status de leitura"
+              options={LIBRARY_STATUS_OPTIONS}
+              value={statusFilter}
+              onChange={(val) => {
+                hapticTap();
+                setStatusFilter(val);
+              }}
+            />
+          </div>
+
+          {/* Coleções da Biblioteca (`library_collections`) */}
+          <div
+            data-testid="library-collections-strip"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap();
+                setSelectedCollectionId('all');
+              }}
+              aria-pressed={selectedCollectionId === 'all'}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                selectedCollectionId === 'all'
+                  ? 'border-accent bg-accent text-accent-ink'
+                  : 'border-line bg-card text-ink hover:border-muted'
+              }`}
+            >
+              <span>Todas</span>
+              <span className="opacity-80">{books.length}</span>
+            </button>
+
+            {libraryCollections.map((col) => {
+              const isSelected = selectedCollectionId === col.id;
+              const activeCount = (col.bookIds || []).filter((id) =>
+                books.some((b) => b.id === id)
+              ).length;
+              return (
+                <button
+                  key={col.id}
+                  type="button"
+                  data-testid={`library-collection-chip-${col.id}`}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    hapticTap();
+                    setSelectedCollectionId(isSelected ? 'all' : col.id);
+                  }}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                    isSelected
+                      ? 'border-accent bg-accent text-accent-ink'
+                      : 'border-line bg-card text-ink hover:border-muted'
+                  }`}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                  <span>{col.name}</span>
+                  <span className="opacity-80">{activeCount}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              data-testid="library-manage-collections-btn"
+              onClick={() => {
+                hapticTap();
+                setSelectedBookId(null);
+                setCollectionPickerBookId(null);
+                setCollectionManagerOpen(true);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-semibold text-accent hover:border-accent"
+            >
+              <FolderPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{libraryCollections.length > 0 ? 'Coleções' : '+ Nova coleção'}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Cabeçalho compacto no Perfil + atalho para abrir visão dedicada completa */
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  Minha Biblioteca
+                </h2>
+              </div>
+              <p className="text-[11px] leading-relaxed text-subtle">
+                Os arquivos ficam salvos apenas neste aparelho (não sincronizam entre aparelhos).
+                Somente o progresso das obras vinculadas ao Catálogo é sincronizado.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {typeof onOpenDedicatedLibrary === 'function' && (
+                <button
+                  type="button"
+                  data-testid="open-dedicated-library-btn"
+                  onClick={() => {
+                    hapticTap();
+                    onOpenDedicatedLibrary();
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] border border-accent bg-card px-3.5 text-xs font-semibold text-accent transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span>Abrir Minha Biblioteca</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="library-import-button"
+                disabled={importing}
+                onClick={() => {
+                  hapticTap();
+                  fileInputRef.current?.click();
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>+ Importar Arquivo</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra de ferramentas 5C: Conversor PDF -> EPUB, Otimizador Xteink e Criador de Capas */}
+      <div
+        data-testid="library-tools-toolbar"
+        className="flex flex-wrap items-center gap-2"
+      >
           <button
             type="button"
             data-testid="library-tool-convert-pdf"
@@ -771,7 +1322,6 @@ export function MyLibrarySection({
             <span>Criar / Trocar Capa</span>
           </button>
         </div>
-      </div>
 
       {/* Progresso da importação múltipla com botão de cancelamento */}
       {importQueue.length > 0 && (
@@ -1005,138 +1555,428 @@ export function MyLibrarySection({
             onAction={() => fileInputRef.current?.click()}
           />
         </div>
-      ) : (
+      ) : visibleBooks.length === 0 ? (
+        <div className="rounded-[12px] border border-line bg-card">
+          <NativeEmptyState
+            icon={Search}
+            title="Nenhum livro corresponde aos filtros"
+            description="Limpe a busca, o filtro de status ou a coleção selecionada para ver todos os livros locais."
+            actionLabel="Limpar filtros"
+            onAction={() => {
+              setSearchQuery('');
+              setStatusFilter('all');
+              setSelectedCollectionId('all');
+            }}
+          />
+        </div>
+      ) : isDedicated && viewMode === 'grid' ? (
         <div
           data-testid="library-local-shelf"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          data-view-mode="grid"
+          className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4"
         >
-          {books.map((book) => {
+          {visibleBooks.map((book) => {
             const pct = Math.round(resolveBookProgressPct(book));
             const linkedWork = book.workId ? catalogWorkById.get(String(book.workId)) : null;
-            const isMissingFile = book.hasLocalFile === false;
+            const coverSrc = book.coverDataUrl || linkedWork?.coverUrl || '';
             const formatLabel = FORMAT_LABELS[book.format] || String(book.format || 'EPUB').toUpperCase();
+            const isDrm = book.drmStatus === 'drm';
 
             return (
               <div
                 key={book.id}
                 data-testid={`library-book-card-${book.id}`}
-                className="flex flex-col justify-between gap-2.5 rounded-[12px] border border-line bg-card p-3"
+                className="flex flex-col overflow-hidden rounded-[12px] border border-line bg-card"
               >
                 <button
                   type="button"
                   onClick={() => {
                     hapticTap();
-                    setSelectedBookId(book.id);
-                    setConfirmDeleteOpen(false);
-                    setLinkSearchQuery('');
+                    if (!isDrm && book.hasLocalFile !== false) {
+                      setSelectedBookId(null);
+                      setReadingBookId(book.id);
+                    } else {
+                      setSelectedBookId(book.id);
+                      setConfirmDeleteOpen(false);
+                      setLinkSearchQuery('');
+                    }
                   }}
-                  className="flex min-h-[44px] w-full items-start gap-3 text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
+                  className="group relative aspect-[2/3] w-full overflow-hidden bg-elevated text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  {/* Capa 2:3 */}
-                  <div className="relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-[6px] border border-line bg-elevated">
-                    {book.coverDataUrl ? (
-                      <img
-                        src={book.coverDataUrl}
-                        alt={`Capa de ${book.title}`}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-1.5 text-center">
-                        <FileText className="h-4 w-4 text-muted" strokeWidth={1.5} />
-                        <span className="text-[10px] font-semibold tracking-wider text-subtle">
-                          {formatLabel}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Metadados + progresso */}
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-muted">
+                  {coverSrc ? (
+                    <img
+                      src={coverSrc}
+                      alt={`Capa de ${book.title}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-3 text-center">
+                      <FileText className="h-6 w-6 text-muted" strokeWidth={1.5} />
+                      <span className="font-editorial line-clamp-3 text-xs font-semibold text-ink">
+                        {book.title}
+                      </span>
+                      <span className="text-[10px] font-semibold tracking-wider text-subtle">
                         {formatLabel}
                       </span>
-                      <span className="text-[11px] font-semibold tabular-nums text-ink">
-                        {pct}%
-                      </span>
                     </div>
+                  )}
 
-                    <p className="font-editorial line-clamp-2 text-sm font-semibold leading-snug text-ink">
-                      {book.title}
-                    </p>
-
-                    {book.author && (
-                      <p className="truncate text-xs text-muted">{book.author}</p>
-                    )}
-
-                    <p className="text-[11px] tabular-nums text-subtle">
-                      {formatBookCardPageSummary(book)}
-                    </p>
-
-                    {/* Barra de progresso plana sem gradiente */}
-                    <div
-                      role="progressbar"
-                      aria-label={`Progresso de leitura de ${book.title}`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={pct}
-                      className="h-1 w-full overflow-hidden rounded-full bg-line"
-                    >
-                      <div
-                        className="h-full bg-accent transition-all duration-200"
-                        style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
-                      />
-                    </div>
-
-                    {linkedWork && (
-                      <p className="inline-flex items-center gap-1 truncate text-[11px] text-accent">
-                        <Link2 className="h-3 w-3 shrink-0" strokeWidth={1.5} />
-                        <span className="truncate">{linkedWork.title}</span>
-                      </p>
-                    )}
+                  <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-1">
+                    <span className="rounded-[6px] bg-app/90 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-ink">
+                      {isDrm ? 'DRM' : formatLabel}
+                    </span>
+                    <span className="rounded-[6px] bg-app/90 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-ink">
+                      {pct}%
+                    </span>
                   </div>
                 </button>
 
-                {/* Ação de leitura ou religação de arquivo ausente */}
-                {isMissingFile ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
-                    <span className="text-[11px] font-medium text-muted">
-                      Arquivo não está neste aparelho
+                <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-editorial line-clamp-2 text-xs font-semibold leading-snug text-ink">
+                      {book.title}
+                    </p>
+                    {book.author && (
+                      <p className="truncate text-[11px] text-muted">{book.author}</p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-medium text-subtle">
+                      {STATUS_LABELS[book.status] || book.status}
                     </span>
                     <button
                       type="button"
-                      disabled={relinkingId === book.id}
-                      onClick={() => handleTriggerRelink(book.id)}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted disabled:opacity-60"
-                    >
-                      <Upload className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>
-                        {relinkingId === book.id ? 'Religando...' : 'Reimportar arquivo'}
-                      </span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
-                    <button
-                      type="button"
-                      data-testid={`library-read-btn-${book.id}`}
+                      aria-label={`Mais opções para ${book.title}`}
                       onClick={() => {
                         hapticTap();
-                        setSelectedBookId(null);
-                        setReadingBookId(book.id);
+                        setSelectedBookId(book.id);
+                        setConfirmDeleteOpen(false);
+                        setLinkSearchQuery('');
                       }}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted hover:bg-app hover:text-ink"
                     >
-                      <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} />
-                      <span>Ler</span>
+                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
                     </button>
                   </div>
-                )}
+                </div>
+
+                {/* Barra fina de progresso na base do card */}
+                <div
+                  role="progressbar"
+                  aria-label={`Progresso de leitura de ${book.title}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pct}
+                  className="h-1 w-full bg-line"
+                >
+                  <div
+                    className="h-full bg-accent transition-all duration-200"
+                    style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                  />
+                </div>
               </div>
             );
           })}
+        </div>
+      ) : (
+        <div
+          data-testid="library-local-shelf"
+          data-view-mode="list"
+          className="space-y-3"
+        >
+          {visibleBooks.map((book) => {
+            const pct = Math.round(resolveBookProgressPct(book));
+            const remainingMetrics = computeBookRemainingMetrics(book);
+            const readingSeconds = readingTimeByBook.get(book.id) || 0;
+            const readingDurationLabel = formatReadingDurationLabel(readingSeconds);
+            const linkedWork = book.workId ? catalogWorkById.get(String(book.workId)) : null;
+            const coverSrc = book.coverDataUrl || linkedWork?.coverUrl || '';
+            const isMissingFile = book.hasLocalFile === false;
+            const isDrm = book.drmStatus === 'drm';
+            const isCompleted = String(book.status || '').toLowerCase() === 'completed';
+            const isBusyBook = busyBookActionId === book.id;
+            const formatLabel = FORMAT_LABELS[book.format] || String(book.format || 'EPUB').toUpperCase();
+            const bookCollections = collectionsByBookId.get(book.id) || [];
+
+            return (
+              <article
+                key={book.id}
+                data-testid={`library-book-card-${book.id}`}
+                className="overflow-hidden rounded-[12px] border border-line bg-card"
+              >
+                <div className="space-y-3 p-3.5">
+                  <div className="flex items-start gap-3.5">
+                    {/* Capa 2:3 à esquerda */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        setSelectedBookId(book.id);
+                        setConfirmDeleteOpen(false);
+                        setLinkSearchQuery('');
+                      }}
+                      aria-label={`Abrir detalhes de ${book.title}`}
+                      className="relative aspect-[2/3] w-[72px] shrink-0 overflow-hidden rounded-[8px] border border-line bg-elevated sm:w-[84px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      {coverSrc ? (
+                        <img
+                          src={coverSrc}
+                          alt={`Capa de ${book.title}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-1.5 text-center">
+                          <FileText className="h-4 w-4 text-muted" strokeWidth={1.5} />
+                          <span className="text-[10px] font-semibold tracking-wider text-subtle">
+                            {formatLabel}
+                          </span>
+                        </div>
+                      )}
+                    </button>
+
+                    {/* Metadados estilo leitor + métricas em tabular-nums */}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-[6px] border border-line bg-app px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">
+                            {formatLabel} · {formatFileSizeLabel(book.size)}
+                          </span>
+                          <span className="inline-flex items-center rounded-[6px] border border-line bg-elevated px-2 py-0.5 text-[11px] font-semibold text-ink">
+                            {STATUS_LABELS[book.status] || book.status}
+                          </span>
+                          {isDrm && (
+                            <span
+                              data-testid={`library-drm-badge-${book.id}`}
+                              className="inline-flex items-center gap-1 rounded-[6px] border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-400"
+                            >
+                              <Lock className="h-3 w-3" strokeWidth={1.8} />
+                              <span>Protegido (DRM)</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <span className="text-xs font-semibold tabular-nums text-ink">
+                          {pct}%
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hapticTap();
+                          setSelectedBookId(book.id);
+                          setConfirmDeleteOpen(false);
+                          setLinkSearchQuery('');
+                        }}
+                        className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[4px]"
+                      >
+                        <p className="font-editorial line-clamp-2 text-base font-semibold leading-snug text-ink">
+                          {book.title}
+                        </p>
+                        {book.author && (
+                          <p className="mt-0.5 truncate text-xs text-muted">{book.author}</p>
+                        )}
+                      </button>
+
+                      {/* Métricas detalhadas em tabular-nums */}
+                      <div className="space-y-0.5 pt-0.5 text-xs tabular-nums text-subtle">
+                        <p data-testid={`library-book-remaining-${book.id}`}>
+                          {remainingMetrics.summaryLine}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {readingDurationLabel && (
+                            <span
+                              data-testid={`library-book-time-${book.id}`}
+                              className="inline-flex items-center gap-1 font-medium text-muted"
+                            >
+                              <Clock className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+                              <span>{readingDurationLabel}</span>
+                            </span>
+                          )}
+                          {linkedWork && (
+                            <span className="inline-flex items-center gap-1 truncate text-accent">
+                              <Link2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                              <span className="truncate">No catálogo: {linkedWork.title}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {bookCollections.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {bookCollections.map((col) => (
+                            <span
+                              key={col.id}
+                              className="inline-flex items-center gap-1 rounded-[6px] border border-line bg-app px-2 py-0.5 text-[10px] font-medium text-muted"
+                            >
+                              <FolderOpen className="h-2.5 w-2.5 text-accent" strokeWidth={1.6} />
+                              <span>{col.name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Aviso DRM inline quando aplicável */}
+                  {isDrm && !isMissingFile && (
+                    <div
+                      data-testid={`library-drm-card-${book.id}`}
+                      className="rounded-[10px] border border-line bg-app p-3"
+                    >
+                      <p className="text-xs leading-relaxed text-muted">
+                        Este EPUB é protegido por DRM ({book.drmType || 'proteção da loja'}). O
+                        OmniPrism não abre arquivos protegidos. Abra no app da loja onde comprou ou
+                        use uma cópia sem DRM, se a loja oferecer.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Ações rápidas (>= 44x44 px) */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
+                    {isMissingFile ? (
+                      <>
+                        <span className="text-[11px] font-medium text-muted">
+                          Arquivo não está neste aparelho
+                        </span>
+                        <button
+                          type="button"
+                          disabled={relinkingId === book.id}
+                          onClick={() => handleTriggerRelink(book.id)}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted disabled:opacity-60"
+                        >
+                          <Upload className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <span>
+                            {relinkingId === book.id ? 'Religando...' : 'Reimportar arquivo'}
+                          </span>
+                        </button>
+                      </>
+                    ) : isDrm ? (
+                      <button
+                        type="button"
+                        disabled
+                        data-testid={`library-read-btn-${book.id}`}
+                        className="inline-flex min-h-[44px] cursor-not-allowed items-center justify-center gap-1.5 rounded-[8px] border border-line bg-app px-3.5 text-xs font-semibold text-subtle opacity-60"
+                      >
+                        <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                        <span>Ler indisponível (DRM)</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`library-read-btn-${book.id}`}
+                        onClick={() => {
+                          hapticTap();
+                          setSelectedBookId(null);
+                          setReadingBookId(book.id);
+                        }}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] bg-accent px-4 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                      >
+                        <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+                        <span>Ler</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isBusyBook}
+                      data-testid={`library-status-btn-${book.id}`}
+                      onClick={() => handleToggleBookStatus(book)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+                      <span>{isCompleted ? 'Reabrir' : 'Concluir'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`library-collection-btn-${book.id}`}
+                      onClick={() => {
+                        hapticTap();
+                        setSelectedBookId(null);
+                        setCollectionManagerOpen(false);
+                        setCollectionPickerBookId(book.id);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent"
+                    >
+                      <FolderPlus className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+                      <span>Coleção</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusyBook}
+                      data-testid={`library-catalog-btn-${book.id}`}
+                      onClick={() => {
+                        if (linkedWork && onSelectItem) {
+                          hapticTap();
+                          onSelectItem(linkedWork);
+                        } else {
+                          handleCatalogLocalBook(book);
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent disabled:opacity-60"
+                    >
+                      {linkedWork ? (
+                        <Link2 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+                      ) : (
+                        <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+                      )}
+                      <span>{linkedWork ? 'Ver ficha' : 'Catalogar'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`library-more-btn-${book.id}`}
+                      aria-label={`Mais opções para ${book.title}`}
+                      onClick={() => {
+                        hapticTap();
+                        setSelectedBookId(book.id);
+                        setConfirmDeleteOpen(false);
+                        setLinkSearchQuery('');
+                      }}
+                      className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-line bg-app px-2.5 text-xs font-semibold text-muted hover:border-muted hover:text-ink"
+                    >
+                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Barra fina plana de progresso na base do card */}
+                <div
+                  role="progressbar"
+                  aria-label={`Progresso de leitura de ${book.title}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pct}
+                  className="h-1 w-full bg-line"
+                >
+                  <div
+                    className="h-full bg-accent transition-all duration-200"
+                    style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                  />
+                </div>
+              </article>
+            );
+          })}
+
+          {!isDedicated && typeof onOpenDedicatedLibrary === 'function' && filteredBooks.length > visibleBooks.length && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap();
+                onOpenDedicatedLibrary();
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-card px-4 text-xs font-semibold text-accent hover:border-accent"
+            >
+              <span>Ver todos os {filteredBooks.length} livros na Minha Biblioteca</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1188,41 +2028,197 @@ export function MyLibrarySection({
                     .join(' · ')}
                 </p>
                 <p className="text-xs font-medium tabular-nums text-ink">
-                  {formatBookCardPageSummary(selectedBook)} ·{' '}
-                  {Math.round(resolveBookProgressPct(selectedBook))}%
+                  {computeBookRemainingMetrics(selectedBook).summaryLine}
                 </p>
+                {readingTimeByBook.get(selectedBook.id) > 0 && (
+                  <p className="text-xs tabular-nums text-muted">
+                    Tempo total lido: {formatReadingDurationLabel(readingTimeByBook.get(selectedBook.id))}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Progresso manual via NativeStepper (útil inclusive para livros com DRM) */}
+            <div className="rounded-[12px] border border-line bg-card p-3 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Progresso manual
+              </p>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-ink">Página atual</span>
+                  <NativeStepper
+                    value={Math.max(0, Number(selectedBook.currentPage) || 0)}
+                    min={0}
+                    max={Number(selectedBook.totalPages) > 0 ? Number(selectedBook.totalPages) : 99999}
+                    step={1}
+                    bigStep={10}
+                    ariaLabel="Página atual do livro"
+                    onChange={(nextVal) =>
+                      handleUpdateManualPages(selectedBook, {
+                        currentPage: nextVal,
+                        totalPages: selectedBook.totalPages,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-ink">Total de páginas</span>
+                  <NativeStepper
+                    value={Math.max(0, Number(selectedBook.totalPages) || 0)}
+                    min={0}
+                    max={99999}
+                    step={1}
+                    bigStep={25}
+                    ariaLabel="Total de páginas do livro"
+                    onChange={(nextVal) =>
+                      handleUpdateManualPages(selectedBook, {
+                        currentPage: selectedBook.currentPage,
+                        totalPages: nextVal > 0 ? nextVal : null,
+                      })
+                    }
+                  />
+                </div>
               </div>
             </div>
 
             {selectedBook.hasLocalFile !== false && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = selectedBook.id;
-                    hapticTap();
-                    setSelectedBookId(null);
-                    setReadingBookId(targetId);
-                  }}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
-                >
-                  <BookOpen className="h-4 w-4" strokeWidth={1.6} />
-                  <span>Ler agora</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = selectedBook.id;
-                    hapticTap();
-                    setSelectedBookId(null);
-                    setCoverStudioBookId(targetId);
-                    setActiveToolSheet('coverStudio');
-                  }}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3.5 text-xs font-semibold text-ink hover:border-muted"
-                >
-                  <ImageIcon className="h-4 w-4 text-accent" strokeWidth={1.6} />
-                  <span>Trocar capa</span>
-                </button>
+              <div className="space-y-2.5">
+                {selectedBook.drmStatus === 'drm' && (
+                  <div
+                    data-testid="library-detail-drm-notice"
+                    className="rounded-[12px] border border-amber-500/40 bg-card p-3.5 space-y-2"
+                  >
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400">
+                      <Lock className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Protegido (DRM · {selectedBook.drmType || 'proteção da loja'})</span>
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted">
+                      Este EPUB é protegido por DRM ({selectedBook.drmType || 'proteção da loja'}).
+                      O OmniPrism não abre arquivos protegidos. Abra no app da loja onde comprou ou
+                      use uma cópia sem DRM, se a loja oferecer. Você ainda pode catalogar e
+                      atualizar páginas manualmente.
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedBook.drmStatus === 'drm'}
+                    onClick={() => {
+                      if (selectedBook.drmStatus === 'drm') return;
+                      const targetId = selectedBook.id;
+                      hapticTap();
+                      setSelectedBookId(null);
+                      setReadingBookId(targetId);
+                    }}
+                    className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[6px] px-4 text-xs font-semibold ${
+                      selectedBook.drmStatus === 'drm'
+                        ? 'cursor-not-allowed border border-line bg-app text-subtle opacity-60'
+                        : 'bg-accent text-accent-ink hover:opacity-90'
+                    }`}
+                  >
+                    {selectedBook.drmStatus === 'drm' ? (
+                      <Lock className="h-4 w-4" strokeWidth={1.6} />
+                    ) : (
+                      <BookOpen className="h-4 w-4" strokeWidth={1.6} />
+                    )}
+                    <span>{selectedBook.drmStatus === 'drm' ? 'Ler indisponível (DRM)' : 'Ler agora'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = selectedBook.id;
+                      hapticTap();
+                      setSelectedBookId(null);
+                      setCoverStudioBookId(targetId);
+                      setActiveToolSheet('coverStudio');
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3.5 text-xs font-semibold text-ink hover:border-muted"
+                  >
+                    <ImageIcon className="h-4 w-4 text-accent" strokeWidth={1.6} />
+                    <span>Trocar capa</span>
+                  </button>
+                </div>
+
+                {selectedBook.format === 'epub' && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="library-reinspect-epub-btn"
+                      disabled={busyDetailAction}
+                      onClick={async () => {
+                        setBusyDetailAction(true);
+                        hapticTap();
+                        try {
+                          const { getBookFileById } = await import('../services/bookStorage.js');
+                          const fullBook = await getBookFileById(selectedBook.id, { includeBlob: true });
+                          if (!fullBook?.blob) {
+                            showToast({ message: 'Arquivo binário ausente neste aparelho.', type: 'info' });
+                            return;
+                          }
+                          const { inspectEpub } = await import('../services/epubInspector.js');
+                          const res = await inspectEpub(fullBook.blob, {
+                            fileName: `${fullBook.title || 'livro'}.epub`,
+                          });
+                          await updateBookFileMetadata(selectedBook.id, {
+                            drmStatus: res.status,
+                            drmType: res.drmType || null,
+                            epubInspectedAt: res.inspectedAt,
+                            epubDiagnostics: {
+                              status: res.status,
+                              drmType: res.drmType || null,
+                              reasons: res.reasons || [],
+                              warnings: res.warnings || [],
+                            },
+                          });
+                          await loadLibrary();
+                          showToast({
+                            message:
+                              res.status === 'drm'
+                                ? `Reinspeção concluída: DRM detectado (${res.drmType}).`
+                                : `Reinspeção concluída: EPUB válido (${res.status}).`,
+                            type: res.status === 'drm' ? 'info' : 'success',
+                          });
+                        } catch {
+                          showToast({ message: 'Falha ao reinspecionar o EPUB.', type: 'error' });
+                        } finally {
+                          setBusyDetailAction(false);
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent disabled:opacity-60"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Reinspecionar EPUB</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="library-copy-epub-diagnostics-btn"
+                      onClick={async () => {
+                        hapticTap();
+                        const { formatEpubDiagnosticsReport } = await import('../services/epubInspector.js');
+                        const report = formatEpubDiagnosticsReport(
+                          selectedBook.epubDiagnostics || {
+                            status: selectedBook.drmStatus || 'não inspecionado',
+                            drmType: selectedBook.drmType || null,
+                            reasons: [],
+                            warnings: [],
+                          },
+                          { book: selectedBook }
+                        );
+                        await navigator?.clipboard?.writeText?.(report).catch(() => {});
+                        showToast({
+                          message: 'Diagnóstico copiado (sem conteúdo do livro).',
+                          type: 'success',
+                        });
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Copiar diagnóstico</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1305,6 +2301,17 @@ export function MyLibrarySection({
                 </div>
               ) : (
                 <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    data-testid="library-detail-catalog-btn"
+                    disabled={busyBookActionId === selectedBook.id}
+                    onClick={() => handleCatalogLocalBook(selectedBook)}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[8px] bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:opacity-90 disabled:opacity-60"
+                  >
+                    <BookmarkPlus className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+                    <span>Catalogar em Leitura (sem duplicar)</span>
+                  </button>
+
                   <div className="relative">
                     <Search
                       className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
@@ -1535,6 +2542,214 @@ export function MyLibrarySection({
                 </div>
               )}
             </div>
+          </div>
+        )}
+      </NativeSheet>
+
+      {/* Folha de gerenciamento das Coleções da Biblioteca (`library_collections`) */}
+      <NativeSheet
+        isOpen={collectionManagerOpen}
+        onClose={() => {
+          setCollectionManagerOpen(false);
+          setEditingCollectionId(null);
+        }}
+        title="Coleções da Biblioteca"
+        cancelLabel="Fechar"
+      >
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-muted">
+            Organize seus arquivos locais em coleções personalizadas. Incluir ou remover um livro
+            de uma coleção nunca altera nem apaga o arquivo original.
+          </p>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateCollection(newCollectionName);
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              data-testid="library-new-collection-input"
+              value={newCollectionName}
+              onChange={(e) => setNewCollectionName(e.target.value)}
+              maxLength={80}
+              placeholder="Ex.: Cosmere, Estudos ENEM, Para ler no Xteink"
+              aria-label="Nome da nova coleção da Biblioteca"
+              className="min-h-[44px] flex-1 rounded-[10px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+            <button
+              type="submit"
+              data-testid="library-create-collection-submit"
+              disabled={!newCollectionName.trim()}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-xs font-semibold text-accent-ink disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2} />
+              <span>Criar</span>
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-subtle">Sugestões:</span>
+            {SUGGESTED_LIBRARY_COLLECTIONS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => handleCreateCollection(preset)}
+                className="inline-flex min-h-[44px] items-center rounded-[8px] border border-line bg-card px-2.5 text-xs font-medium text-ink hover:border-accent"
+              >
+                + {preset}
+              </button>
+            ))}
+          </div>
+
+          {libraryCollections.length === 0 ? (
+            <p className="rounded-[10px] border border-line bg-card p-3 text-xs text-muted">
+              Nenhuma coleção criada ainda.
+            </p>
+          ) : (
+            <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
+              {libraryCollections.map((col) => {
+                const isEditing = editingCollectionId === col.id;
+                const count = (col.bookIds || []).filter((id) =>
+                  books.some((b) => b.id === id)
+                ).length;
+                return (
+                  <div key={col.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    {isEditing ? (
+                      <div className="flex flex-1 items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingCollectionName}
+                          onChange={(e) => setEditingCollectionName(e.target.value)}
+                          maxLength={80}
+                          aria-label={`Renomear coleção ${col.name}`}
+                          className="min-h-[44px] flex-1 rounded-[8px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSaveRenameCollection(col.id)}
+                          className="min-h-[44px] rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink"
+                        >
+                          Salvar
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-ink">{col.name}</p>
+                          <p className="text-[11px] tabular-nums text-subtle">
+                            {count} {count === 1 ? 'livro' : 'livros'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCollectionId(col.id);
+                              setEditingCollectionName(col.name);
+                            }}
+                            className="min-h-[44px] rounded-[8px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent"
+                          >
+                            Renomear
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remover coleção ${col.name}`}
+                            onClick={() => handleDeleteCollection(col)}
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-line bg-app text-muted hover:border-red-500 hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </NativeSheet>
+
+      {/* Folha para atribuir um livro às Coleções da Biblioteca */}
+      <NativeSheet
+        isOpen={Boolean(collectionPickerBook)}
+        onClose={() => {
+          setCollectionPickerBookId(null);
+          setInlineCollectionDraft('');
+        }}
+        title={collectionPickerBook ? `Coleções · ${collectionPickerBook.title}` : 'Coleções'}
+        cancelLabel="Concluir"
+      >
+        {collectionPickerBook && (
+          <div className="space-y-4">
+            <p className="text-xs text-muted">
+              Toque nas coleções abaixo para incluir ou remover este livro. O arquivo original
+              permanece intacto.
+            </p>
+
+            {libraryCollections.length > 0 && (
+              <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
+                {libraryCollections.map((col) => {
+                  const isIn = (col.bookIds || []).includes(collectionPickerBook.id);
+                  return (
+                    <button
+                      key={col.id}
+                      type="button"
+                      aria-pressed={isIn}
+                      onClick={() =>
+                        handleToggleBookInCollection(col.id, collectionPickerBook.id)
+                      }
+                      className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left hover:bg-app"
+                    >
+                      <span className="truncate text-xs font-semibold text-ink">
+                        {col.name}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold ${
+                          isIn
+                            ? 'border-accent bg-accent text-accent-ink'
+                            : 'border-line bg-app text-muted'
+                        }`}
+                      >
+                        {isIn && <Check className="h-3 w-3" strokeWidth={2} />}
+                        <span>{isIn ? 'Na coleção' : 'Adicionar'}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleCreateCollection(inlineCollectionDraft, {
+                  attachBookId: collectionPickerBook.id,
+                });
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={inlineCollectionDraft}
+                onChange={(e) => setInlineCollectionDraft(e.target.value)}
+                maxLength={80}
+                placeholder="Nova coleção para este livro..."
+                aria-label="Criar nova coleção e adicionar este livro"
+                className="min-h-[44px] flex-1 rounded-[10px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!inlineCollectionDraft.trim()}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[10px] bg-accent px-3.5 text-xs font-semibold text-accent-ink disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2} />
+                <span>Criar</span>
+              </button>
+            </form>
           </div>
         )}
       </NativeSheet>

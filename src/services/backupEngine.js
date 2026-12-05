@@ -780,6 +780,14 @@ export function smartMergeBackup({
         currentWorkspace.bookReadingSessions,
         incomingSnapshot.bookReadingSessions
       ),
+      libraryCollections: forceReplace
+        ? Array.isArray(incomingSnapshot.libraryCollections)
+          ? incomingSnapshot.libraryCollections
+          : []
+        : mergeById(
+            currentWorkspace.libraryCollections,
+            incomingSnapshot.libraryCollections
+          ),
       profile: mergedProfile,
       streak: mergedStreak,
     },
@@ -1193,6 +1201,21 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'storyArcs',
   'ignoreFillersInProgress',
   'rewatchCount',
+  'reexperiences',
+  'versionType',
+  'medium',
+  'audioMode',
+  'editionType',
+  'physicalFormat',
+  'region',
+  'playMethod',
+  'editionOf',
+  'binding',
+  'bookFormat',
+  'ownershipStatus',
+  'condition',
+  'locationOrBorrower',
+  'lentDate',
   'progress',
   'progressPercent',
   'rating',

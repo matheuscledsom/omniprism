@@ -14,6 +14,11 @@
 import { EPUB_ENGINE_FOLIATE } from '../lib/readerEngineRegistry.js';
 import { resolveSafeZipPath } from './bookImporter.js';
 import {
+  decodeBytesWithDeclaredEncoding,
+  findZipEntryRobust,
+  validateZipSafety,
+} from './epubInspector.js';
+import {
   countWordsInText,
   extractPlainTextFromHtml,
   openEpubDocument as openFallbackEpubDocument,
@@ -70,20 +75,7 @@ function guessMimeFromPath(filePath = '') {
 }
 
 function getZipEntryInsensitive(zip, targetPath) {
-  if (!targetPath) return null;
-  const clean = String(targetPath).replace(/^\/+/, '');
-  const direct = zip.file(clean);
-  if (direct) return direct;
-  let decoded = clean;
-  try {
-    decoded = decodeURIComponent(clean);
-  } catch {
-    decoded = clean;
-  }
-  const directDecoded = zip.file(decoded);
-  if (directDecoded) return directDecoded;
-  const escaped = decoded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return zip.file(new RegExp(`^${escaped}$`, 'i'))?.[0] || null;
+  return findZipEntryRobust(zip, targetPath);
 }
 
 async function computeSha1Bytes(data) {
@@ -235,10 +227,17 @@ export async function openFoliateEpubDocument(blobOrBytes) {
     throw new Error('Não foi possível abrir o arquivo EPUB no motor compatível (ZIP corrompido).');
   }
 
+  const safety = validateZipSafety(zip);
+  if (!safety.ok) {
+    throw new Error(safety.reasons[0] || 'Arquivo EPUB rejeitado por proteção de segurança.');
+  }
+
   const loader = {
     async loadText(uri) {
       const entry = getZipEntryInsensitive(zip, uri);
-      return entry ? entry.async('string') : null;
+      if (!entry) return null;
+      const entryBytes = await entry.async('uint8array');
+      return decodeBytesWithDeclaredEncoding(entryBytes);
     },
     async loadBlob(uri) {
       const entry = getZipEntryInsensitive(zip, uri);
@@ -254,9 +253,11 @@ export async function openFoliateEpubDocument(blobOrBytes) {
   const foliateBook = new EPUB(loader);
   await foliateBook.init();
 
-  const linearSections = (Array.isArray(foliateBook.sections) ? foliateBook.sections : []).filter(
-    (sec) => sec && sec.linear !== 'no' && sec.id
+  const allValidSections = (Array.isArray(foliateBook.sections) ? foliateBook.sections : []).filter(
+    (sec) => sec && sec.id
   );
+  const onlyLinear = allValidSections.filter((sec) => sec.linear !== 'no');
+  const linearSections = onlyLinear.length > 0 ? onlyLinear : allValidSections;
   if (linearSections.length === 0) {
     foliateBook.destroy?.();
     throw new Error('O motor compatível (foliate-js) não encontrou capítulos legíveis neste EPUB.');
@@ -351,28 +352,48 @@ export async function openFoliateEpubDocument(blobOrBytes) {
     }
 
     const section = linearSections[idx];
-    const rawXhtml = (await loader.loadText(section.id)) || '';
-    const sanitized = sanitizeEpubXhtml(rawXhtml);
-    const htmlWithLocalImages = await resolveInlineZipImages(sanitized, section.id);
-    const plainText = extractPlainTextFromHtml(htmlWithLocalImages);
-    const charLength = Math.max(1, plainText.length);
-    const wordCount = countWordsInText(plainText);
+    const title = chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`;
+    try {
+      const rawXhtml = (await loader.loadText(section.id)) || '';
+      const sanitized = sanitizeEpubXhtml(rawXhtml);
+      const htmlWithLocalImages = await resolveInlineZipImages(sanitized, section.id);
+      const plainText = extractPlainTextFromHtml(htmlWithLocalImages);
+      const charLength = Math.max(1, plainText.length);
+      const wordCount = countWordsInText(plainText);
 
-    chapterCharLengths[idx] = charLength;
-    chapterWordCounts[idx] = wordCount;
+      chapterCharLengths[idx] = charLength;
+      chapterWordCounts[idx] = wordCount;
 
-    const chapterObj = {
-      chapterIndex: idx,
-      path: section.id,
-      cfiBase: section.cfi || `/6/${(idx + 1) * 2}`,
-      title: chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`,
-      sanitizedHtml: htmlWithLocalImages,
-      plainText,
-      charLength,
-      wordCount,
-    };
-    chapterCache.set(idx, chapterObj);
-    return chapterObj;
+      const chapterObj = {
+        chapterIndex: idx,
+        path: section.id,
+        cfiBase: section.cfi || `/6/${(idx + 1) * 2}`,
+        title,
+        chapterError: false,
+        sanitizedHtml: htmlWithLocalImages,
+        plainText,
+        charLength,
+        wordCount,
+      };
+      chapterCache.set(idx, chapterObj);
+      return chapterObj;
+    } catch {
+      const placeholder = {
+        chapterIndex: idx,
+        path: section.id,
+        cfiBase: section.cfi || `/6/${(idx + 1) * 2}`,
+        title,
+        chapterError: true,
+        chapterErrorMessage: 'Erro ao carregar este capítulo no motor compatível.',
+        sanitizedHtml:
+          '<p>Não foi possível exibir este capítulo devido a um erro interno no arquivo. Você pode avançar para os demais capítulos normalmente.</p>',
+        plainText: '',
+        charLength: 1,
+        wordCount: 0,
+      };
+      chapterCache.set(idx, placeholder);
+      return placeholder;
+    }
   }
 
   function preloadNextChapterIdle(currentChapterIndex) {

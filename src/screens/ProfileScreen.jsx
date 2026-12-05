@@ -144,8 +144,10 @@ export function ProfileScreen({
   onSaveGeminiKey,
   onReopenOnboarding,
   onUpdateProfile,
+  onAddItem = null,
   onUpdateItem,
   onSelectItem,
+  onOpenDedicatedLibrary = null,
   onOpenJournalComposer,
   onDeletePost,
   onAddPostComment,
@@ -1398,9 +1400,12 @@ export function ProfileScreen({
             }
           >
             <MyLibrarySection
+              mode="compact"
               items={items}
+              onAddItem={onAddItem}
               onUpdateItem={onUpdateItem}
               onSelectItem={onSelectItem}
+              onOpenDedicatedLibrary={onOpenDedicatedLibrary}
             />
           </Suspense>
 

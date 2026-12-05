@@ -15,12 +15,18 @@ import {
   WORK_CINEMA_EPISODES_SECTION_ID,
   WORK_DETAILS_SECTION_ID,
   WORK_DIARY_SECTION_ID,
+  WORK_FORMAT_OWNERSHIP_SECTION_ID,
   WORK_FRANCHISE_SECTION_ID,
   WORK_GAMES_PROGRESS_SECTION_ID,
   WORK_MUSIC_TRACKS_SECTION_ID,
   WORK_RATING_SECTION_ID,
   WORK_READING_PROGRESS_SECTION_ID,
+  WORK_REEXPERIENCE_SECTION_ID,
 } from './sectionIds.js';
+import {
+  buildFormatVersionBadges,
+  hasPhysicalOwnership,
+} from '../../../lib/akashicFields.js';
 import { registerFutureEchoesExampleSection } from './WorkDisabledExampleSection';
 
 // Lazy-load por seção para encolher o chunk inicial de WorkDetailPage.jsx
@@ -30,6 +36,16 @@ const LazyWorkRatingSection = lazy(() =>
 const LazyWorkDetailsSection = lazy(() =>
   import('./WorkDetailsAndAttributionSection').then((m) => ({
     default: m.WorkDetailsAndAttributionSection,
+  }))
+);
+const LazyWorkFormatOwnershipSection = lazy(() =>
+  import('./WorkFormatAndOwnershipSection').then((m) => ({
+    default: m.WorkFormatAndOwnershipSection,
+  }))
+);
+const LazyWorkReexperienceSection = lazy(() =>
+  import('./WorkReexperienceSection').then((m) => ({
+    default: m.WorkReexperienceSection,
   }))
 );
 const LazyWorkBookEditionsSection = lazy(() =>
@@ -75,7 +91,9 @@ function SectionFallback() {
 export const CORE_WORK_SECTION_IDS = Object.freeze([
   WORK_RATING_SECTION_ID,
   WORK_DETAILS_SECTION_ID,
+  WORK_FORMAT_OWNERSHIP_SECTION_ID,
   WORK_BOOK_EDITIONS_SECTION_ID,
+  WORK_REEXPERIENCE_SECTION_ID,
   WORK_FRANCHISE_SECTION_ID,
   WORK_READING_PROGRESS_SECTION_ID,
   WORK_GAMES_PROGRESS_SECTION_ID,
@@ -144,6 +162,28 @@ export function ensureWorkDetailSectionsRegistered() {
     });
   }
 
+  if (!existing.has(WORK_FORMAT_OWNERSHIP_SECTION_ID)) {
+    registerWorkSection('*', {
+      id: WORK_FORMAT_OWNERSHIP_SECTION_ID,
+      slot: 'overview',
+      order: 35,
+      visibleIf: (ctx) =>
+        Boolean(ctx?.item) &&
+        (buildFormatVersionBadges(ctx.item, ctx.allItems).length > 0 ||
+          hasPhysicalOwnership(ctx.item)),
+      render: (ctx) => (
+        <Suspense key={WORK_FORMAT_OWNERSHIP_SECTION_ID} fallback={<SectionFallback />}>
+          <LazyWorkFormatOwnershipSection
+            item={ctx.item}
+            allItems={ctx.allItems}
+            onSelectItem={ctx.onSelectItem}
+            onOpenEditDrawer={ctx.onOpenEditDrawer}
+          />
+        </Suspense>
+      ),
+    });
+  }
+
   if (!existing.has(WORK_BOOK_EDITIONS_SECTION_ID)) {
     registerWorkSection('reading', {
       id: WORK_BOOK_EDITIONS_SECTION_ID,
@@ -161,6 +201,26 @@ export function ensureWorkDetailSectionsRegistered() {
             editionBaseWork={ctx.editionBaseWork}
             linkedBookEditions={ctx.linkedBookEditions}
             onSelectItem={ctx.onSelectItem}
+          />
+        </Suspense>
+      ),
+    });
+  }
+
+  if (!existing.has(WORK_REEXPERIENCE_SECTION_ID)) {
+    registerWorkSection('*', {
+      id: WORK_REEXPERIENCE_SECTION_ID,
+      slot: 'overview',
+      order: 45,
+      visibleIf: (ctx) => Boolean(ctx?.item),
+      render: (ctx) => (
+        <Suspense key={WORK_REEXPERIENCE_SECTION_ID} fallback={<SectionFallback />}>
+          <LazyWorkReexperienceSection
+            item={ctx.item}
+            workDomain={ctx.workDomain}
+            onOpenReexperienceSheet={ctx.onOpenReexperienceSheet}
+            onUpdateItem={ctx.onUpdateItem}
+            showToast={ctx.showToast}
           />
         </Suspense>
       ),
@@ -372,6 +432,17 @@ export function renderFallbackWorkSections(slot, ctx) {
             showToast={ctx.showToast}
           />
         </Suspense>
+        {(buildFormatVersionBadges(ctx.item, ctx.allItems).length > 0 ||
+          hasPhysicalOwnership(ctx.item)) && (
+          <Suspense fallback={<SectionFallback />}>
+            <LazyWorkFormatOwnershipSection
+              item={ctx.item}
+              allItems={ctx.allItems}
+              onSelectItem={ctx.onSelectItem}
+              onOpenEditDrawer={ctx.onOpenEditDrawer}
+            />
+          </Suspense>
+        )}
         {ctx.workDomain === 'reading' &&
           (ctx.editionBaseWork || (ctx.linkedBookEditions?.length || 0) > 0) && (
             <Suspense fallback={<SectionFallback />}>
@@ -382,6 +453,15 @@ export function renderFallbackWorkSections(slot, ctx) {
               />
             </Suspense>
           )}
+        <Suspense fallback={<SectionFallback />}>
+          <LazyWorkReexperienceSection
+            item={ctx.item}
+            workDomain={ctx.workDomain}
+            onOpenReexperienceSheet={ctx.onOpenReexperienceSheet}
+            onUpdateItem={ctx.onUpdateItem}
+            showToast={ctx.showToast}
+          />
+        </Suspense>
         {(ctx.workDomain === 'cinema' ||
           ctx.workDomain === 'reading' ||
           ctx.workDomain === 'games') && (
