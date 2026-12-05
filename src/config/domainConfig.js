@@ -347,6 +347,7 @@ export function normalizeGameEditionType(raw = '') {
   if (low === 'remake') return 'Remake';
   if (low === 'remaster' || low === 'remastered') return 'Remaster';
   if (low === 'port') return 'Port';
+  if (low === 'goty' || low === 'game of the year' || low === 'edicao goty') return 'GOTY';
   if (low === 'coletanea' || low === 'bundle' || low === 'collection') return 'Coletânea';
   if (
     low === 'dlc' ||

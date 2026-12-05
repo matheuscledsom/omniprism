@@ -120,6 +120,11 @@ const WorkAchievementsSheet = lazy(() =>
     default: m.WorkAchievementsSheet,
   }))
 );
+const WorkReexperienceSheet = lazy(() =>
+  import('./work/WorkReexperienceSheet').then((m) => ({
+    default: m.WorkReexperienceSheet,
+  }))
+);
 
 export function computeNextTop4Patch(item, allItems = []) {
   const currentRank = Number(item?.favoriteRank);
@@ -197,6 +202,7 @@ export function WorkDetailPage({
   const [achSyncLoading, setAchSyncLoading] = useState(false);
   const [achSyncFeedback, setAchSyncFeedback] = useState({ type: 'idle', message: '' });
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
+  const [reexperienceSheetOpen, setReexperienceSheetOpen] = useState(false);
   const [achManualUnlockedDraft, setAchManualUnlockedDraft] = useState('');
   const [achManualTotalDraft, setAchManualTotalDraft] = useState('');
   const [steamIdDraft, setSteamIdDraft] = useState(
@@ -1247,6 +1253,12 @@ export function WorkDetailPage({
       onOpenGeminiSettings?.();
     },
     onOpenEditDrawer: openEditDrawer,
+    onOpenReexperienceSheet: () => {
+      setIsEditDrawerOpen(false);
+      setAchievementsModalOpen(false);
+      setLinkSourceModalOpen(false);
+      setReexperienceSheetOpen(true);
+    },
     onSelectEntity: setActiveEntity,
     onSelectItem,
     onQuickCatalogItem,
@@ -2019,6 +2031,20 @@ export function WorkDetailPage({
             setAchSyncFeedback={setAchSyncFeedback}
             handleSyncSteamAchievements={handleSyncSteamAchievements}
             handleSyncRetroAchievements={handleSyncRetroAchievements}
+            onUpdateItem={onUpdateItem}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha sob demanda: Registrar nova re-experiência (Rewatch / Releitura / Rejogada / Revisita) */}
+      {reexperienceSheetOpen && (
+        <Suspense fallback={null}>
+          <WorkReexperienceSheet
+            isOpen={reexperienceSheetOpen}
+            onClose={() => setReexperienceSheetOpen(false)}
+            item={item}
+            workDomain={workDomain}
             onUpdateItem={onUpdateItem}
             showToast={showToast}
           />

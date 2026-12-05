@@ -21,6 +21,22 @@ import {
   normalizeGameEditionType,
 } from '../../config/domainConfig';
 import {
+  CINEMA_AUDIO_MODES,
+  CINEMA_MEDIUMS,
+  CINEMA_VERSION_TYPES,
+  GAMES_AKASHIC_EDITION_OPTIONS,
+  GAMES_PLAY_METHODS,
+  GAMES_REGIONS,
+  MUSIC_EDITION_TYPES,
+  MUSIC_PHYSICAL_FORMATS,
+  OWNERSHIP_CONDITION_OPTIONS,
+  OWNERSHIP_STATUS_OPTIONS,
+  READING_AKASHIC_BOOK_FORMATS,
+  READING_BINDINGS,
+  normalizeOwnershipCondition,
+  normalizeOwnershipStatus,
+} from '../../lib/akashicFields';
+import {
   buildEditionLinkPatch,
   getEditionBaseWorkId,
 } from '../../lib/bookEditions';
@@ -300,7 +316,9 @@ export function WorkEditSheet({
                   }
                   className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
                 >
-                  {BOOK_FORMATS.map((fmt) => (
+                  {Array.from(
+                    new Set([...READING_AKASHIC_BOOK_FORMATS, ...BOOK_FORMATS])
+                  ).map((fmt) => (
                     <option key={fmt} value={fmt}>
                       {fmt}
                     </option>
@@ -351,7 +369,7 @@ export function WorkEditSheet({
                   }
                   className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
                 >
-                  {GAME_EDITION_TYPES.map((ed) => (
+                  {Array.from(new Set([...GAME_EDITION_TYPES, 'GOTY'])).map((ed) => (
                     <option key={ed} value={ed}>
                       {ed}
                     </option>
@@ -1012,6 +1030,358 @@ export function WorkEditSheet({
                   </span>
                 </label>
               )}
+
+              {/* Akashic I — Formato & Versão por Domínio (recolhido em Mais detalhes) */}
+              <div
+                data-testid="edit-format-version-block"
+                className="space-y-3 rounded-[12px] border border-line bg-app p-3 sm:col-span-2"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Formato &amp; Versão (opcional)
+                </p>
+
+                {workDomain === 'cinema' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Versão
+                      </span>
+                      <select
+                        value={item.versionType || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { versionType: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informada</option>
+                        {CINEMA_VERSION_TYPES.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Meio
+                      </span>
+                      <select
+                        value={item.medium || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { medium: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informado</option>
+                        {CINEMA_MEDIUMS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Áudio
+                      </span>
+                      <select
+                        value={item.audioMode || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { audioMode: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informado</option>
+                        {CINEMA_AUDIO_MODES.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+
+                {workDomain === 'music' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Edição Musical
+                      </span>
+                      <select
+                        value={item.editionType || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { editionType: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informada</option>
+                        {MUSIC_EDITION_TYPES.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Formato Físico / Digital
+                      </span>
+                      <select
+                        value={item.physicalFormat || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { physicalFormat: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informado</option>
+                        {MUSIC_PHYSICAL_FORMATS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+
+                {workDomain === 'games' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Edição do Jogo
+                      </span>
+                      <select
+                        value={
+                          normalizeGameEditionType(item.editionType) === 'Jogo'
+                            ? 'Original'
+                            : normalizeGameEditionType(item.editionType)
+                        }
+                        onChange={(e) =>
+                          onUpdateItem(item.id, {
+                            editionType:
+                              e.target.value === 'Original' ? 'Jogo' : e.target.value,
+                          })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        {GAMES_AKASHIC_EDITION_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Região
+                      </span>
+                      <select
+                        value={item.region || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { region: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informada</option>
+                        {GAMES_REGIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Como joguei
+                      </span>
+                      <select
+                        value={item.playMethod || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { playMethod: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informado</option>
+                        {GAMES_PLAY_METHODS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block sm:col-span-3">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Relacionar Original e Remake/Remaster (editionOf)
+                      </span>
+                      <select
+                        value={getEditionBaseWorkId(item)}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, {
+                            editionOf: e.target.value ? String(e.target.value) : null,
+                          })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Nenhum vínculo</option>
+                        {allItems
+                          .filter(
+                            (cand) =>
+                              cand &&
+                              cand.inBacklog !== false &&
+                              cand.id !== item.id &&
+                              inferDomainFromWork(cand) === 'games' &&
+                              getEditionBaseWorkId(cand) !== String(item.id)
+                          )
+                          .map((cand) => (
+                            <option key={cand.id} value={cand.id}>
+                              {cand.title}
+                              {cand.releaseYear ? ` (${cand.releaseYear})` : ''}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+
+                {workDomain === 'reading' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Encadernação
+                      </span>
+                      <select
+                        value={item.binding || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { binding: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informada</option>
+                        {READING_BINDINGS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Formato de Leitura
+                      </span>
+                      <select
+                        value={item.bookFormat || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { bookFormat: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        <option value="">Não informado</option>
+                        {Array.from(
+                          new Set([...READING_AKASHIC_BOOK_FORMATS, ...BOOK_FORMATS])
+                        ).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Akashic I — Mídia Física & Posse (recolhido em Mais detalhes) */}
+              <div
+                data-testid="edit-physical-ownership-block"
+                className="space-y-3 rounded-[12px] border border-line bg-app p-3 sm:col-span-2"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Mídia Física &amp; Posse (opcional)
+                </p>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Posse
+                    </span>
+                    <select
+                      value={normalizeOwnershipStatus(item.ownershipStatus)}
+                      onChange={(e) => {
+                        const nextStatus = normalizeOwnershipStatus(e.target.value);
+                        const patch = { ownershipStatus: nextStatus };
+                        if (nextStatus === 'lent' && !item.lentDate) {
+                          patch.lentDate = getTodayLocalISO();
+                        }
+                        onUpdateItem(item.id, patch);
+                      }}
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                    >
+                      {OWNERSHIP_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Estado de conservação
+                    </span>
+                    <select
+                      value={normalizeOwnershipCondition(item.condition)}
+                      onChange={(e) =>
+                        onUpdateItem(item.id, { condition: e.target.value })
+                      }
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                    >
+                      {OWNERSHIP_CONDITION_OPTIONS.map((opt) => (
+                        <option key={opt.id || 'none'} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Local ou quem pegou emprestado
+                    </span>
+                    <input
+                      type="text"
+                      value={item.locationOrBorrower || ''}
+                      onChange={(e) =>
+                        onUpdateItem(item.id, {
+                          locationOrBorrower: e.target.value.slice(0, 140),
+                        })
+                      }
+                      placeholder="Ex.: Estante, Cartão SD Xteink, Emprestado para João"
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Data do empréstimo (se emprestado)
+                    </span>
+                    <input
+                      type="date"
+                      value={item.lentDate ? String(item.lentDate).slice(0, 10) : ''}
+                      onChange={(e) =>
+                        onUpdateItem(item.id, { lentDate: e.target.value || null })
+                      }
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs tabular-nums text-ink focus:border-accent focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
 
               <label className="block">
                 <span className="mb-1 block text-[11px] font-medium text-muted">

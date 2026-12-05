@@ -6,6 +6,7 @@ import {
   normalizeGameEditionType,
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
+import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
@@ -380,6 +381,7 @@ export function buildCodiceDatabase({
         const clean = String(rawItem.editionOf ?? rawItem.progress_data?.editionOf ?? '').trim();
         return clean && clean !== String(rawItem.id || '') ? clean : null;
       })(),
+      ...extractAkashicWorkFields(rawItem, rawItem.progress_data),
       releasedEpisodesCount:
         Number(rawItem.releasedEpisodesCount) > 0
           ? Math.floor(Number(rawItem.releasedEpisodesCount))

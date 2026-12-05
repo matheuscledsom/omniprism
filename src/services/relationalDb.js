@@ -20,6 +20,7 @@ import {
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
 import { getEditionBaseWorkId } from '../lib/bookEditions.js';
+import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
 import { stripApiKeysFromUrl } from '../api/httpClient.js';
@@ -342,6 +343,7 @@ export function normalizeRelationalWorkRecord(work = {}) {
       const clean = String(work.editionOf ?? work.progress_data?.editionOf ?? '').trim();
       return clean && clean !== String(work.id || '') ? clean : null;
     })(),
+    ...extractAkashicWorkFields(work, work.progress_data),
     releasedEpisodesCount:
       Number(work.releasedEpisodesCount) > 0
         ? Math.floor(Number(work.releasedEpisodesCount))

@@ -26,6 +26,9 @@ export function ListFilterSheet({
   titleModes = [],
   titleMode,
   setTitleMode,
+  onlyPhysical = false,
+  setOnlyPhysical,
+  physicalCount = 0,
   filteredCount = 0,
   onClearAll,
 }) {
@@ -217,6 +220,29 @@ export function ListFilterSheet({
                   {a.name}
                 </button>
               ))}
+            </div>
+          </div>
+        )}
+
+        {typeof setOnlyPhysical === 'function' && (
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-muted">
+              Mídia Física &amp; Posse
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                data-testid="filter-physical-toggle"
+                aria-pressed={Boolean(onlyPhysical)}
+                onClick={() => setOnlyPhysical(!onlyPhysical)}
+                className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium tabular-nums ${
+                  onlyPhysical
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-line bg-app text-muted hover:text-ink'
+                }`}
+              >
+                Físicos ({physicalCount})
+              </button>
             </div>
           </div>
         )}

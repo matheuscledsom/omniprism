@@ -1,6 +1,8 @@
 export const WORK_RATING_SECTION_ID = 'work-rating-and-summary';
 export const WORK_DETAILS_SECTION_ID = 'work-atmosphere-details-attribution';
+export const WORK_FORMAT_OWNERSHIP_SECTION_ID = 'work-format-version-ownership';
 export const WORK_BOOK_EDITIONS_SECTION_ID = 'reading-book-editions';
+export const WORK_REEXPERIENCE_SECTION_ID = 'work-reexperience-log';
 export const WORK_FRANCHISE_SECTION_ID = 'work-franchise-universe';
 export const WORK_READING_PROGRESS_SECTION_ID = 'reading-progress-and-format';
 export const WORK_GAMES_PROGRESS_SECTION_ID = 'games-campaign-and-achievements';

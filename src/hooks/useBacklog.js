@@ -21,6 +21,7 @@ import {
   normalizeGameEditionType,
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
+import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import {
   isCompressedManualCoverDataUrl,
@@ -352,6 +353,7 @@ export function normalizeItem(rawItem, spectatorDna = null) {
       const clean = String(rawItem.editionOf ?? rawItem.progress_data?.editionOf ?? '').trim();
       return clean && clean !== String(rawItem.id || '') ? clean : null;
     })(),
+    ...extractAkashicWorkFields(rawItem),
     releasedEpisodesCount:
       Number(rawItem.releasedEpisodesCount) > 0
         ? Math.floor(Number(rawItem.releasedEpisodesCount))
