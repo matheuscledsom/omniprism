@@ -16,6 +16,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -40,6 +41,19 @@ import {
   resolveMarginPxForViewport,
 } from '../lib/readerLayout.js';
 import {
+  computeScrubPreview,
+  computeScrollTopAfterPrepend,
+  createJumpReturnPoint,
+  createScreenWakeLockController,
+  formatReaderProgressStatus,
+  formatReturnChipLabel,
+  isMeaningfulJump,
+  resolveActiveContinuousChapter,
+  resolveEffectivePageAnimation,
+  resolveNextContinuousLoad,
+  resolveReaderKeyboardAction,
+} from '../lib/readerNavigation.js';
+import {
   buildEpubEngineLocator,
   computeIdealFontSizeForWidth,
   computeReadingSpeedWpm,
@@ -63,6 +77,8 @@ import {
   READER_GESTURE_MODES,
   READER_LINE_HEIGHTS,
   READER_MARGIN_PRESETS,
+  READER_PAGE_ANIMATIONS,
+  READER_TEXT_ALIGNS,
   saveReaderPreferences,
 } from '../lib/readerThemeTokens.js';
 import { filterAndSortCbzImageEntries } from '../services/bookImporter.js';
@@ -84,6 +100,7 @@ import {
   resolveDictionaryLanguage,
 } from '../services/dictionaryService.js';
 import {
+  buildContinuousChapterSectionMarkup,
   buildSandboxedChapterSrcDoc,
   openEpubDocument,
   validateEpubHasReadableText,
@@ -186,6 +203,64 @@ function findDomAnchorXForCharOffset(doc, flow, targetCharOffset) {
       const rect = range.getBoundingClientRect();
       if (rect && (rect.width > 0 || rect.height > 0)) {
         return Math.max(0, rect.left - flowRect.left);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function findDomAnchorYForCharOffset(doc, container, targetCharOffset) {
+  if (
+    !doc ||
+    !container ||
+    typeof doc.createTreeWalker !== 'function' ||
+    typeof doc.createRange !== 'function'
+  ) {
+    return null;
+  }
+  const target = Math.max(0, Math.round(Number(targetCharOffset) || 0));
+  if (target <= 0) return 0;
+
+  try {
+    const containerRect = container.getBoundingClientRect();
+    if (!containerRect || !Number.isFinite(containerRect.top)) return null;
+    const filterShowText =
+      typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
+    const walker = doc.createTreeWalker(container, filterShowText);
+    let accumulated = 0;
+    let node = walker.nextNode();
+    let lastValidNode = null;
+
+    while (node) {
+      const text = String(node.nodeValue || '');
+      const len = text.length;
+      if (len > 0 && /\S/.test(text)) {
+        lastValidNode = node;
+        if (accumulated + len >= target) {
+          const localOffset = Math.max(0, Math.min(len - 1, target - accumulated));
+          const range = doc.createRange();
+          range.setStart(node, localOffset);
+          range.setEnd(node, Math.min(len, localOffset + 1));
+          const rect = range.getBoundingClientRect();
+          if (rect && (rect.width > 0 || rect.height > 0)) {
+            return Math.max(0, rect.top - containerRect.top);
+          }
+        }
+        accumulated += len;
+      }
+      node = walker.nextNode();
+    }
+
+    if (lastValidNode && String(lastValidNode.nodeValue || '').length > 0) {
+      const len = String(lastValidNode.nodeValue).length;
+      const range = doc.createRange();
+      range.setStart(lastValidNode, Math.max(0, len - 1));
+      range.setEnd(lastValidNode, len);
+      const rect = range.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        return Math.max(0, rect.top - containerRect.top);
       }
     }
   } catch {
@@ -348,6 +423,39 @@ function EinkReaderModalInner({
   // Preferências persistidas globalmente no aparelho
   const [prefs, setPrefs] = useState(() => loadReaderPreferences());
   const updatePrefs = useCallback((patch) => {
+    const affectsSrcDoc =
+      patch &&
+      (patch.readingMode !== undefined ||
+        patch.theme !== undefined ||
+        patch.warmth !== undefined ||
+        patch.dimmer !== undefined ||
+        patch.fontSize !== undefined ||
+        patch.lineHeight !== undefined ||
+        patch.marginPreset !== undefined ||
+        patch.fontFamily !== undefined ||
+        patch.textAlign !== undefined ||
+        patch.hyphenation !== undefined);
+
+    if (
+      affectsSrcDoc &&
+      epubDocRef.current &&
+      chapterDataRef.current &&
+      currentChapterIndexRef.current !== chapterDataRef.current.chapterIndex
+    ) {
+      const targetIdx = currentChapterIndexRef.current;
+      epubDocRef.current
+        .loadChapter(targetIdx)
+        .then((syncedData) => {
+          chapterDataRef.current = syncedData;
+          setChapterData(syncedData);
+          setPrefs((prev) => saveReaderPreferences({ ...prev, ...patch }));
+        })
+        .catch(() => {
+          setPrefs((prev) => saveReaderPreferences({ ...prev, ...patch }));
+        });
+      return;
+    }
+
     setPrefs((prev) => {
       const next = saveReaderPreferences({ ...prev, ...patch });
       return next;
@@ -433,6 +541,10 @@ function EinkReaderModalInner({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [bookmarkFeedback, setBookmarkFeedback] = useState('');
+  const [jumpReturnPoint, setJumpReturnPoint] = useState(null);
+  const [scrubPreviewPct, setScrubPreviewPct] = useState(null);
+  const [continuousSeedNonce, setContinuousSeedNonce] = useState(0);
+  const [fixedPageFading, setFixedPageFading] = useState(false);
   const bookmarkFeedbackTimerRef = useRef(null);
   const gestureMachineRef = useRef(null);
   const tapFlushTimerRef = useRef(null);
@@ -444,10 +556,22 @@ function EinkReaderModalInner({
   const goBackwardPageRef = useRef(null);
   const toggleBookmarkRef = useRef(null);
   const captureSelectionFromIframeRef = useRef(null);
+  const loadedContinuousChaptersRef = useRef([]);
+  const continuousLoadingRef = useRef(false);
+  const continuousCfiTimerRef = useRef(null);
+  const isScrubDraggingRef = useRef(false);
+  const scrubOriginRef = useRef(null);
+  const activeTocItemRef = useRef(null);
+  const wakeLockControllerRef = useRef(null);
+  const prevFixedPageRef = useRef(0);
   const stageSizeRef = useRef(stageSize);
   stageSizeRef.current = stageSize;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const themeTokensRef = useRef(themeTokens);
+  themeTokensRef.current = themeTokens;
+  const bookHighlightsRef = useRef(book?.highlights || []);
+  bookHighlightsRef.current = book?.highlights || [];
   const currentCharOffsetRef = useRef(currentCharOffset);
   currentCharOffsetRef.current = currentCharOffset;
   const currentChapterIndexRef = useRef(currentChapterIndex);
@@ -461,6 +585,11 @@ function EinkReaderModalInner({
   const activeEpubEngineRef = useRef(activeEpubEngine);
   activeEpubEngineRef.current = activeEpubEngine;
   const reducedMotion = prefersReducedMotionNow();
+  const effectivePageAnimation = resolveEffectivePageAnimation(prefs.pageAnimation, reducedMotion);
+
+  if (!wakeLockControllerRef.current) {
+    wakeLockControllerRef.current = createScreenWakeLockController();
+  }
 
   if (!gestureMachineRef.current) {
     gestureMachineRef.current = createReaderGestureMachine({
@@ -556,16 +685,64 @@ function EinkReaderModalInner({
     };
   }, []);
 
-  // Limpa timers de gestos, feedback e listeners do iframe ao desmontar
+  // Limpa timers de gestos, feedback, Wake Lock e listeners do iframe ao desmontar
   useEffect(() => {
     return () => {
       if (tapFlushTimerRef.current) clearTimeout(tapFlushTimerRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (bookmarkFeedbackTimerRef.current) clearTimeout(bookmarkFeedbackTimerRef.current);
+      if (continuousCfiTimerRef.current) clearTimeout(continuousCfiTimerRef.current);
       iframeCleanupRef.current?.();
       iframeCleanupRef.current = null;
+      wakeLockControllerRef.current?.release?.().catch(() => {});
     };
   }, []);
+
+  // Screen Wake Lock (mantém tela acesa durante a leitura com fallback silencioso)
+  useEffect(() => {
+    const controller = wakeLockControllerRef.current;
+    if (!controller) return undefined;
+    if (loading || loadError || !prefs.keepScreenAwake) {
+      controller.release().catch(() => {});
+      return undefined;
+    }
+
+    controller.acquire().catch(() => {});
+    const onVisibility = () => {
+      controller.handleVisibilityChange().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      controller.release().catch(() => {});
+    };
+  }, [prefs.keepScreenAwake, loading, loadError]);
+
+  // Rola o item ativo do Sumário para o centro ao abrir a folha de TOC
+  useEffect(() => {
+    if (activeSheet !== 'toc') return undefined;
+    const timer = setTimeout(() => {
+      activeTocItemRef.current?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [activeSheet]);
+
+  // Transição suave de esmaecer para PDF / CBZ quando pageAnimation === 'fade'
+  useEffect(() => {
+    if (book?.format !== 'pdf' && book?.format !== 'cbz') return undefined;
+    const prev = prevFixedPageRef.current;
+    prevFixedPageRef.current = fixedPageIndex;
+    if (prev === fixedPageIndex || effectivePageAnimation !== 'fade') return undefined;
+    setFixedPageFading(true);
+    const raf =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => setFixedPageFading(false))
+        : setTimeout(() => setFixedPageFading(false), 16);
+    return () => {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+      else clearTimeout(raf);
+    };
+  }, [book?.format, fixedPageIndex, effectivePageAnimation]);
 
   // Carrega OpenDyslexic somente quando escolhida
   useEffect(() => {
@@ -616,6 +793,8 @@ function EinkReaderModalInner({
     }
     cbzZipRef.current = null;
     cbzPathsRef.current = [];
+    loadedContinuousChaptersRef.current = [];
+    continuousLoadingRef.current = false;
   }, []);
 
   // Carrega livro e inicializa motor do formato
@@ -625,6 +804,8 @@ function EinkReaderModalInner({
     const init = async () => {
       setLoading(true);
       setLoadError('');
+      setJumpReturnPoint(null);
+      setScrubPreviewPct(null);
       cleanupFormatResources();
 
       try {
@@ -1002,6 +1183,108 @@ function EinkReaderModalInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book?.id, loading, loadError]);
 
+  // Helpers de rolagem contínua real entre capítulos (EPUB OmniPrism e foliate-js)
+  const scrollIframeToContinuousPosition = useCallback((doc, win, chIndex, charOffset, charLength) => {
+    if (!doc || !win) return false;
+    const section = doc.querySelector(`section.omniprism-chapter[data-chapter-index="${chIndex}"]`);
+    if (!section) return false;
+    const safeOffset = Math.max(0, Number(charOffset) || 0);
+    const safeLen = Math.max(1, Number(charLength) || Number(section.dataset.charLength) || 1);
+    const anchorY = findDomAnchorYForCharOffset(doc, section, safeOffset);
+    let targetY;
+    if (anchorY !== null && Number.isFinite(anchorY)) {
+      targetY = Math.max(0, Math.round(section.offsetTop + anchorY - 24));
+    } else {
+      const ratio = Math.max(0, Math.min(1, safeOffset / safeLen));
+      const span = Math.max(0, section.offsetHeight - stageSizeRef.current.height * 0.4);
+      targetY = Math.max(0, Math.round(section.offsetTop + ratio * span));
+    }
+    win.scrollTo(0, targetY);
+    return true;
+  }, []);
+
+  const maybeLoadAdjacentContinuousChapter = useCallback(async (doc, win) => {
+    const epubDoc = epubDocRef.current;
+    if (
+      !epubDoc ||
+      !doc ||
+      !win ||
+      prefsRef.current.readingMode !== 'scroll' ||
+      continuousLoadingRef.current ||
+      iframeRef.current?.contentDocument !== doc
+    ) {
+      return;
+    }
+
+    const flow = doc.getElementById('omniprism-reader-flow');
+    if (!flow) return;
+
+    const decision = resolveNextContinuousLoad({
+      loadedIndices: loadedContinuousChaptersRef.current,
+      totalChapters: epubDoc.chapterCount,
+      scrollTop: win.scrollY,
+      scrollHeight: doc.documentElement.scrollHeight,
+      clientHeight: win.innerHeight || stageSizeRef.current.height,
+    });
+
+    if (!decision.direction || decision.chapterIndex === null) return;
+    if (loadedContinuousChaptersRef.current.includes(decision.chapterIndex)) return;
+
+    continuousLoadingRef.current = true;
+    try {
+      const adjacentData = await epubDoc.loadChapter(decision.chapterIndex);
+      if (
+        !adjacentData ||
+        iframeRef.current?.contentDocument !== doc ||
+        prefsRef.current.readingMode !== 'scroll' ||
+        loadedContinuousChaptersRef.current.includes(decision.chapterIndex)
+      ) {
+        return;
+      }
+
+      const markup = buildContinuousChapterSectionMarkup({
+        chapterIndex: decision.chapterIndex,
+        title: adjacentData.title || epubDoc.getChapterTitle(decision.chapterIndex),
+        sanitizedHtml: adjacentData.sanitizedHtml,
+        charLength: adjacentData.charLength,
+        themeTokens: themeTokensRef.current,
+        highlights: bookHighlightsRef.current,
+      });
+
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(markup, 'text/html');
+      const sectionEl = parsed.body?.firstElementChild;
+      if (!sectionEl) return;
+
+      const importedNode = doc.importNode(sectionEl, true);
+      if (decision.direction === 'prev') {
+        const beforeScrollTop = win.scrollY;
+        const beforeScrollHeight = doc.documentElement.scrollHeight;
+        flow.insertBefore(importedNode, flow.firstElementChild);
+        const afterScrollHeight = doc.documentElement.scrollHeight;
+        const compensatedTop = computeScrollTopAfterPrepend({
+          previousScrollTop: beforeScrollTop,
+          previousScrollHeight: beforeScrollHeight,
+          nextScrollHeight: afterScrollHeight,
+        });
+        win.scrollTo(0, compensatedTop);
+      } else {
+        flow.appendChild(importedNode);
+      }
+
+      loadedContinuousChaptersRef.current = [
+        ...loadedContinuousChaptersRef.current,
+        decision.chapterIndex,
+      ].sort((a, b) => a - b);
+      setChapterCharLengths(epubDoc.getChapterCharLengths());
+      setChapterWordCounts(epubDoc.getChapterWordCounts());
+    } catch {
+      // Falha silenciosa em capítulo adjacente para não travar a rolagem
+    } finally {
+      continuousLoadingRef.current = false;
+    }
+  }, []);
+
   // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo
   const loadEpubChapter = useCallback(async (chIndex, targetCharOffset = 0) => {
     const epubDoc = epubDocRef.current;
@@ -1012,10 +1295,8 @@ function EinkReaderModalInner({
     const safeOffset = Math.max(0, Math.min(data.charLength, targetCharOffset));
     currentChapterIndexRef.current = safeIdx;
     currentCharOffsetRef.current = safeOffset;
-    chapterDataRef.current = data;
     setCurrentChapterIndex(safeIdx);
     setCurrentCharOffset(safeOffset);
-    setChapterData(data);
     setChapterCharLengths(epubDoc.getChapterCharLengths());
     setChapterWordCounts(epubDoc.getChapterWordCounts());
     if (typeof epubDoc.buildCfi === 'function') {
@@ -1024,28 +1305,38 @@ function EinkReaderModalInner({
       setCurrentCfi(null);
     }
 
-    // Se permaneceu no mesmo capítulo em cache, o iframe não dispara onLoad: realinha já
-    if (prevChapterData === data) {
-      if (prefsRef.current.readingMode === 'swipe') {
-        realignPaginatedIframeRef.current?.(
-          stageSizeRef.current.width,
-          stageSizeRef.current.height
-        );
-      } else {
-        const doc = iframeRef.current?.contentDocument;
-        const win = iframeRef.current?.contentWindow;
-        if (doc && win) {
-          const chLen = Math.max(1, data.charLength || 1);
-          const ratio = Math.max(0, Math.min(1, safeOffset / chLen));
-          const maxScroll = Math.max(
-            0,
-            doc.documentElement.scrollHeight - stageSizeRef.current.height
-          );
-          win.scrollTo(0, Math.round(ratio * maxScroll));
-        }
+    // Em rolagem contínua, se o capítulo já está montado no iframe, rola direto sem recarregar
+    if (prefsRef.current.readingMode === 'scroll') {
+      const doc = iframeRef.current?.contentDocument;
+      const win = iframeRef.current?.contentWindow;
+      if (
+        doc &&
+        win &&
+        loadedContinuousChaptersRef.current.includes(safeIdx) &&
+        scrollIframeToContinuousPosition(doc, win, safeIdx, safeOffset, data.charLength)
+      ) {
+        maybeLoadAdjacentContinuousChapter(doc, win);
+        return;
       }
+      chapterDataRef.current = data;
+      setChapterData(data);
+      if (prevChapterData === data) {
+        setContinuousSeedNonce((n) => n + 1);
+      }
+      return;
     }
-  }, []);
+
+    chapterDataRef.current = data;
+    setChapterData(data);
+
+    // Se permaneceu no mesmo capítulo em cache no modo paginado, o iframe não dispara onLoad: realinha já
+    if (prevChapterData === data) {
+      realignPaginatedIframeRef.current?.(
+        stageSizeRef.current.width,
+        stageSizeRef.current.height
+      );
+    }
+  }, [scrollIframeToContinuousPosition, maybeLoadAdjacentContinuousChapter]);
 
   useEffect(() => {
     if (book?.format !== 'epub' || !epubDocRef.current || loading) return undefined;
@@ -1529,37 +1820,160 @@ function EinkReaderModalInner({
   goForwardPageRef.current = goForwardPage;
   goBackwardPageRef.current = goBackwardPage;
 
-  // Atalhos de teclado no desktop (Esc fecha, setas viram página)
+  // Captura posição atual e registra ponto de retorno para o chip "Voltar onde estava"
+  const captureCurrentReadingPosition = useCallback(
+    (reason = 'jump') =>
+      createJumpReturnPoint({
+        format: book?.format || 'epub',
+        chapterIndex: currentChapterIndexRef.current,
+        charOffset: currentCharOffsetRef.current,
+        pageIndex: fixedPageIndex,
+        currentPage: progressSnapshot.currentPage,
+        progressPct: progressSnapshot.progressPct,
+        chapterTitle: progressSnapshot.chapterTitle,
+        reason,
+      }),
+    [book?.format, fixedPageIndex, progressSnapshot.currentPage, progressSnapshot.progressPct, progressSnapshot.chapterTitle]
+  );
+
+  const jumpToBookPosition = useCallback(
+    ({
+      chapterIndex = null,
+      charOffset = 0,
+      pageIndex = null,
+      reason = 'jump',
+      recordReturn = true,
+      explicitOrigin = null,
+      targetPct = null,
+    } = {}) => {
+      const origin = explicitOrigin || captureCurrentReadingPosition(reason);
+      if (book?.format === 'epub' && chapterIndex !== null && chapterIndex !== undefined) {
+        const target = {
+          format: 'epub',
+          chapterIndex,
+          charOffset: Math.max(0, Number(charOffset) || 0),
+          progressPct: targetPct ?? origin.progressPct,
+        };
+        if (recordReturn && isMeaningfulJump(origin, target)) {
+          setJumpReturnPoint(origin);
+        }
+        chapterPageIndexRef.current = 0;
+        prevPageIndexRef.current = 0;
+        setChapterPageIndex(0);
+        loadEpubChapter(chapterIndex, charOffset);
+      } else if (pageIndex !== null && pageIndex !== undefined) {
+        const clamped = Math.max(0, Math.min(fixedTotalPages - 1, Math.round(Number(pageIndex) || 0)));
+        const target = { format: book?.format || 'pdf', pageIndex: clamped };
+        if (recordReturn && isMeaningfulJump(origin, target)) {
+          setJumpReturnPoint(origin);
+        }
+        setFixedPageIndex(clamped);
+      }
+    },
+    [book?.format, captureCurrentReadingPosition, fixedTotalPages, loadEpubChapter]
+  );
+
+  const handleReturnToJumpOrigin = useCallback(() => {
+    if (!jumpReturnPoint) return;
+    hapticTap();
+    const target = jumpReturnPoint;
+    setJumpReturnPoint(null);
+    if (target.format === 'epub') {
+      loadEpubChapter(target.chapterIndex, target.charOffset);
+    } else {
+      setFixedPageIndex(Math.max(0, Math.min(fixedTotalPages - 1, target.pageIndex)));
+    }
+  }, [jumpReturnPoint, fixedTotalPages, loadEpubChapter]);
+
+  // Atalhos de teclado no desktop (setas, Espaço, PageUp/PageDown, Home/End, Ctrl/Cmd+F, Esc)
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
-        if (e.key === 'Escape') {
-          setActiveSheet(null);
+      const isInputFocused = Boolean(
+        e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)
+      );
+      const action = resolveReaderKeyboardAction({
+        key: e.key,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        isInputFocused,
+        activeSheet,
+        hasSelection: Boolean(selectionState),
+        readingMode: book?.format === 'epub' ? prefs.readingMode : 'swipe',
+        rtl: book?.format === 'cbz' && prefs.mangaDirection === 'rtl',
+        allowSearch: book?.format !== 'cbz',
+      });
+      if (action === 'none') return;
+
+      e.preventDefault();
+      if (action === 'close-sheet') {
+        setActiveSheet(null);
+        return;
+      }
+      if (action === 'close-selection') {
+        setSelectionState(null);
+        setDictState(null);
+        return;
+      }
+      if (action === 'close-reader') {
+        flushProgressNow().finally(() => onClose?.());
+        return;
+      }
+      if (action === 'open-search') {
+        setHudOpen(true);
+        setActiveSheet('search');
+        return;
+      }
+      if (action === 'next-page' || action === 'next-chapter') {
+        goForwardPage();
+        return;
+      }
+      if (action === 'prev-page' || action === 'prev-chapter') {
+        goBackwardPage();
+        return;
+      }
+      if (
+        action === 'scroll-page-down' ||
+        action === 'scroll-page-up' ||
+        action === 'scroll-line-down' ||
+        action === 'scroll-line-up'
+      ) {
+        const win = iframeRef.current?.contentWindow;
+        if (win) {
+          const step =
+            action === 'scroll-page-down'
+              ? Math.round(stageSizeRef.current.height * 0.85)
+              : action === 'scroll-page-up'
+                ? -Math.round(stageSizeRef.current.height * 0.85)
+                : action === 'scroll-line-down'
+                  ? 72
+                  : -72;
+          win.scrollBy({ top: step, behavior: reducedMotion ? 'auto' : 'smooth' });
         }
         return;
       }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (selectionState) {
-          setSelectionState(null);
-          setDictState(null);
-        } else if (activeSheet) {
-          setActiveSheet(null);
+      if (action === 'go-start') {
+        if (book?.format === 'epub') {
+          jumpToBookPosition({ chapterIndex: 0, charOffset: 0, reason: 'keyboard', targetPct: 0 });
         } else {
-          flushProgressNow().finally(() => onClose?.());
+          jumpToBookPosition({ pageIndex: 0, reason: 'keyboard', targetPct: 0 });
         }
         return;
       }
-      if (activeSheet) return;
-      const isMangaRtl = book?.format === 'cbz' && prefs.mangaDirection === 'rtl';
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        if (isMangaRtl) goBackwardPage();
-        else goForwardPage();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        if (isMangaRtl) goForwardPage();
-        else goBackwardPage();
+      if (action === 'go-end') {
+        if (book?.format === 'epub' && epubDocRef.current) {
+          const lastCh = Math.max(0, epubDocRef.current.chapterCount - 1);
+          const lastLen = chapterCharLengths[lastCh] || 0;
+          jumpToBookPosition({
+            chapterIndex: lastCh,
+            charOffset: lastLen,
+            reason: 'keyboard',
+            targetPct: 100,
+          });
+        } else {
+          jumpToBookPosition({ pageIndex: fixedTotalPages - 1, reason: 'keyboard', targetPct: 100 });
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1568,9 +1982,14 @@ function EinkReaderModalInner({
     activeSheet,
     selectionState,
     book?.format,
+    prefs.readingMode,
     prefs.mangaDirection,
+    reducedMotion,
+    chapterCharLengths,
+    fixedTotalPages,
     goForwardPage,
     goBackwardPage,
+    jumpToBookPosition,
     flushProgressNow,
     onClose,
   ]);
@@ -1587,6 +2006,10 @@ function EinkReaderModalInner({
     const initW = stageSizeRef.current.width;
     const initH = stageSizeRef.current.height;
     const initMargin = resolveMarginPxForViewport(initW, prefs.marginPreset);
+    const seedIdx =
+      chapterData.chapterIndex !== undefined
+        ? chapterData.chapterIndex
+        : currentChapterIndexRef.current;
     return buildSandboxedChapterSrcDoc({
       sanitizedHtml: chapterData.sanitizedHtml,
       themeTokens,
@@ -1594,20 +2017,31 @@ function EinkReaderModalInner({
       fontSize: prefs.fontSize,
       lineHeight: prefs.lineHeight,
       marginPx: initMargin,
+      textAlign: prefs.textAlign,
+      hyphenation: prefs.hyphenation,
       readingMode: prefs.readingMode,
       viewportWidth: initW,
       viewportHeight: initH,
       extraFontFaceCss: prefs.fontFamily === 'opendyslexic' ? openDyslexicCss : '',
       highlights: book?.highlights || [],
+      chapterIndex: seedIdx,
+      chapterTitle:
+        chapterData.title ||
+        epubDocRef.current?.getChapterTitle(seedIdx) ||
+        `Capítulo ${seedIdx + 1}`,
+      chapterCharLength: chapterData.charLength || 1,
     });
   }, [
     book?.format,
     book?.highlights,
     chapterData,
+    continuousSeedNonce,
     themeTokens,
     activeFontMeta.cssStack,
     prefs.fontSize,
     prefs.lineHeight,
+    prefs.textAlign,
+    prefs.hyphenation,
     prefs.readingMode,
     prefs.fontFamily,
     prefs.marginPreset,
@@ -1722,20 +2156,31 @@ function EinkReaderModalInner({
       if (doc.documentElement) doc.documentElement.scrollLeft = 0;
       if (doc.body) doc.body.scrollLeft = 0;
 
-      if (animate && !reducedMotion && pageDelta !== 0 && Math.abs(pageDelta) === 1) {
-        const startOffset = pageDelta * Math.min(layout.pageStride, 180);
-        flow.style.transition = 'none';
-        flow.style.transform = `translate3d(${startOffset}px, 0, 0)`;
-        // Força frame para animar suavemente até 0 sem rebote
-        void flow.offsetWidth;
-        flow.style.transition = 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)';
-        flow.style.transform = 'translate3d(0, 0, 0)';
+      if (animate && effectivePageAnimation !== 'none' && pageDelta !== 0 && Math.abs(pageDelta) === 1) {
+        if (effectivePageAnimation === 'fade') {
+          flow.style.transition = 'none';
+          flow.style.transform = '';
+          flow.style.opacity = '0.24';
+          void flow.offsetWidth;
+          flow.style.transition = 'opacity 160ms ease-out';
+          flow.style.opacity = '1';
+        } else {
+          const startOffset = pageDelta * Math.min(layout.pageStride, 180);
+          flow.style.transition = 'none';
+          flow.style.opacity = '1';
+          flow.style.transform = `translate3d(${startOffset}px, 0, 0)`;
+          // Força frame para animar suavemente até 0 sem rebote
+          void flow.offsetWidth;
+          flow.style.transition = 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)';
+          flow.style.transform = 'translate3d(0, 0, 0)';
+        }
       } else {
         flow.style.transition = 'none';
+        flow.style.opacity = '1';
         flow.style.transform = '';
       }
     },
-    [prefs.readingMode, prefs.marginPreset, stageSize.width, reducedMotion]
+    [prefs.readingMode, prefs.marginPreset, stageSize.width, effectivePageAnimation]
   );
 
   useEffect(() => {
@@ -1924,20 +2369,92 @@ function EinkReaderModalInner({
           .catch(() => {});
       }
     } else if (flow && prefsRef.current.readingMode === 'scroll') {
+      const firstSection = flow.querySelector('section.omniprism-chapter');
+      const seedIdx = firstSection
+        ? Math.max(0, Number(firstSection.dataset.chapterIndex) || 0)
+        : currentChapterIndexRef.current;
+      loadedContinuousChaptersRef.current = [seedIdx];
+      continuousLoadingRef.current = false;
+
       const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
-      const ratio = Math.max(0, Math.min(1, currentCharOffsetRef.current / chLen));
-      const maxScroll = Math.max(0, doc.documentElement.scrollHeight - stageSizeRef.current.height);
-      win.scrollTo(0, Math.round(ratio * maxScroll));
+      if (
+        !scrollIframeToContinuousPosition(
+          doc,
+          win,
+          seedIdx,
+          currentCharOffsetRef.current,
+          chLen
+        )
+      ) {
+        const ratio = Math.max(0, Math.min(1, currentCharOffsetRef.current / chLen));
+        const maxScroll = Math.max(
+          0,
+          doc.documentElement.scrollHeight - stageSizeRef.current.height
+        );
+        win.scrollTo(0, Math.round(ratio * maxScroll));
+      }
+
+      maybeLoadAdjacentContinuousChapter(doc, win);
+      if (doc.fonts?.ready && typeof doc.fonts.ready.then === 'function') {
+        doc.fonts.ready
+          .then(() => {
+            if (
+              iframeRef.current?.contentDocument === doc &&
+              prefsRef.current.readingMode === 'scroll'
+            ) {
+              maybeLoadAdjacentContinuousChapter(doc, win);
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     const onScroll = () => {
       if (prefsRef.current.readingMode !== 'scroll') return;
-      const maxScroll = Math.max(1, doc.documentElement.scrollHeight - stageSizeRef.current.height);
-      const ratio = Math.max(0, Math.min(1, win.scrollY / maxScroll));
-      const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
-      const nextOff = Math.round(ratio * chLen);
-      currentCharOffsetRef.current = nextOff;
-      setCurrentCharOffset(nextOff);
+      const sectionNodes = Array.from(doc.querySelectorAll('section.omniprism-chapter'));
+      if (sectionNodes.length > 0) {
+        const sectionsMeta = sectionNodes.map((sec) => ({
+          chapterIndex: Math.max(0, Number(sec.dataset.chapterIndex) || 0),
+          top: sec.offsetTop || 0,
+          height: sec.offsetHeight || 1,
+          charLength: Math.max(1, Number(sec.dataset.charLength) || 1),
+        }));
+        const active = resolveActiveContinuousChapter({
+          sections: sectionsMeta,
+          scrollTop: win.scrollY,
+          viewportHeight: win.innerHeight || stageSizeRef.current.height,
+        });
+
+        if (active.chapterIndex !== currentChapterIndexRef.current) {
+          currentChapterIndexRef.current = active.chapterIndex;
+          setCurrentChapterIndex(active.chapterIndex);
+        }
+        currentCharOffsetRef.current = active.charOffset;
+        setCurrentCharOffset(active.charOffset);
+
+        if (
+          activeEpubEngineRef.current === EPUB_ENGINE_FOLIATE &&
+          typeof epubDocRef.current?.buildCfi === 'function'
+        ) {
+          if (continuousCfiTimerRef.current) clearTimeout(continuousCfiTimerRef.current);
+          continuousCfiTimerRef.current = setTimeout(() => {
+            continuousCfiTimerRef.current = null;
+            epubDocRef.current
+              ?.buildCfi(currentChapterIndexRef.current, currentCharOffsetRef.current)
+              .then((cfi) => setCurrentCfi(cfi))
+              .catch(() => {});
+          }, 350);
+        }
+      } else {
+        const maxScroll = Math.max(1, doc.documentElement.scrollHeight - stageSizeRef.current.height);
+        const ratio = Math.max(0, Math.min(1, win.scrollY / maxScroll));
+        const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
+        const nextOff = Math.round(ratio * chLen);
+        currentCharOffsetRef.current = nextOff;
+        setCurrentCharOffset(nextOff);
+      }
+
+      maybeLoadAdjacentContinuousChapter(doc, win);
     };
 
     const captureSelection = () => {
@@ -2022,6 +2539,8 @@ function EinkReaderModalInner({
   }, [
     book?.language,
     realignPaginatedIframe,
+    scrollIframeToContinuousPosition,
+    maybeLoadAdjacentContinuousChapter,
     handleGesturePointerDown,
     handleGesturePointerMove,
     handleGesturePointerCancel,
@@ -2182,6 +2701,21 @@ function EinkReaderModalInner({
     const merged = mergeBookHighlights(book.highlights, [entry]);
     const res = await updateBookFileMetadata(book.id, { highlights: merged });
     if (res.ok) {
+      if (
+        book.format === 'epub' &&
+        prefsRef.current.readingMode === 'scroll' &&
+        epubDocRef.current &&
+        chapterDataRef.current &&
+        currentChapterIndexRef.current !== chapterDataRef.current.chapterIndex
+      ) {
+        const synced = await epubDocRef.current
+          .loadChapter(currentChapterIndexRef.current)
+          .catch(() => null);
+        if (synced) {
+          chapterDataRef.current = synced;
+          setChapterData(synced);
+        }
+      }
       setBook((prev) => (prev ? { ...prev, highlights: merged } : prev));
       setSelectionState(null);
       setDictState(null);
@@ -2271,25 +2805,94 @@ function EinkReaderModalInner({
     showToast({ message: 'Destaques exportados em .md.', type: 'success' });
   };
 
-  const handleScrubProgress = (pctVal) => {
-    const pct = Math.max(0, Math.min(100, Number(pctVal) || 0));
-    if (book?.format === 'epub' && chapterCharLengths.length > 0) {
-      const totalChars = chapterCharLengths.reduce((acc, n) => acc + n, 0);
-      let targetChar = Math.round((pct / 100) * totalChars);
-      let chIdx = 0;
-      while (chIdx < chapterCharLengths.length - 1 && targetChar > chapterCharLengths[chIdx]) {
-        targetChar -= chapterCharLengths[chIdx];
-        chIdx += 1;
-      }
-      loadEpubChapter(chIdx, targetChar);
-    } else {
-      const idx = Math.max(0, Math.min(fixedTotalPages - 1, Math.round((pct / 100) * (fixedTotalPages - 1))));
-      setFixedPageIndex(idx);
+  const commitScrubProgress = (pctVal, explicitOrigin = null) => {
+    const preview = computeScrubPreview({
+      pct: pctVal,
+      format: book?.format || 'epub',
+      chapterCharLengths,
+      getChapterTitle: (idx) => epubDocRef.current?.getChapterTitle(idx) || '',
+      fixedTotalPages,
+      totalPages: progressSnapshot.totalPages,
+      toc,
+    });
+    if (book?.format === 'epub' && preview.targetChapterIndex !== null) {
+      jumpToBookPosition({
+        chapterIndex: preview.targetChapterIndex,
+        charOffset: preview.targetCharOffset,
+        reason: 'scrubber',
+        explicitOrigin,
+        targetPct: preview.progressPct,
+      });
+    } else if (preview.targetPageIndex !== null) {
+      jumpToBookPosition({
+        pageIndex: preview.targetPageIndex,
+        reason: 'scrubber',
+        explicitOrigin,
+        targetPct: preview.progressPct,
+      });
     }
   };
 
+  const handleScrubPointerStart = () => {
+    isScrubDraggingRef.current = true;
+    scrubOriginRef.current = captureCurrentReadingPosition('scrubber');
+    setScrubPreviewPct(Math.round(progressSnapshot.progressPct));
+  };
+
+  const handleScrubChange = (pctVal) => {
+    const pct = Math.max(0, Math.min(100, Number(pctVal) || 0));
+    if (isScrubDraggingRef.current) {
+      setScrubPreviewPct(pct);
+      return;
+    }
+    commitScrubProgress(pct);
+  };
+
+  const handleScrubPointerEnd = (pctVal) => {
+    if (!isScrubDraggingRef.current) return;
+    isScrubDraggingRef.current = false;
+    const origin = scrubOriginRef.current;
+    scrubOriginRef.current = null;
+    const targetPct = pctVal !== undefined ? Number(pctVal) : scrubPreviewPct;
+    setScrubPreviewPct(null);
+    if (targetPct !== null && Number.isFinite(targetPct)) {
+      commitScrubProgress(targetPct, origin);
+    }
+  };
+
+  const activeScrubPreview = useMemo(() => {
+    if (scrubPreviewPct === null) return null;
+    return computeScrubPreview({
+      pct: scrubPreviewPct,
+      format: book?.format || 'epub',
+      chapterCharLengths,
+      getChapterTitle: (idx) => epubDocRef.current?.getChapterTitle(idx) || '',
+      fixedTotalPages,
+      totalPages: progressSnapshot.totalPages,
+      toc,
+    });
+  }, [
+    scrubPreviewPct,
+    book?.format,
+    chapterCharLengths,
+    fixedTotalPages,
+    progressSnapshot.totalPages,
+    toc,
+  ]);
+
+  const formattedProgressLine = formatReaderProgressStatus({
+    readingMode: prefs.readingMode,
+    format: book?.format || 'epub',
+    currentPage: progressSnapshot.currentPage,
+    totalPages: progressSnapshot.totalPages,
+    remainingPages: progressSnapshot.remainingPages,
+    progressPct: progressSnapshot.progressPct,
+    chapterTitle: progressSnapshot.chapterTitle,
+  });
+
   const isFixedLayout = book?.format === 'pdf' || book?.format === 'cbz';
   const currentFontIdx = READER_FONT_SIZE_STEPS.indexOf(prefs.fontSize);
+  const wakeLockSupported = wakeLockControllerRef.current?.isSupported ?? false;
 
   return (
     <div
@@ -2373,7 +2976,7 @@ function EinkReaderModalInner({
             <button
               type="button"
               aria-label={isCurrentBookmarked ? 'Remover marcador desta página' : 'Marcar esta página'}
-              onClick={handleToggleBookmark}
+              onClick={() => handleToggleBookmark()}
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px]"
               style={{ color: isCurrentBookmarked ? themeTokens.accent : themeTokens.text }}
             >
@@ -2471,6 +3074,42 @@ function EinkReaderModalInner({
               fill={bookmarkFeedback === 'Marcador salvo' ? themeTokens.accent : 'none'}
             />
             <span>{bookmarkFeedback}</span>
+          </div>
+        )}
+        {jumpReturnPoint && !loading && !loadError && (
+          <div
+            data-testid="reader-return-jump-chip"
+            className={`absolute left-3 z-20 inline-flex items-center overflow-hidden rounded-full border shadow-sm ${
+              hudOpen ? 'bottom-28' : 'bottom-3'
+            }`}
+            style={{
+              backgroundColor: themeTokens.surface,
+              borderColor: themeTokens.border,
+              color: themeTokens.text,
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleReturnToJumpOrigin}
+              className="inline-flex min-h-[44px] items-center gap-1.5 pl-3.5 pr-2.5 text-xs font-medium tabular-nums"
+              style={{ color: themeTokens.text }}
+            >
+              <Undo2
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.75}
+                style={{ color: themeTokens.accent }}
+              />
+              <span>{formatReturnChipLabel(jumpReturnPoint, prefs.readingMode)}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Dispensar voltar onde estava"
+              onClick={() => setJumpReturnPoint(null)}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center border-l"
+              style={{ borderColor: themeTokens.border, color: themeTokens.muted }}
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </button>
           </div>
         )}
         {loading ? (
@@ -2708,10 +3347,13 @@ function EinkReaderModalInner({
             className="flex h-full w-full items-center justify-center overflow-auto p-2"
             style={{
               transform: `translate3d(${dragOffsetX}px, 0, 0)`,
+              opacity: fixedPageFading ? 0.28 : 1,
               transition:
-                !isDragging && !reducedMotion
+                !isDragging && effectivePageAnimation === 'slide'
                   ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)'
-                  : 'none',
+                  : !isDragging && effectivePageAnimation === 'fade'
+                    ? 'opacity 160ms ease-out'
+                    : 'none',
             }}
           >
             {pdfPageDataUrls[fixedPageIndex] ? (
@@ -2733,10 +3375,13 @@ function EinkReaderModalInner({
             className="flex h-full w-full items-center justify-center overflow-hidden p-1"
             style={{
               transform: `translate3d(${dragOffsetX}px, 0, 0)`,
+              opacity: fixedPageFading ? 0.28 : 1,
               transition:
-                !isDragging && !reducedMotion
+                !isDragging && effectivePageAnimation === 'slide'
                   ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)'
-                  : 'none',
+                  : !isDragging && effectivePageAnimation === 'fade'
+                    ? 'opacity 160ms ease-out'
+                    : 'none',
             }}
           >
             {cbzCurrentUrl ? (
@@ -2936,13 +3581,62 @@ function EinkReaderModalInner({
       {hudOpen && !loading && !loadError && (
         <div
           data-testid="reader-bottom-hud"
-          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-3 space-y-2"
+          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-2.5 space-y-2"
           style={{
             backgroundColor: themeTokens.surface,
             borderColor: themeTokens.border,
             color: themeTokens.text,
           }}
         >
+          {/* Barra de progresso fina + resumo em tabular-nums (ou prévia durante o arraste do scrubber) */}
+          <div className="space-y-1.5">
+            {activeScrubPreview ? (
+              <div
+                data-testid="reader-scrubber-preview"
+                className="flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums"
+                style={{ color: themeTokens.accent }}
+              >
+                <span className="truncate">{activeScrubPreview.chapterTitle}</span>
+                <span className="shrink-0">
+                  {book?.format === 'epub' && prefs.readingMode === 'scroll'
+                    ? `${Math.round(activeScrubPreview.progressPct)}%`
+                    : `Pág. ${activeScrubPreview.estimatedPage} · ${Math.round(activeScrubPreview.progressPct)}%`}
+                </span>
+              </div>
+            ) : (
+              <div
+                data-testid="reader-hud-progress-label"
+                className="flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                style={{ color: themeTokens.muted }}
+              >
+                <span className="truncate">{formattedProgressLine}</span>
+                <span className="shrink-0">
+                  Cap. {progressSnapshot.timeRemaining.chapterLabel} · Livro{' '}
+                  {progressSnapshot.timeRemaining.bookLabel}
+                </span>
+              </div>
+            )}
+            <div
+              data-testid="reader-thin-progress-bar"
+              className="h-1 w-full overflow-hidden rounded-full"
+              style={{ backgroundColor: themeTokens.border }}
+            >
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      scrubPreviewPct !== null ? scrubPreviewPct : progressSnapshot.progressPct
+                    )
+                  )}%`,
+                  backgroundColor: themeTokens.accent,
+                }}
+              />
+            </div>
+          </div>
+
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -2959,8 +3653,16 @@ function EinkReaderModalInner({
               min={0}
               max={100}
               step={1}
-              value={Math.round(progressSnapshot.progressPct)}
-              onChange={(e) => handleScrubProgress(e.target.value)}
+              value={
+                scrubPreviewPct !== null
+                  ? scrubPreviewPct
+                  : Math.round(progressSnapshot.progressPct)
+              }
+              onPointerDown={handleScrubPointerStart}
+              onChange={(e) => handleScrubChange(e.target.value)}
+              onPointerUp={(e) => handleScrubPointerEnd(e.currentTarget.value)}
+              onPointerCancel={() => handleScrubPointerEnd()}
+              onKeyUp={(e) => handleScrubPointerEnd(e.currentTarget.value)}
               aria-label="Posição de leitura no livro"
               className="min-h-[44px] flex-1 cursor-pointer accent-current"
               style={{ color: themeTokens.accent }}
@@ -2989,10 +3691,7 @@ function EinkReaderModalInner({
           color: themeTokens.muted,
         }}
       >
-        <span className="truncate">
-          Pág. {progressSnapshot.currentPage} de {progressSnapshot.totalPages} · Faltam{' '}
-          {progressSnapshot.remainingPages} págs · {Math.round(progressSnapshot.progressPct)}%
-        </span>
+        <span className="truncate">{formattedProgressLine}</span>
         <span className="shrink-0">
           Cap. {progressSnapshot.timeRemaining.chapterLabel} · Livro{' '}
           {progressSnapshot.timeRemaining.bookLabel}
@@ -3074,19 +3773,50 @@ function EinkReaderModalInner({
               ]}
             />
             {prefs.readingMode === 'swipe' && (
-              <div data-testid="reader-gesture-mode-control" className="space-y-1.5">
-                <p className="text-xs font-medium text-muted">Gestos de virada</p>
-                <NativeSegmentedControl
-                  ariaLabel="Gestos de virada de página"
-                  value={prefs.gestureMode}
-                  onChange={(val) => updatePrefs({ gestureMode: val })}
-                  options={READER_GESTURE_MODES.map((g) => ({
-                    value: g.id,
-                    label: g.label,
-                  }))}
-                />
-              </div>
+              <>
+                <div data-testid="reader-gesture-mode-control" className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted">Gestos de virada</p>
+                  <NativeSegmentedControl
+                    ariaLabel="Gestos de virada de página"
+                    value={prefs.gestureMode}
+                    onChange={(val) => updatePrefs({ gestureMode: val })}
+                    options={READER_GESTURE_MODES.map((g) => ({
+                      value: g.id,
+                      label: g.label,
+                    }))}
+                  />
+                </div>
+                <div data-testid="reader-page-animation-control" className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted">Animação de virada</p>
+                  <NativeSegmentedControl
+                    ariaLabel="Animação de virada de página"
+                    value={prefs.pageAnimation}
+                    onChange={(val) => updatePrefs({ pageAnimation: val })}
+                    options={READER_PAGE_ANIMATIONS.map((a) => ({
+                      value: a.id,
+                      label: a.label,
+                    }))}
+                  />
+                </div>
+              </>
             )}
+            <div data-testid="reader-wakelock-control" className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-muted">Manter tela acesa</p>
+                {!wakeLockSupported && (
+                  <span className="text-[11px] text-subtle">Indisponível neste navegador</span>
+                )}
+              </div>
+              <NativeSegmentedControl
+                ariaLabel="Manter tela acesa durante a leitura"
+                value={prefs.keepScreenAwake ? 'on' : 'off'}
+                onChange={(val) => updatePrefs({ keepScreenAwake: val === 'on' })}
+                options={[
+                  { value: 'on', label: 'Ativa' },
+                  { value: 'off', label: 'Desligada' },
+                ]}
+              />
+            </div>
             {book?.format === 'cbz' && (
               <div className="pt-2 space-y-1.5">
                 <p className="text-xs font-medium text-muted">Direção Mangá / HQ</p>
@@ -3285,6 +4015,32 @@ function EinkReaderModalInner({
                   }))}
                 />
               </div>
+
+              <div data-testid="reader-text-align-control" className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Alinhamento</p>
+                <NativeSegmentedControl
+                  ariaLabel="Alinhamento do texto"
+                  value={prefs.textAlign}
+                  onChange={(val) => updatePrefs({ textAlign: val })}
+                  options={READER_TEXT_ALIGNS.map((a) => ({
+                    value: a.id,
+                    label: a.label,
+                  }))}
+                />
+              </div>
+
+              <div data-testid="reader-hyphenation-control" className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Hifenização</p>
+                <NativeSegmentedControl
+                  ariaLabel="Hifenização automática"
+                  value={prefs.hyphenation ? 'on' : 'off'}
+                  onChange={(val) => updatePrefs({ hyphenation: val === 'on' })}
+                  options={[
+                    { value: 'on', label: 'Ativa' },
+                    { value: 'off', label: 'Desligada' },
+                  ]}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -3309,28 +4065,44 @@ function EinkReaderModalInner({
               return (
                 <button
                   key={entry.id}
+                  ref={isActive ? activeTocItemRef : null}
                   type="button"
+                  aria-current={isActive ? 'true' : undefined}
+                  data-testid={isActive ? 'reader-toc-active-item' : undefined}
                   onClick={() => {
                     hapticTap();
                     if (book?.format === 'epub') {
-                      setChapterPageIndex(0);
-                      loadEpubChapter(entry.chapterIndex, 0);
+                      jumpToBookPosition({
+                        chapterIndex: entry.chapterIndex,
+                        charOffset: 0,
+                        reason: 'toc',
+                      });
                     } else if (entry.pageIndex !== undefined) {
-                      setFixedPageIndex(entry.pageIndex);
+                      jumpToBookPosition({
+                        pageIndex: entry.pageIndex,
+                        reason: 'toc',
+                      });
                     }
                     setActiveSheet(null);
                     setHudOpen(false);
                   }}
                   className={`flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs ${
-                    isActive ? 'font-semibold text-accent' : 'text-ink hover:bg-app'
+                    isActive ? 'bg-elevated font-semibold text-accent' : 'text-ink hover:bg-app'
                   }`}
                 >
                   <span className="truncate">{entry.label}</span>
-                  {entry.pageIndex !== undefined && (
-                    <span className="shrink-0 tabular-nums text-[11px] text-subtle">
-                      Pág. {entry.pageIndex + 1}
-                    </span>
-                  )}
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {isActive && (
+                      <span className="rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                        Atual
+                      </span>
+                    )}
+                    {entry.pageIndex !== undefined && (
+                      <span className="tabular-nums text-[11px] text-subtle">
+                        Pág. {entry.pageIndex + 1}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -3384,9 +4156,16 @@ function EinkReaderModalInner({
                     onClick={() => {
                       hapticTap();
                       if (book?.format === 'epub') {
-                        loadEpubChapter(hit.chapterIndex, hit.charOffset || 0);
+                        jumpToBookPosition({
+                          chapterIndex: hit.chapterIndex,
+                          charOffset: hit.charOffset || 0,
+                          reason: 'search',
+                        });
                       } else if (hit.pageIndex !== undefined) {
-                        setFixedPageIndex(hit.pageIndex);
+                        jumpToBookPosition({
+                          pageIndex: hit.pageIndex,
+                          reason: 'search',
+                        });
                       }
                       setActiveSheet(null);
                       setHudOpen(false);
@@ -3477,16 +4256,49 @@ function EinkReaderModalInner({
                       book.format === 'epub' &&
                       hl.engine &&
                       hl.engine !== activeEpubEngine;
+                    const canJumpHighlight =
+                      (book.format === 'epub' && hl.locator?.chapterIndex !== undefined) ||
+                      hl.locator?.pageIndex !== undefined;
                     return (
                       <article key={hl.id} className="space-y-1 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-subtle">
-                          <span>
-                            {hl.location
-                              ? `Pos. ${hl.location}`
-                              : hl.page
-                                ? `Pág. ${hl.page}`
-                                : 'Destaque'}
-                          </span>
+                          {canJumpHighlight ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                hapticTap();
+                                if (book.format === 'epub' && hl.locator?.chapterIndex !== undefined) {
+                                  jumpToBookPosition({
+                                    chapterIndex: hl.locator.chapterIndex,
+                                    charOffset: hl.locator.charOffset || 0,
+                                    reason: 'highlight',
+                                  });
+                                } else if (hl.locator?.pageIndex !== undefined) {
+                                  jumpToBookPosition({
+                                    pageIndex: hl.locator.pageIndex,
+                                    reason: 'highlight',
+                                  });
+                                }
+                                setActiveSheet(null);
+                                setHudOpen(false);
+                              }}
+                              className="inline-flex min-h-[44px] items-center font-semibold text-accent hover:underline"
+                            >
+                              {hl.location
+                                ? `Ir para Pos. ${hl.location}`
+                                : hl.page
+                                  ? `Ir para Pág. ${hl.page}`
+                                  : 'Ir ao trecho'}
+                            </button>
+                          ) : (
+                            <span>
+                              {hl.location
+                                ? `Pos. ${hl.location}`
+                                : hl.page
+                                  ? `Pág. ${hl.page}`
+                                  : 'Destaque'}
+                            </span>
+                          )}
                           {originLabel && (
                             <span className="rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
                               {originLabel}
@@ -3526,10 +4338,18 @@ function EinkReaderModalInner({
                         <button
                           type="button"
                           onClick={() => {
+                            hapticTap();
                             if (book.format === 'epub' && bm.locator?.chapterIndex !== undefined) {
-                              loadEpubChapter(bm.locator.chapterIndex, bm.locator.charOffset || 0);
+                              jumpToBookPosition({
+                                chapterIndex: bm.locator.chapterIndex,
+                                charOffset: bm.locator.charOffset || 0,
+                                reason: 'bookmark',
+                              });
                             } else if (bm.locator?.pageIndex !== undefined) {
-                              setFixedPageIndex(bm.locator.pageIndex);
+                              jumpToBookPosition({
+                                pageIndex: bm.locator.pageIndex,
+                                reason: 'bookmark',
+                              });
                             }
                             setActiveSheet(null);
                             setHudOpen(false);

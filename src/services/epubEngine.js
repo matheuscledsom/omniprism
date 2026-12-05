@@ -802,35 +802,8 @@ export async function openEpubDocument(blobOrBytes, options = {}) {
   };
 }
 
-/**
- * Monta o HTML completo (`srcDoc`) do capítulo sanitizado para o iframe sandboxed
- * (sem `allow-scripts`), aplicando tokens de tema diretamente no fundo/texto (sem overlay)
- * e bloqueando toda requisição remota via CSP interna.
- */
-export function buildSandboxedChapterSrcDoc({
-  sanitizedHtml = '',
-  themeTokens,
-  fontCssStack = 'Georgia, serif',
-  fontSize = 18,
-  lineHeight = 1.5,
-  marginPx = 28,
-  readingMode = 'swipe',
-  viewportWidth = 390,
-  viewportHeight = 640,
-  extraFontFaceCss = '',
-  highlights = [],
-} = {}) {
-  const safeWidth = Math.max(200, Math.floor(Number(viewportWidth) || 390));
-  const safeHeight = Math.max(260, Math.floor(Number(viewportHeight) || 640));
-  const safeMargin = Math.max(12, Math.round(Number(marginPx) || 28));
-  const isPaginated = readingMode === 'swipe';
-  const colLayout = computeColumnLayout({
-    viewportWidth: safeWidth,
-    paddingX: safeMargin,
-  });
-
-  // Destaca trechos salvos no capítulo (substituição segura em texto visível)
-  let markedHtml = sanitizedHtml;
+function applyHighlightsToSanitizedHtml(sanitizedHtml = '', highlights = [], themeTokens = {}) {
+  let markedHtml = String(sanitizedHtml || '');
   const activeHighlights = (Array.isArray(highlights) ? highlights : []).filter(
     (h) => h && h.text && h.text.length >= 4
   );
@@ -850,6 +823,63 @@ export function buildSandboxedChapterSrcDoc({
       // Ignora regex inválida
     }
   }
+  return markedHtml;
+}
+
+/**
+ * Monta o trecho `<section class="omniprism-chapter">` de um capítulo sanitizado
+ * para inserção incremental (prepend/append) no modo de rolagem contínua real.
+ */
+export function buildContinuousChapterSectionMarkup({
+  chapterIndex = 0,
+  title = '',
+  sanitizedHtml = '',
+  charLength = 0,
+  themeTokens = {},
+  highlights = [],
+} = {}) {
+  const safeIdx = Math.max(0, Math.floor(Number(chapterIndex) || 0));
+  const safeLen = Math.max(1, Math.floor(Number(charLength) || 1));
+  const markedHtml = applyHighlightsToSanitizedHtml(sanitizedHtml, highlights, themeTokens);
+  const safeTitleAttr = escapeHtmlAttr(title || `Capítulo ${safeIdx + 1}`);
+  return `<section class="omniprism-chapter" data-chapter-index="${safeIdx}" data-char-length="${safeLen}" data-chapter-title="${safeTitleAttr}">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</section>`;
+}
+
+/**
+ * Monta o HTML completo (`srcDoc`) do capítulo sanitizado para o iframe sandboxed
+ * (sem `allow-scripts`), aplicando tokens de tema diretamente no fundo/texto (sem overlay)
+ * e bloqueando toda requisição remota via CSP interna.
+ */
+export function buildSandboxedChapterSrcDoc({
+  sanitizedHtml = '',
+  themeTokens,
+  fontCssStack = 'Georgia, serif',
+  fontSize = 18,
+  lineHeight = 1.5,
+  marginPx = 28,
+  textAlign = 'left',
+  hyphenation = true,
+  readingMode = 'swipe',
+  viewportWidth = 390,
+  viewportHeight = 640,
+  extraFontFaceCss = '',
+  highlights = [],
+  chapterIndex = 0,
+  chapterTitle = '',
+  chapterCharLength = 0,
+} = {}) {
+  const safeWidth = Math.max(200, Math.floor(Number(viewportWidth) || 390));
+  const safeHeight = Math.max(260, Math.floor(Number(viewportHeight) || 640));
+  const safeMargin = Math.max(12, Math.round(Number(marginPx) || 28));
+  const safeAlign = textAlign === 'justify' ? 'justify' : 'left';
+  const safeHyphens = hyphenation === false ? 'none' : 'auto';
+  const isPaginated = readingMode === 'swipe';
+  const colLayout = computeColumnLayout({
+    viewportWidth: safeWidth,
+    paddingX: safeMargin,
+  });
+
+  const markedHtml = applyHighlightsToSanitizedHtml(sanitizedHtml, highlights, themeTokens);
 
   const maxImgH = Math.max(220, safeHeight - 80);
 
@@ -895,7 +925,7 @@ export function buildSandboxedChapterSrcDoc({
         column-width: var(--reader-col-w, ${colLayout.columnWidth}px);
         column-gap: var(--reader-col-gap, ${colLayout.columnGap}px);
         column-fill: auto;
-        will-change: transform;
+        will-change: transform, opacity;
         user-select: text;
         -webkit-user-select: text;
       }
@@ -926,15 +956,29 @@ export function buildSandboxedChapterSrcDoc({
         box-sizing: border-box;
         max-width: 720px;
         margin: 0 auto;
-        padding: 24px var(--reader-pad-x, ${colLayout.paddingX}px) 64px var(--reader-pad-x, ${colLayout.paddingX}px);
+        padding: 24px var(--reader-pad-x, ${colLayout.paddingX}px) 72px var(--reader-pad-x, ${colLayout.paddingX}px);
         user-select: text;
         -webkit-user-select: text;
       }
+      .omniprism-chapter + .omniprism-chapter {
+        margin-top: 2.5rem;
+        padding-top: 2rem;
+        border-top: 1px solid ${themeTokens.border || 'currentColor'};
+      }
     `;
+
+  const continuousInitialSection = buildContinuousChapterSectionMarkup({
+    chapterIndex,
+    title: chapterTitle,
+    sanitizedHtml,
+    charLength: chapterCharLength || sanitizedHtml.length || 1,
+    themeTokens,
+    highlights,
+  });
 
   const bodyMarkup = isPaginated
     ? `<div id="omniprism-reader-viewport"><div id="omniprism-reader-track"><article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article></div></div>`
-    : `<div id="omniprism-reader-viewport"><article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article></div>`;
+    : `<div id="omniprism-reader-viewport"><article id="omniprism-reader-flow">${continuousInitialSection}</article></div>`;
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -951,7 +995,8 @@ ${paginatedCss}
   color: ${themeTokens.text};
   word-wrap: break-word;
   overflow-wrap: break-word;
-  hyphens: auto;
+  hyphens: ${safeHyphens};
+  -webkit-hyphens: ${safeHyphens};
   text-rendering: optimizeLegibility;
 }
 #omniprism-reader-flow * {
@@ -965,7 +1010,7 @@ ${paginatedCss}
 }
 #omniprism-reader-flow p {
   margin: 0 0 0.9em 0;
-  text-align: left;
+  text-align: ${safeAlign};
 }
 #omniprism-reader-flow h1,
 #omniprism-reader-flow h2,
