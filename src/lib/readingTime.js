@@ -6,7 +6,7 @@
  *
  * Regras centralizadas:
  * - Sessão mínima: 10 s (`MIN_SESSION_DURATION_SECONDS`)
- * - Pausa automática por ociosidade: 60 s (`SESSION_IDLE_TIMEOUT_MS`)
+ * - Pausa automática por ociosidade: 180 s / 3 min (`SESSION_IDLE_TIMEOUT_MS`)
  * - Unificação de sessões do mesmo livro separadas por < 2 min (`SESSION_COALESCE_GAP_MS`)
  * - Divisão automática na meia-noite LOCAL (`YYYY-MM-DD`, nunca `toISOString().slice(0, 10)`)
  * - Sessões antigas sem `activeMs`: nunca apagadas; limitadas a 30 min (`LEGACY_SESSION_MAX_MS`),
@@ -15,7 +15,7 @@
 
 export const MIN_SESSION_DURATION_SECONDS = 10;
 export const MIN_SESSION_DURATION_MS = MIN_SESSION_DURATION_SECONDS * 1000;
-export const SESSION_IDLE_TIMEOUT_MS = 60_000;
+export const SESSION_IDLE_TIMEOUT_MS = 180_000;
 export const SESSION_COALESCE_GAP_MS = 2 * 60 * 1000;
 export const SESSION_AUTOSAVE_INTERVAL_MS = 15_000;
 export const LEGACY_SESSION_MAX_MINUTES = 30;

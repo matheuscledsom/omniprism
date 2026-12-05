@@ -37,7 +37,7 @@ export function ReadingTimeSettingsList({ prefs, onUpdatePrefs }) {
     <div data-testid="reading-time-settings-list" className="space-y-4">
       <NativeGroupedList
         header="Registro de tempo de leitura"
-        footer="Pausa automaticamente ao sair da aba, perder foco ou ficar 60 s sem interação. Sessões menores que 10 s são descartadas."
+        footer="Pausa automaticamente ao sair da aba, perder foco ou ficar 3 min sem interação. Desligar pausa apenas o tempo: posição, marcadores e retomada continuam salvos."
       >
         <NativeRow
           title="Registrar tempo de leitura"

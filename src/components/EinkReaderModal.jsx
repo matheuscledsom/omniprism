@@ -1149,8 +1149,8 @@ function EinkReaderModalInner({
     };
   }, [bookId, reloadNonce, cleanupFormatResources]);
 
-  // Gravador de sessões ativas (salva a cada ~15 s, pausa em visibilitychange/blur/idle 60 s,
-  // ignora < 10 s, divide na meia-noite local e unifica < 2 min)
+  // Gravador de sessões ativas (salva a cada ~15 s, pausa em visibilitychange/blur/idle 180 s,
+  // ignora < 10 s, divide na meia-noite local e unifica < 2 min; posição/locator persiste independente)
   useEffect(() => {
     if (!book?.id || loading || loadError) return undefined;
 
@@ -1220,6 +1220,7 @@ function EinkReaderModalInner({
     window.addEventListener('focus', handleFocus);
     window.addEventListener('pointerdown', handleUserActivity, { passive: true });
     window.addEventListener('keydown', handleUserActivity, { passive: true });
+    window.addEventListener('wheel', handleUserActivity, { passive: true });
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
@@ -1229,6 +1230,7 @@ function EinkReaderModalInner({
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('pointerdown', handleUserActivity);
       window.removeEventListener('keydown', handleUserActivity);
+      window.removeEventListener('wheel', handleUserActivity);
       window.removeEventListener('pagehide', handlePageHide);
       tracker.flush({ forceClose: true }).catch(() => {});
       sessionTrackerRef.current = null;
@@ -2502,6 +2504,7 @@ function EinkReaderModalInner({
     }
 
     const onScroll = () => {
+      sessionTrackerRef.current?.recordInteraction({ position: latestPositionRef.current });
       if (prefsRef.current.readingMode !== 'scroll') return;
       const sectionNodes = Array.from(doc.querySelectorAll('section.omniprism-chapter'));
       if (sectionNodes.length > 0) {

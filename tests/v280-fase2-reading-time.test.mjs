@@ -29,9 +29,12 @@ import {
 } from '../src/lib/readingTime.js';
 import {
   clearBookStorageMemoryForTests,
+  getBookFileById,
   listBookReadingSessions,
+  putBookFileRaw,
   resolveLinkedBookCatalogSync,
   saveBookReadingSession,
+  updateBookFileMetadata,
 } from '../src/services/bookStorage.js';
 import {
   buildCodiceDatabase,
@@ -55,9 +58,9 @@ function createMemoryStorage() {
 }
 
 describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico Legado e Métricas', () => {
-  it('1. Tracker acumula tempo ativo com pausa (blur/visibility), ociosidade (60 s), descarte < 10 s e interruptor mestre', async () => {
+  it('1. Tracker acumula tempo ativo com pausa (blur/visibility), ociosidade (180 s / 3 min), descarte < 10 s e interruptor mestre', async () => {
     assert.equal(MIN_SESSION_DURATION_SECONDS, 10);
-    assert.equal(SESSION_IDLE_TIMEOUT_MS, 60_000);
+    assert.equal(SESSION_IDLE_TIMEOUT_MS, 180_000);
     assert.equal(SESSION_COALESCE_GAP_MS, 120_000);
 
     const saved = [];
@@ -78,7 +81,7 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
     assert.equal(shortRes.ignoredTooShort, true);
     assert.equal(saved.length, 0);
 
-    // b) Interruptor mestre desligado (`enabled: false`) -> nunca persiste
+    // b) Interruptor mestre desligado (`enabled: false`) -> nunca persiste tempo
     const disabled = createReadingSessionTracker({
       bookId: 'book-1',
       enabled: false,
@@ -94,8 +97,8 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
     assert.equal(disRes.disabled, true);
     assert.equal(saved.length, 0);
 
-    // c) Sessão ativa: 30 s lendo -> 5 min ocioso (conta só 60 s até pausa) ->
-    // interação retoma -> 20 s lendo -> pausa manual (blur) 4 min -> retoma + 10 s = 120 s ativos
+    // c) Sessão ativa: 30 s lendo -> 5 min ocioso (conta só 180 s / 3 min até pausa) ->
+    // interação retoma -> 20 s lendo -> pausa manual (blur) 4 min -> retoma + 10 s = 240 s ativos
     const tracker = createReadingSessionTracker({
       bookId: 'book-1',
       nowFn: () => clockMs,
@@ -113,11 +116,11 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
       position: { chapterIndex: 1, charOffset: 600, page: 13, progressPct: 11 },
     });
 
-    // Fica 5 minutos sem tocar -> só os primeiros 60 s contam como leitura ativa
+    // Fica 5 minutos sem tocar -> só os primeiros 180 s (3 min) contam como leitura ativa
     clockMs += 5 * 60_000;
     assert.equal(tracker.checkIdle(), true);
     assert.equal(tracker.isIdlePaused(), true);
-    assert.equal(Math.round(tracker.getActiveDurationMs()), 90_000);
+    assert.equal(Math.round(tracker.getActiveDurationMs()), 210_000);
 
     // Interação retoma e lê mais 20 s
     tracker.recordInteraction({
@@ -139,9 +142,9 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
 
     const res = await tracker.flush({ forceClose: true });
     assert.equal(res.saved, true);
-    assert.equal(res.activeMs, 120_000);
+    assert.equal(res.activeMs, 240_000);
     assert.equal(saved.length, 1);
-    assert.equal(saved[0].activeMs, 120_000);
+    assert.equal(saved[0].activeMs, 240_000);
     assert.equal(saved[0].localDate, '2026-12-02');
     assert.equal(saved[0].startPosition.page, 12);
     assert.equal(saved[0].endPosition.page, 16);
@@ -586,5 +589,117 @@ describe('OMNIPRISM v2.8.0 — Fase 2: Tempo de Leitura Ativo, Datas, Histórico
     assert.equal(statsSrc.includes('<table'), false);
     assert.match(workProgSrc, /work-reading-time-summary/);
     assert.equal(/<(input|textarea|select)\b/i.test(workProgSrc), false);
+  });
+
+  it('9. Interruptor mestre desligado preserva posição/marcadores/retomada, defaults ligados e sessão antiga + nova não duplicam', async () => {
+    // a) Todos os interruptores de exibição e histórico antigo vêm LIGADOS por padrão
+    assert.equal(DEFAULT_READER_PREFS.trackReadingTime, true);
+    assert.equal(DEFAULT_READER_PREFS.includeLegacyReadingHistory, true);
+    assert.equal(DEFAULT_READER_PREFS.showReadingTotal, true);
+    assert.equal(DEFAULT_READER_PREFS.showReadingToday, true);
+    assert.equal(DEFAULT_READER_PREFS.showReadingDates, true);
+    assert.equal(DEFAULT_READER_PREFS.showReadingSessionDetail, true);
+
+    // b) Com interruptor mestre desligado, zero sessões de tempo são gravadas,
+    // mas locator, progresso, marcadores e retomada de leitura continuam persistidos normalmente
+    clearBookStorageMemoryForTests();
+    await putBookFileRaw({
+      id: 'bk-no-timer',
+      title: 'Livro Sem Cronômetro',
+      format: 'epub',
+      currentPage: 10,
+      totalPages: 200,
+      progressPct: 5,
+      status: 'reading',
+      locator: { kind: 'epub', chapterIndex: 0, charOffset: 300 },
+      bookmarks: [],
+    });
+
+    let clockMs = new Date(2026, 11, 5, 10, 0, 0, 0).getTime();
+    const disabledTracker = createReadingSessionTracker({
+      bookId: 'bk-no-timer',
+      enabled: false,
+      nowFn: () => clockMs,
+      persistSession: (rec) => saveBookReadingSession(rec),
+    });
+    clockMs += 120_000;
+    const trackerRes = await disabledTracker.flush({ forceClose: true });
+    assert.equal(trackerRes.saved, false);
+    assert.equal(trackerRes.disabled, true);
+
+    // Persistência de posição/marcador acontece em book_files independentemente do tracker
+    const nextLocator = { kind: 'epub', chapterIndex: 3, charOffset: 1450 };
+    const nextBookmark = { id: 'bm-1', locator: nextLocator, page: 54, label: 'Cap. 4 · Pág. 54' };
+    const upd = await updateBookFileMetadata('bk-no-timer', {
+      locator: nextLocator,
+      currentPage: 54,
+      progressPct: 27,
+      bookmarks: [nextBookmark],
+    });
+    assert.equal(upd.ok, true);
+
+    const reopened = await getBookFileById('bk-no-timer');
+    assert.deepEqual(reopened.locator, nextLocator);
+    assert.equal(reopened.currentPage, 54);
+    assert.equal(reopened.progressPct, 27);
+    assert.equal(reopened.bookmarks.length, 1);
+    assert.equal(reopened.bookmarks[0].id, 'bm-1');
+
+    const sessionsAfterDisabled = await listBookReadingSessions({ bookId: 'bk-no-timer' });
+    assert.equal(sessionsAfterDisabled.length, 0);
+
+    // Verifica no código do leitor que flushProgressNow e handleToggleBookmark não dependem de trackReadingTime
+    const readerSrc = fs.readFileSync(path.resolve('src/components/EinkReaderModal.jsx'), 'utf8');
+    const flushBlock = readerSrc.slice(
+      readerSrc.indexOf('const flushProgressNow ='),
+      readerSrc.indexOf('const updateCharOffsetForPage =')
+    );
+    assert.equal(flushBlock.includes('trackReadingTime'), false);
+
+    // c) Sessão antiga (sem activeMs) + sessão nova (com activeMs) do mesmo livro nunca contam em dobro,
+    // mesmo quando separadas por < 2 min (não coalescem indevidamente)
+    const legacyBase = new Date(2026, 11, 5, 14, 0, 0, 0).getTime();
+    const legacySession = {
+      id: 'dup-legacy',
+      bookId: 'bk-mixed',
+      startedAt: new Date(legacyBase).toISOString(),
+      endedAt: new Date(legacyBase + 2 * 60 * 60_000).toISOString(), // 2h -> teto 30 min
+      pagesRead: 10,
+    };
+    const modernSession = {
+      id: 'dup-modern',
+      bookId: 'bk-mixed',
+      startedAt: new Date(legacyBase + 2 * 60 * 60_000 + 30_000).toISOString(), // 30 s depois da antiga
+      endedAt: new Date(legacyBase + 2 * 60 * 60_000 + 42 * 60_000 + 30_000).toISOString(),
+      localDate: '2026-12-05',
+      activeMs: 42 * 60_000,
+      pagesRead: 25,
+    };
+
+    await saveBookReadingSession(legacySession);
+    const saveMod = await saveBookReadingSession(modernSession);
+    assert.equal(saveMod.coalesced, false);
+
+    const mixedStored = await listBookReadingSessions({ bookId: 'bk-mixed' });
+    assert.equal(mixedStored.length, 2);
+
+    const mixedSummary = computeBookReadingSummary({
+      bookId: 'bk-mixed',
+      sessions: mixedStored,
+      prefs: DEFAULT_READER_PREFS,
+      nowMs: legacyBase + 3 * 60 * 60_000,
+    });
+    assert.equal(mixedSummary.totalActiveMs, 72 * 60_000); // 30 min + 42 min exatos, sem duplicar
+    assert.equal(mixedSummary.hasEstimatedLegacy, true);
+
+    const mixedDash = computeReadingMetricsDashboard({
+      books: [{ id: 'bk-mixed', title: 'Livro Misto' }],
+      sessions: mixedStored,
+      prefs: DEFAULT_READER_PREFS,
+      nowMs: legacyBase + 3 * 60 * 60_000,
+    });
+    assert.equal(mixedDash.totalActiveMs, 72 * 60_000);
+    assert.equal(mixedDash.topBooksByHours[0].activeMs, 72 * 60_000);
+    clearBookStorageMemoryForTests();
   });
 });

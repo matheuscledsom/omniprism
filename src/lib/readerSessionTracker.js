@@ -2,9 +2,9 @@
  * Gravador de sessões de leitura ativa do leitor (OmniPrism v2.8.0 — Fase 2).
  *
  * Regras:
- * - Constantes centralizadas em `src/lib/readingTime.js` (mín. 10 s, idle 60 s, coalescência < 2 min).
+ * - Constantes centralizadas em `src/lib/readingTime.js` (mín. 10 s, idle 180 s / 3 min, coalescência < 2 min).
  * - Salva periodicamente a cada ~15 s, em `visibilitychange` (hidden), `blur`, `pagehide` e ao fechar.
- * - Pausa automaticamente em segundo plano, perda de foco (`blur`) e após 60 s sem interação.
+ * - Pausa automaticamente em segundo plano, perda de foco (`blur`) e após 180 s (3 min) sem interação.
  * - Persiste `activeMs`, `localDate` (fuso LOCAL `YYYY-MM-DD`), `startPosition`, `endPosition`,
  *   `pagesRead` e `wordsRead`.
  * - Divide automaticamente sessões que cruzam a meia-noite local em registros por dia.
