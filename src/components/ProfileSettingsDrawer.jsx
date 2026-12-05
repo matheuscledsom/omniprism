@@ -1,28 +1,35 @@
 import {
   Activity,
+  BookOpen,
   Check,
   Cloud,
   Cpu,
   Database,
   Feather,
   FileSpreadsheet,
-  FileText,
   Film,
+  GitBranch,
   Globe,
   HardDrive,
   Info,
   Keyboard,
+  Layers,
+  Library,
   Lock,
   MessageSquare,
   MessagesSquare,
+  Moon,
   Palette,
   PenLine,
   Plus,
+  RefreshCw,
   RotateCcw,
   Settings,
   Shield,
   SlidersHorizontal,
-  Upload,
+  Sparkles,
+  Sun,
+  Type,
   Users,
   Volume2,
   VolumeX,
@@ -30,7 +37,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { domainConfig } from '../config/domainConfig';
 import {
   FEATURE_FLAG_DEFINITIONS,
   getFeatureFlags,
@@ -40,8 +46,13 @@ import {
 } from '../config/featureFlags';
 import { SOCIAL_ENABLED } from '../config/flags';
 import { CODICE_RELEASE } from '../config/versioning';
-import { THEME_MODES } from '../data/themePresets';
-import { FONT_SCALE_OPTIONS } from '../design/themeEngine';
+import {
+  AMBIENT_TINT_SWATCHES,
+  FONT_PRESETS,
+  TEXTURE_OPTIONS,
+  THEME_MODES,
+  buildHarmonizedThemeVars,
+} from '../utils/themeTokens';
 import {
   DEVICE_DENSITY_OPTIONS,
   DEVICE_MOTION_OPTIONS,
@@ -51,15 +62,9 @@ import {
   saveDeviceAppearance,
 } from '../lib/deviceAppearance';
 import {
-  getConfiguredGoogleClientId,
-  setConfiguredGoogleClientId,
-} from '../services/googleDriveBackup';
-import { ApiStatusPanel } from './ApiStatusPanel';
-import { InstallAppBanner } from './InstallAppBanner';
-
-const DiagnosticsPanel = lazy(() =>
-  import('./DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
-);
+  SETTINGS_GROUPS,
+  resolveSettingsTabId,
+} from '../lib/settingsRegistry';
 import {
   DNA_DENSITY_OPTIONS,
   DNA_DIMENSIONS,
@@ -80,19 +85,32 @@ import {
   toggleStructuredGenre,
   toggleViewerFocusInList,
 } from '../utils/readerPreferences';
+import { ApiStatusPanel } from './ApiStatusPanel';
+import { InstallAppBanner } from './InstallAppBanner';
 
-export const SETTINGS_TABS = [
-  { id: 'appearance', hash: '#settings-appearance', label: 'Aparência', icon: Palette },
-  { id: 'dna', hash: '#settings-dna', label: 'DNA Espectador', icon: SlidersHorizontal },
-  {
-    id: 'privacy',
-    hash: '#settings-privacy',
-    label: SOCIAL_ENABLED ? 'Privacidade' : 'Modo Calmo',
-    icon: Shield,
-  },
-  { id: 'data', hash: '#settings-data', label: 'Dados & APIs', icon: Database },
-  { id: 'diagnostics', hash: '#settings-diagnostics', label: 'Diagnóstico', icon: Activity },
-];
+const DiagnosticsPanel = lazy(() =>
+  import('./DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
+);
+
+const GROUP_ICONS = {
+  reading: BookOpen,
+  library: Library,
+  apis: Cpu,
+  'sync-backup': Cloud,
+  appearance: Palette,
+  advanced: SlidersHorizontal,
+};
+
+const MODE_ICONS = {
+  dark: Moon,
+  white: Sun,
+  sepia: Sparkles,
+};
+
+export const SETTINGS_TABS = SETTINGS_GROUPS.map((group) => ({
+  ...group,
+  icon: GROUP_ICONS[group.id] || Settings,
+}));
 
 const VISIBILITY_OPTIONS = [
   {
@@ -115,20 +133,22 @@ const VISIBILITY_OPTIONS = [
   },
 ];
 
-function resolveTabFromHash(rawHash = '') {
-  const clean = String(rawHash || '').trim().toLowerCase();
-  const matched = SETTINGS_TABS.find((t) => t.hash === clean);
-  return matched ? matched.id : 'appearance';
-}
-
-function PrivacySwitchRow({ icon: Icon, label, description, checked, onToggle }) {
+function SettingsSwitchRow({
+  icon: Icon,
+  label,
+  description,
+  checked,
+  onToggle,
+  testId = undefined,
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      data-testid={testId}
       onClick={onToggle}
-      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[4px] border border-line bg-app px-3 py-2.5 text-left transition-colors hover:border-accent/50"
+      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[8px] border border-line bg-app px-3 py-2.5 text-left transition-colors hover:border-accent/50"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
@@ -171,37 +191,37 @@ export function ProfileSettingsDrawer({
   onToggleSound,
   onOpenAuthModal,
   onOpenCloudModal,
+  onOpenDedicatedLibrary = null,
   onUpdateProfile,
-  onOpenThemeStudio,
   themeProps = null,
   onReopenOnboarding,
   onOpenGeminiSettings,
   onExportBackup,
-  onExportCsv,
-  onExportMarkdown,
-  onExportBibtex,
-  onImportBackupClick,
   onOpenBackupModal,
   onOpenImportCatalog,
   onOpenShortcuts,
   onOpenAboutCredits,
   onOpenReleaseNotes,
   onOpenNativeGallery = null,
+  pwaCheckState = 'idle',
+  pwaRemoteVersion = '',
+  onCheckPwaUpdate = null,
+  onApplyPwaUpdate = null,
   aiPanelSlot = null,
 }) {
   const drawerRef = useRef(null);
   const closeBtnRef = useRef(null);
   const tabRefs = useRef([]);
   const [activeTab, setActiveTab] = useState(() => {
-    if (initialTab && SETTINGS_TABS.some((t) => t.id === initialTab)) {
-      return initialTab;
-    }
-    return typeof window !== 'undefined' ? resolveTabFromHash(window.location.hash) : 'appearance';
+    if (initialTab) return resolveSettingsTabId(initialTab);
+    return typeof window !== 'undefined' && window.location.hash.startsWith('#settings-')
+      ? resolveSettingsTabId(window.location.hash)
+      : SETTINGS_TABS[0].id;
   });
-  const [exclusionInput, setExclusionInput] = useState('');
-  const [googleClientIdInput, setGoogleClientIdInput] = useState(() =>
-    getConfiguredGoogleClientId()
+  const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(
+    () => String(initialTab || '').toLowerCase() === 'diagnostics'
   );
+  const [exclusionInput, setExclusionInput] = useState('');
   const [featureFlags, setFeatureFlags] = useState(getFeatureFlags);
   const [localDeviceAppearance, setLocalDeviceAppearance] = useState(loadDeviceAppearance);
 
@@ -215,9 +235,22 @@ export function ProfileSettingsDrawer({
       const next = saveDeviceAppearance({ ...resolvedDeviceAppearance, ...patch });
       setLocalDeviceAppearance(next);
     }
+    if (patch.density && typeof themeProps?.onSelectDensity === 'function') {
+      themeProps.onSelectDensity(patch.density);
+    }
+    if (patch.motion && typeof themeProps?.onSelectMotion === 'function') {
+      themeProps.onSelectMotion(patch.motion);
+    }
   };
-  const { ui } = domainConfig;
-  const { profile: profileCfg } = ui;
+
+  const handleOpenAuthOrCloud = () => {
+    onClose?.();
+    if (typeof onOpenAuthModal === 'function') {
+      onOpenAuthModal();
+    } else {
+      onOpenCloudModal?.();
+    }
+  };
 
   const isSupabaseMode = backendSession?.mode === 'supabase';
   const gamificationEnabled = profile?.gamificationEnabled !== false;
@@ -241,9 +274,27 @@ export function ProfileSettingsDrawer({
   const outrosGenreObjects = selectedGenreObjects.filter((g) => g.group === 'outros');
   const readerDna = normalizeReaderDna(profile?.readerDna ?? profile?.reader_dna);
 
+  const activeThemeMode = themeProps?.mode || 'dark';
+  const activeBgTint = themeProps?.bgTintColor ?? null;
+  const previewPalette = buildHarmonizedThemeVars(activeThemeMode, activeBgTint);
+  const currentTintHex =
+    activeBgTint ||
+    AMBIENT_TINT_SWATCHES[1]?.previewHex ||
+    themeProps?.accentColor ||
+    previewPalette.vars['--accent-primary'];
+
+  const handleSelectTint = (nextHexOrNull) => {
+    if (themeProps?.onChangeBgTintColor) {
+      themeProps.onChangeBgTintColor(nextHexOrNull);
+    } else if (themeProps?.onChangeBgColor) {
+      themeProps.onChangeBgColor(nextHexOrNull);
+    }
+  };
+
   const selectTab = (tabId) => {
-    setActiveTab(tabId);
-    const meta = SETTINGS_TABS.find((t) => t.id === tabId);
+    const resolved = resolveSettingsTabId(tabId);
+    setActiveTab(resolved);
+    const meta = SETTINGS_TABS.find((t) => t.id === resolved);
     if (meta && typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
       const nextUrl = `${window.location.pathname}${window.location.search || ''}${meta.hash}`;
       window.history.replaceState(null, '', nextUrl);
@@ -318,15 +369,18 @@ export function ProfileSettingsDrawer({
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    if (initialTab && SETTINGS_TABS.some((t) => t.id === initialTab)) {
-      setActiveTab(initialTab);
-    } else if (typeof window !== 'undefined' && window.location.hash) {
-      setActiveTab(resolveTabFromHash(window.location.hash));
+    if (initialTab) {
+      setActiveTab(resolveSettingsTabId(initialTab));
+      if (String(initialTab).toLowerCase() === 'diagnostics') {
+        setDiagnosticsExpanded(true);
+      }
+    } else if (typeof window !== 'undefined' && window.location.hash.startsWith('#settings-')) {
+      setActiveTab(resolveSettingsTabId(window.location.hash));
     }
     if (typeof window === 'undefined') return undefined;
     const onHashChange = () => {
       if (window.location.hash.startsWith('#settings-')) {
-        setActiveTab(resolveTabFromHash(window.location.hash));
+        setActiveTab(resolveSettingsTabId(window.location.hash));
       }
     };
     window.addEventListener('hashchange', onHashChange);
@@ -373,6 +427,8 @@ export function ProfileSettingsDrawer({
 
   if (!isOpen) return null;
 
+  const laboratoryFlags = FEATURE_FLAG_DEFINITIONS.filter((def) => def.id !== 'nativeShell');
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-black/60"
@@ -382,7 +438,8 @@ export function ProfileSettingsDrawer({
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Configurações do Perfil e Sistema"
+        aria-label="Configurações do OmniPrism"
+        data-testid="central-settings-drawer"
         onClick={(e) => e.stopPropagation()}
         className="flex h-[100dvh] w-full max-w-md flex-col border-l border-line bg-card text-ink pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       >
@@ -398,16 +455,16 @@ export function ProfileSettingsDrawer({
             type="button"
             onClick={onClose}
             aria-label="Fechar configurações"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-line text-muted hover:text-ink"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-line text-muted hover:text-ink"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
 
-        {/* 5 Abas no Topo sincronizadas com hash (Aparência, DNA, Modo Calmo, Dados & APIs, Diagnóstico) */}
+        {/* 6 Grupos oficiais: Leitura · Biblioteca · APIs · Sync e Backup · Aparência · Avançado */}
         <div
           role="tablist"
-          aria-label="Seções de configurações"
+          aria-label="Grupos de configurações"
           className="flex shrink-0 overflow-x-auto border-b border-line bg-app no-scrollbar"
         >
           {SETTINGS_TABS.map((tab, idx) => {
@@ -427,7 +484,7 @@ export function ProfileSettingsDrawer({
                 tabIndex={active ? 0 : -1}
                 onClick={() => selectTab(tab.id)}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`flex min-h-[46px] min-w-[78px] flex-1 shrink-0 flex-col items-center justify-center gap-0.5 border-b-2 px-2 py-1.5 text-[10px] font-medium transition-colors ${
+                className={`flex min-h-[48px] min-w-[76px] shrink-0 flex-col items-center justify-center gap-0.5 border-b-2 px-2.5 py-1.5 text-[10px] font-medium transition-colors ${
                   active
                     ? 'border-accent bg-card text-ink'
                     : 'border-transparent text-muted hover:text-ink'
@@ -437,270 +494,139 @@ export function ProfileSettingsDrawer({
                   className={`h-3.5 w-3.5 ${active ? 'text-accent' : 'text-subtle'}`}
                   strokeWidth={1.5}
                 />
-                <span className="truncate">{tab.label}</span>
+                <span className="whitespace-nowrap">{tab.label}</span>
               </button>
             );
           })}
         </div>
 
         <div className="flex-1 overflow-y-auto no-scrollbar">
-          {/* ABA 1: APARENCIA */}
-          {activeTab === 'appearance' && (
+          {/* GRUPO 1: LEITURA (DNA, Preferências de Sessão & Modo Calmo) */}
+          {activeTab === 'reading' && (
             <div
               role="tabpanel"
-              id="settings-panel-appearance"
-              aria-labelledby="settings-tab-appearance"
-              className="space-y-4 p-4"
+              id="settings-panel-reading"
+              aria-labelledby="settings-tab-reading"
+              className="divide-y divide-line"
             >
-              <button
-                type="button"
-                aria-label="Temas & Aparência"
-                onClick={() => {
-                  onClose?.();
-                  onOpenThemeStudio?.();
-                }}
-                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-[4px] border border-accent/45 bg-accent/10 px-3 py-2.5 text-left text-xs font-semibold text-ink hover:bg-accent/15"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Palette className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                  <span>
-                    Temas &amp; Aparência
-                    {themeProps?.mode && (
-                      <span className="ml-1.5 text-[10px] font-normal text-subtle">
-                        (
-                        {THEME_MODES.find(
-                          (item) => item.id === themeProps.mode
-                        )?.shortLabel || themeProps.mode}
-                        )
-                      </span>
-                    )}
-                  </span>
-                </span>
-                <span className="text-[11px] font-medium text-accent">Abrir estúdio</span>
-              </button>
-
-              {themeProps && (
-                <div className="space-y-2 rounded-[4px] border border-line bg-app p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink">
-                      Tamanho global da fonte
-                    </span>
-                    <div className="inline-flex rounded-[4px] border border-line bg-card p-0.5">
-                      {FONT_SCALE_OPTIONS.map((opt) => {
-                        const active = (themeProps.fontScale || 'normal') === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => themeProps.onSelectFontScale?.(opt.id)}
-                            className={`min-h-[34px] rounded-[2px] px-2.5 text-[11px] font-medium transition-colors ${
-                              active ? 'bg-accent text-accent-ink' : 'text-muted hover:text-ink'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <PrivacySwitchRow
-                    icon={Feather}
-                    label="Espaçamento para Dislexia"
-                    description="Amplia distância entre letras, palavras e entrelinhas na interface."
-                    checked={Boolean(themeProps.dyslexiaSpacing)}
+              <section className="space-y-2.5 p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                  Experiência &amp; Modo Calmo
+                </h3>
+                <div className="space-y-2">
+                  <SettingsSwitchRow
+                    icon={Zap}
+                    label="Ativar Gamificação (XP, Níveis e Insígnias)"
+                    description="Exibe horas assistidas, sequência e patente do catálogo."
+                    checked={gamificationEnabled}
                     onToggle={() =>
-                      themeProps.onToggleDyslexia?.(!themeProps.dyslexiaSpacing)
+                      onUpdateProfile?.({
+                        gamificationEnabled: !gamificationEnabled,
+                      })
+                    }
+                  />
+                  <SettingsSwitchRow
+                    icon={Feather}
+                    label="Modo Calmo (Sem Contadores)"
+                    description="Oculta streaks, XP, contadores numéricos e insígnias para acompanhar no seu ritmo."
+                    checked={Boolean(profile?.calmMode)}
+                    onToggle={() =>
+                      onUpdateProfile?.({
+                        calmMode: !profile?.calmMode,
+                      })
                     }
                   />
                 </div>
-              )}
 
-              {/* Preferências exclusivas deste aparelho (omniprism_appearance_v1 — não sincroniza nem entra no backup) */}
-              <section
-                aria-label="Preferências de aparência deste aparelho"
-                data-device-appearance-section="true"
-                className="space-y-3 rounded-[4px] border border-line bg-app p-3"
-              >
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                    Preferências deste Aparelho
-                  </h3>
-                  <p className="mt-0.5 text-[11px] text-subtle">
-                    Salvas apenas localmente (não sincronizam na nuvem nem entram no backup).
-                  </p>
-                </div>
+                {SOCIAL_ENABLED && (
+                  <div className="space-y-2.5 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink">
+                        <Shield className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                        <span>Privacidade Social</span>
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        {activeVisibilityMeta.label}
+                      </span>
+                    </div>
 
-                {/* Tema com opcao Automatico (segue o sistema) */}
-                <div className="space-y-1.5">
-                  <span className="block text-[11px] font-medium text-muted">
-                    Tema neste aparelho
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {THEME_PREFERENCE_OPTIONS.map((opt) => {
-                      const active = resolvedDeviceAppearance.themePreference === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleDeviceAppearanceChange({ themePreference: opt.id })}
-                          className={`min-h-[44px] rounded-[4px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                            active
-                              ? 'border-accent bg-accent/15 text-ink'
-                              : 'border-line bg-card text-muted hover:text-ink'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Tamanho do texto */}
-                <div className="space-y-1.5">
-                  <span className="block text-[11px] font-medium text-muted">
-                    Tamanho do texto
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {TEXT_SIZE_OPTIONS.map((opt) => {
-                      const active = resolvedDeviceAppearance.textSize === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleDeviceAppearanceChange({ textSize: opt.id })}
-                          className={`min-h-[44px] rounded-[4px] border px-2 text-[11px] font-medium transition-colors ${
-                            active
-                              ? 'border-accent bg-accent text-accent-ink'
-                              : 'border-line bg-card text-muted hover:text-ink'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Movimento e Densidade */}
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-muted">
-                      Movimento
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {DEVICE_MOTION_OPTIONS.map((opt) => {
-                        const active = resolvedDeviceAppearance.motion === opt.id;
+                    <div
+                      role="radiogroup"
+                      aria-label="Visibilidade do perfil"
+                      className="grid grid-cols-3 gap-1.5"
+                    >
+                      {VISIBILITY_OPTIONS.map((option) => {
+                        const Icon = option.icon;
+                        const isSelected = privacyLevel === option.id;
                         return (
                           <button
-                            key={opt.id}
+                            key={option.id}
                             type="button"
-                            aria-pressed={active}
-                            onClick={() => handleDeviceAppearanceChange({ motion: opt.id })}
-                            className={`min-h-[44px] rounded-[4px] border px-2 text-[11px] font-medium transition-colors ${
-                              active
-                                ? 'border-accent bg-accent text-accent-ink'
-                                : 'border-line bg-card text-muted hover:text-ink'
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() => onUpdateProfile?.({ privacyLevel: option.id })}
+                            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] border px-2 py-2 text-[11px] font-medium transition-colors ${
+                              isSelected
+                                ? 'border-accent bg-accent/15 text-ink'
+                                : 'border-line bg-app text-muted hover:text-ink'
                             }`}
                           >
-                            {opt.label}
+                            <Icon
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isSelected ? 'text-accent' : 'text-subtle'
+                              }`}
+                              strokeWidth={1.5}
+                            />
+                            <span className="truncate">{option.label}</span>
                           </button>
                         );
                       })}
                     </div>
-                  </div>
+                    <p className="text-[11px] text-subtle">
+                      {activeVisibilityMeta.description}
+                    </p>
 
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-medium text-muted">
-                      Densidade
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {DEVICE_DENSITY_OPTIONS.map((opt) => {
-                        const active = resolvedDeviceAppearance.density === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => handleDeviceAppearanceChange({ density: opt.id })}
-                            className={`min-h-[44px] rounded-[4px] border px-2 text-[11px] font-medium transition-colors ${
-                              active
-                                ? 'border-accent bg-accent text-accent-ink'
-                                : 'border-line bg-card text-muted hover:text-ink'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <SettingsSwitchRow
+                      icon={PenLine}
+                      label="Permitir recados no mural"
+                      description="Outros espectadores podem deixar mensagens públicas no seu perfil."
+                      checked={profile?.allowWallPosts !== false}
+                      onToggle={() =>
+                        onUpdateProfile?.({
+                          allowWallPosts: !(profile?.allowWallPosts !== false),
+                        })
+                      }
+                    />
+                    <SettingsSwitchRow
+                      icon={MessageSquare}
+                      label="Permitir comentários"
+                      description="Habilita comentários nas suas notas e mural."
+                      checked={profile?.allowComments !== false}
+                      onToggle={() =>
+                        onUpdateProfile?.({
+                          allowComments: !(profile?.allowComments !== false),
+                        })
+                      }
+                    />
+                    <SettingsSwitchRow
+                      icon={MessagesSquare}
+                      label="Receber mensagens no chat"
+                      description="Permite iniciar conversas diretas com você."
+                      checked={profile?.allowDms !== false}
+                      onToggle={() =>
+                        onUpdateProfile?.({
+                          allowDms: !(profile?.allowDms !== false),
+                        })
+                      }
+                    />
                   </div>
-                </div>
+                )}
 
-                {/* Vibracao tatil */}
-                <PrivacySwitchRow
-                  icon={Zap}
-                  label="Vibração Tátil"
-                  description="Pulso suave ao navegar e confirmar ações quando o aparelho suportar."
-                  checked={Boolean(resolvedDeviceAppearance.haptics)}
-                  onToggle={() =>
-                    handleDeviceAppearanceChange({ haptics: !resolvedDeviceAppearance.haptics })
-                  }
-                />
+                <p className="rounded-[8px] border border-line bg-app px-3 py-2 text-[11px] leading-relaxed text-muted">
+                  Motor de leitura, páginas e interruptores de tempo de leitura ficam centralizados na aba Biblioteca.
+                </p>
               </section>
 
-              <div className="divide-y divide-line rounded-[4px] border border-line bg-app">
-                <button
-                  type="button"
-                  onClick={onToggleSound}
-                  role="switch"
-                  aria-checked={soundOn}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    {soundOn ? (
-                      <Volume2 className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                    ) : (
-                      <VolumeX className="h-4 w-4 text-subtle" strokeWidth={1.5} />
-                    )}
-                    <span>Efeitos Sonoros Táteis</span>
-                  </span>
-                  <span className="text-[11px] text-muted">
-                    {soundOn ? 'Ativo' : 'Mudo'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose?.();
-                    onReopenOnboarding?.();
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                >
-                  <Film className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                  <span>Reabrir Boas-Vindas e Tutorial</span>
-                </button>
-              </div>
-
-              <InstallAppBanner variant="settings" />
-
-              <p className="pt-2 text-center text-[10px] tabular-nums text-subtle">
-                OmniPrism {CODICE_RELEASE.label}
-              </p>
-            </div>
-          )}
-
-          {/* ABA 2: DNA DO ESPECTADOR (8 DIMENSOES + PREFERENCIAS) */}
-          {activeTab === 'dna' && (
-            <div
-              role="tabpanel"
-              id="settings-panel-dna"
-              aria-labelledby="settings-tab-dna"
-              className="divide-y divide-line"
-            >
               <section className="space-y-3 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -717,9 +643,9 @@ export function ProfileSettingsDrawer({
                       updateDna({ weights: createDefaultReaderDna().weights })
                     }
                     title="Restaurar pesos neutros"
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-[4px] border border-line bg-app px-2 py-1 text-[11px] font-medium text-muted hover:text-ink"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] border border-line bg-app px-2.5 text-[11px] font-medium text-muted hover:text-ink"
                   >
-                    <RotateCcw className="h-3 w-3 text-accent" strokeWidth={1.5} />
+                    <RotateCcw className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
                     <span>Neutro</span>
                   </button>
                 </div>
@@ -730,7 +656,7 @@ export function ProfileSettingsDrawer({
                     return (
                       <div
                         key={dim.id}
-                        className="rounded-[4px] border border-line bg-app px-3 py-2"
+                        className="rounded-[8px] border border-line bg-app px-3 py-2"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <label
@@ -777,7 +703,7 @@ export function ProfileSettingsDrawer({
                           type="button"
                           aria-pressed={active}
                           onClick={() => updateDna({ pacingPreference: opt.id })}
-                          className={`min-h-[42px] rounded-[4px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                          className={`min-h-[44px] rounded-[8px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                             active
                               ? 'border-accent bg-accent/15 text-ink'
                               : 'border-line bg-app text-muted hover:text-ink'
@@ -803,7 +729,7 @@ export function ProfileSettingsDrawer({
                           type="button"
                           aria-pressed={active}
                           onClick={() => updateDna({ densityPreference: opt.id })}
-                          className={`min-h-[42px] rounded-[4px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                          className={`min-h-[44px] rounded-[8px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                             active
                               ? 'border-accent bg-accent/15 text-ink'
                               : 'border-line bg-app text-muted hover:text-ink'
@@ -831,7 +757,7 @@ export function ProfileSettingsDrawer({
                           type="button"
                           aria-pressed={active}
                           onClick={() => toggleExclusionTerm(preset)}
-                          className={`min-h-[38px] rounded-[4px] border px-2.5 py-1 text-[11px] font-medium ${
+                          className={`min-h-[44px] rounded-[8px] border px-2.5 py-1 text-[11px] font-medium ${
                             active
                               ? 'border-accent bg-accent/15 text-ink'
                               : 'border-line bg-app text-muted hover:text-ink'
@@ -851,12 +777,12 @@ export function ProfileSettingsDrawer({
                       placeholder="Adicionar tema ou gatilho para evitar..."
                       aria-label="Adicionar termo de exclusão"
                       maxLength={48}
-                      className="min-h-[42px] min-w-0 flex-1 rounded-[4px] border border-line bg-app px-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-[8px] border border-line bg-app px-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
                     />
                     <button
                       type="submit"
                       aria-label="Adicionar exclusão"
-                      className="inline-flex min-h-[42px] min-w-[44px] items-center justify-center rounded-[4px] border border-line bg-app px-3 text-accent hover:border-accent"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-line bg-app px-3 text-accent hover:border-accent"
                     >
                       <Plus className="h-4 w-4" strokeWidth={1.5} />
                     </button>
@@ -869,7 +795,7 @@ export function ProfileSettingsDrawer({
                           key={term}
                           type="button"
                           onClick={() => toggleExclusionTerm(term)}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-[4px] border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] text-ink"
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-[11px] text-ink"
                         >
                           <span>{term}</span>
                           <X className="h-3 w-3 text-accent" strokeWidth={1.5} />
@@ -889,10 +815,7 @@ export function ProfileSettingsDrawer({
                     <p className="text-[11px] font-medium text-muted">
                       Focos de visualização
                     </p>
-                    <span
-                      className="text-[10px]"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
+                    <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                       1 ou mais
                     </span>
                   </div>
@@ -905,7 +828,7 @@ export function ProfileSettingsDrawer({
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => handleToggleFocus(opt.id)}
-                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
                             isSelected
                               ? 'border-accent bg-accent/15 text-ink'
                               : 'border-line bg-app hover:text-ink'
@@ -927,10 +850,7 @@ export function ProfileSettingsDrawer({
                     <p className="text-[11px] font-medium text-muted">
                       Critérios que você mais valoriza
                     </p>
-                    <span
-                      className="text-[10px]"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
+                    <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                       1 ou mais
                     </span>
                   </div>
@@ -943,7 +863,7 @@ export function ProfileSettingsDrawer({
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => handleToggleCriterion(criterion)}
-                          className={`flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                          className={`flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
                             isSelected
                               ? 'border-accent bg-accent/15 text-ink'
                               : 'border-line bg-app hover:text-ink'
@@ -967,7 +887,7 @@ export function ProfileSettingsDrawer({
                   {orderedGenreGroups.map((group) => {
                     const { genres, tags } = getStructuredGenresByGroup(group.id);
                     return (
-                      <div key={group.id} className="space-y-1.5 rounded-[4px] border border-line bg-app p-2.5">
+                      <div key={group.id} className="space-y-1.5 rounded-[8px] border border-line bg-app p-2.5">
                         <p className="text-[11px] font-semibold text-ink">{group.label}</p>
                         <div className="flex flex-wrap gap-1.5">
                           {genres.map((entry) => {
@@ -978,7 +898,7 @@ export function ProfileSettingsDrawer({
                                 type="button"
                                 aria-pressed={isSelected}
                                 onClick={() => handleToggleGenre(entry)}
-                                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                                   isSelected
                                     ? 'border-accent bg-accent/15 text-ink'
                                     : 'border-line bg-card hover:text-ink'
@@ -994,7 +914,7 @@ export function ProfileSettingsDrawer({
                           })}
                         </div>
                         {tags.length > 0 && (
-                          <div className="space-y-1 pt-1.5 border-t border-line/60">
+                          <div className="space-y-1 border-t border-line/60 pt-1.5">
                             <p className="text-[10px] font-medium uppercase tracking-wider text-subtle">
                               Tags de Anime (Demografias &amp; Temas)
                             </p>
@@ -1007,7 +927,7 @@ export function ProfileSettingsDrawer({
                                     type="button"
                                     aria-pressed={isSelected}
                                     onClick={() => handleToggleGenre(entry)}
-                                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                                       isSelected
                                         ? 'border-accent bg-accent/15 text-ink'
                                         : 'border-line bg-card hover:text-ink'
@@ -1029,7 +949,7 @@ export function ProfileSettingsDrawer({
                   })}
 
                   {outrosGenreObjects.length > 0 && (
-                    <div className="space-y-1.5 rounded-[4px] border border-dashed border-line bg-app p-2.5">
+                    <div className="space-y-1.5 rounded-[8px] border border-line bg-app p-2.5">
                       <p className="text-[11px] font-semibold text-muted">
                         Outros (preservados do perfil anterior)
                       </p>
@@ -1040,7 +960,7 @@ export function ProfileSettingsDrawer({
                             type="button"
                             aria-pressed={true}
                             onClick={() => handleToggleGenre(entry)}
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-accent bg-accent/15 px-2.5 py-1.5 text-[11px] font-medium text-ink"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-accent bg-accent/15 px-2.5 py-1.5 text-[11px] font-medium text-ink"
                           >
                             <Check className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.5} />
                             <span>{entry.label}</span>
@@ -1054,355 +974,76 @@ export function ProfileSettingsDrawer({
             </div>
           )}
 
-          {/* ABA 3: EXPERIÊNCIA & CONTA */}
-          {activeTab === 'privacy' && (
+          {/* GRUPO 2: BIBLIOTECA (Armazenamento Local & Importação CSV — 1 único lugar) */}
+          {activeTab === 'library' && (
             <div
               role="tabpanel"
-              id="settings-panel-privacy"
-              aria-labelledby="settings-tab-privacy"
+              id="settings-panel-library"
+              aria-labelledby="settings-tab-library"
               className="divide-y divide-line"
             >
-              {SOCIAL_ENABLED && (
-                <section className="space-y-2.5 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {isSupabaseMode ? (
-                        <Cloud className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                      ) : (
-                        <HardDrive className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                      )}
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                        Sincronização em Tempo Real (Avançado)
-                      </h3>
-                    </div>
-                    <span className="rounded-[4px] border border-line bg-app px-2 py-0.5 text-[10px] font-medium text-accent">
-                      {isSupabaseMode ? 'Supabase Ativo' : 'Local / Sem Servidor'}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] leading-relaxed text-muted">
-                    {isSupabaseMode
-                      ? 'Sincronização automática em tempo real e rede na nuvem ativas entre dispositivos.'
-                      : 'Seus filmes, séries e animes ficam protegidos no aparelho e você já pode trocar perfis por Link ou QR Code sem conta. Conecte o Supabase apenas se quiser sincronização automática em tempo real.'}
-                  </p>
-
+              <section className="space-y-3 p-4">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                    Arquivos Locais da Biblioteca
+                  </h3>
+                </div>
+                <p className="text-[11px] leading-relaxed text-muted">
+                  Seus arquivos EPUB, PDF e CBZ ficam gravados no IndexedDB deste aparelho (nunca enviados à nuvem). O motor de leitura, gestos e os interruptores de tempo de leitura vivem dentro da aba Biblioteca.
+                </p>
+                {typeof onOpenDedicatedLibrary === 'function' && (
                   <button
                     type="button"
+                    data-testid="settings-open-library-btn"
                     onClick={() => {
                       onClose?.();
-                      onOpenAuthModal?.();
+                      onOpenDedicatedLibrary();
                     }}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[4px] border border-line bg-app px-3 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[8px] border border-line bg-app px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
                   >
-                    {isSupabaseMode ? (
-                      <>
-                        <Cloud className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                        <span>Gerenciar Sincronização Supabase</span>
-                      </>
-                    ) : (
-                      <>
-                        <Users className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                        <span>Perfis Locais / Sincronização Supabase</span>
-                      </>
-                    )}
+                    <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                    <span>Abrir aba Biblioteca</span>
+                  </button>
+                )}
+              </section>
+
+              {typeof onOpenImportCatalog === 'function' && (
+                <section className="space-y-3 p-4">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                      Importar Catálogo (CSV)
+                    </h3>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    Importe listas externas de Letterboxd, IMDb, MyAnimeList ou CSV simples diretamente para a sua Estante.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="settings-import-csv-btn"
+                    onClick={() => {
+                      onClose?.();
+                      onOpenImportCatalog();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[8px] border border-accent bg-accent/15 px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                    <span>Importar CSV (Letterboxd / IMDb / MAL)</span>
                   </button>
                 </section>
               )}
-
-              <section className="space-y-3 p-4">
-                {SOCIAL_ENABLED && (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink">
-                        <Shield className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                        <span>Privacidade &amp; Gamificação</span>
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        {activeVisibilityMeta.label}
-                      </span>
-                    </div>
-
-                    <div
-                      role="radiogroup"
-                      aria-label="Visibilidade do perfil"
-                      className="grid grid-cols-3 gap-1.5"
-                    >
-                      {VISIBILITY_OPTIONS.map((option) => {
-                        const Icon = option.icon;
-                        const isSelected = privacyLevel === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={isSelected}
-                            onClick={() => onUpdateProfile?.({ privacyLevel: option.id })}
-                            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-[4px] border px-2 py-2 text-[11px] font-medium transition-colors ${
-                              isSelected
-                                ? 'border-accent bg-accent/15 text-ink'
-                                : 'border-line bg-app text-muted hover:text-ink'
-                            }`}
-                          >
-                            <Icon
-                              className={`h-3.5 w-3.5 shrink-0 ${
-                                isSelected ? 'text-accent' : 'text-subtle'
-                              }`}
-                              strokeWidth={1.5}
-                            />
-                            <span className="truncate">{option.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-[11px] text-subtle">
-                      {activeVisibilityMeta.description}
-                    </p>
-                  </>
-                )}
-
-                <div className="space-y-2">
-                  {SOCIAL_ENABLED && (
-                    <>
-                      <PrivacySwitchRow
-                        icon={PenLine}
-                        label="Permitir recados no mural"
-                        description="Outros espectadores podem deixar mensagens públicas no seu perfil."
-                        checked={profile?.allowWallPosts !== false}
-                        onToggle={() =>
-                          onUpdateProfile?.({
-                            allowWallPosts: !(profile?.allowWallPosts !== false),
-                          })
-                        }
-                      />
-                      <PrivacySwitchRow
-                        icon={MessageSquare}
-                        label="Permitir comentários"
-                        description="Habilita comentários nas suas notas e mural."
-                        checked={profile?.allowComments !== false}
-                        onToggle={() =>
-                          onUpdateProfile?.({
-                            allowComments: !(profile?.allowComments !== false),
-                          })
-                        }
-                      />
-                      <PrivacySwitchRow
-                        icon={MessagesSquare}
-                        label="Receber mensagens no chat"
-                        description="Permite iniciar conversas diretas com você."
-                        checked={profile?.allowDms !== false}
-                        onToggle={() =>
-                          onUpdateProfile?.({
-                            allowDms: !(profile?.allowDms !== false),
-                          })
-                        }
-                      />
-                    </>
-                  )}
-                  <PrivacySwitchRow
-                    icon={Zap}
-                    label="Ativar Gamificação (XP, Níveis e Insígnias)"
-                    description="Exibe horas assistidas, sequência e patente do catálogo."
-                    checked={gamificationEnabled}
-                    onToggle={() =>
-                      onUpdateProfile?.({
-                        gamificationEnabled: !gamificationEnabled,
-                      })
-                    }
-                  />
-                  <PrivacySwitchRow
-                    icon={Feather}
-                    label="Modo Calmo (Sem Contadores)"
-                    description="Oculta streaks, XP, metas numéricas e insígnias para assistir no seu ritmo."
-                    checked={Boolean(profile?.calmMode)}
-                    onToggle={() =>
-                      onUpdateProfile?.({
-                        calmMode: !profile?.calmMode,
-                      })
-                    }
-                  />
-                </div>
-              </section>
             </div>
           )}
 
-          {/* ABA 4: DADOS & IA */}
-          {activeTab === 'data' && (
+          {/* GRUPO 3: APIs (ApiStatusPanel 1 única vez + Chaves de API) */}
+          {activeTab === 'apis' && (
             <div
               role="tabpanel"
-              id="settings-panel-data"
-              aria-labelledby="settings-tab-data"
+              id="settings-panel-apis"
+              aria-labelledby="settings-tab-apis"
               className="divide-y divide-line"
             >
-              {onOpenCloudModal && (
-                <section className="space-y-2.5 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink">
-                      <Cloud className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                      <span>Nuvem &amp; Conta OmniPrism</span>
-                    </span>
-                    <span className="rounded-[4px] border border-line bg-app px-2 py-0.5 text-[10px] font-medium text-accent">
-                      {cloudState?.authenticated
-                        ? cloudState?.offline
-                          ? 'Offline (Conectado)'
-                          : 'Sincronizado Supabase'
-                        : 'Local Offline'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-muted">
-                    {cloudState?.authenticated
-                      ? `Conta conectada (${cloudState.user?.email || 'Supabase Auth'}) sincronizando automaticamente entre PC e celular.`
-                      : 'Modo local-first ativo no IndexedDB. Conecte sua conta Supabase para sincronizar entre PC e celular.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose?.();
-                      onOpenCloudModal();
-                    }}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[4px] border border-accent bg-accent/15 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent/25"
-                  >
-                    <Cloud className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>
-                      {cloudState?.authenticated
-                        ? 'Gerenciar Nuvem & Conta OmniPrism'
-                        : 'Conectar Nuvem & Conta OmniPrism'}
-                    </span>
-                  </button>
-                </section>
-              )}
-              <section className="space-y-2 p-4">
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                    Backup, Criptografia (.ccodex) &amp; Nuvem
-                  </h3>
-                </div>
-                <div className="space-y-2 rounded-[4px] border border-line bg-app p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                      <Cloud className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                      <span>Google Drive Pessoal (drive.appdata)</span>
-                    </span>
-                    <span className="text-[10px] text-muted">Client-Side OAuth</span>
-                  </div>
-                  <input
-                    type="text"
-                    value={googleClientIdInput}
-                    onChange={(e) => {
-                      setGoogleClientIdInput(e.target.value);
-                      setConfiguredGoogleClientId(e.target.value);
-                    }}
-                    placeholder="VITE_GOOGLE_CLIENT_ID (ex: 12345.apps.googleusercontent.com)"
-                    aria-label="Google Client ID para backup no Google Drive"
-                    className="min-h-[38px] w-full rounded-[4px] border border-line bg-card px-2.5 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose?.();
-                      onOpenBackupModal?.();
-                    }}
-                    className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-accent bg-accent/15 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent/25"
-                  >
-                    <Cloud className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                    <span>Abrir Backup .ccodex (GZIP + AES-GCM) &amp; Google Drive</span>
-                  </button>
-                </div>
-                <div className="divide-y divide-line rounded-[4px] border border-line bg-app">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onExportBackup?.();
-                      onClose?.();
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                  >
-                    <Database className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                    <span>{profileCfg.backup.exportLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onExportCsv?.();
-                      onClose?.();
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                  >
-                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                    <span>{profileCfg.backup.exportCsvLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      (onExportMarkdown || onExportBibtex)?.();
-                      onClose?.();
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                  >
-                    <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                    <span>Exportar Catálogo Markdown (.md)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose?.();
-                      if (onOpenBackupModal) {
-                        onOpenBackupModal();
-                      } else {
-                        onImportBackupClick?.();
-                      }
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                  >
-                    <Upload className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                    <span>
-                      {onOpenBackupModal
-                        ? 'Restaurar Backup e Snapshots'
-                        : profileCfg.backup.importLabel}
-                    </span>
-                  </button>
-                  {onOpenImportCatalog && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose?.();
-                        onOpenImportCatalog();
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                    >
-                      <FileSpreadsheet className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                      <span>Importar CSV (Letterboxd / IMDb / MAL / Lista)</span>
-                    </button>
-                  )}
-                  {onOpenShortcuts && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose?.();
-                        onOpenShortcuts();
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                    >
-                      <Keyboard className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                      <span>Atalhos de Teclado (?)</span>
-                    </button>
-                  )}
-                  {onOpenAboutCredits && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose?.();
-                        onOpenAboutCredits();
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
-                    >
-                      <Info className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                      <span>Sobre, Créditos &amp; Fontes (TMDB, OMDb, AniList...)</span>
-                    </button>
-                  )}
-                </div>
-              </section>
-
               <section className="space-y-2.5 p-4">
                 <ApiStatusPanel authenticated={Boolean(cloudState?.authenticated)} />
               </section>
@@ -1420,7 +1061,7 @@ export function ProfileSettingsDrawer({
                         onClose?.();
                         onOpenGeminiSettings();
                       }}
-                      className="min-h-[36px] text-[11px] font-medium text-accent hover:underline"
+                      className="min-h-[44px] px-2 text-[11px] font-medium text-accent hover:underline"
                     >
                       Abrir em modal
                     </button>
@@ -1428,15 +1069,578 @@ export function ProfileSettingsDrawer({
                 </div>
                 {aiPanelSlot}
               </section>
+            </div>
+          )}
 
-              {/* Configuracoes > Avancado > Laboratorio (recolhido por padrao) */}
-              <section aria-label="Configurações Avançadas" className="space-y-2.5 p-4">
+          {/* GRUPO 4: SYNC E BACKUP (1 lugar para Supabase + 1 entrada para Backup/Restauração) */}
+          {activeTab === 'sync-backup' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-sync-backup"
+              aria-labelledby="settings-tab-sync-backup"
+              className="divide-y divide-line"
+            >
+              {(onOpenCloudModal || onOpenAuthModal) && (
+                <section className="space-y-2.5 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink">
+                      {isSupabaseMode || cloudState?.authenticated ? (
+                        <Cloud className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                      ) : (
+                        <HardDrive className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                      )}
+                      <span>Sincronização Supabase</span>
+                    </span>
+                    <span className="rounded-[6px] border border-line bg-app px-2 py-0.5 text-[10px] font-medium text-accent">
+                      {cloudState?.authenticated
+                        ? cloudState?.offline
+                          ? 'Offline (Conectado)'
+                          : 'Sincronizado'
+                        : 'Local Offline'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    {cloudState?.authenticated
+                      ? `Conta conectada (${cloudState.user?.email || 'Supabase Auth'}) sincronizando automaticamente entre PC e celular.`
+                      : 'Modo local-first ativo no IndexedDB. Conecte sua conta Supabase para sincronizar entre dispositivos.'}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="settings-supabase-sync-btn"
+                    onClick={handleOpenAuthOrCloud}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[8px] border border-accent bg-accent/15 px-3 py-2 text-xs font-semibold text-ink hover:bg-accent hover:text-accent-ink"
+                  >
+                    <Cloud className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                    <span>
+                      {cloudState?.authenticated
+                        ? 'Gerenciar Conta & Sync Supabase'
+                        : 'Conectar Conta & Sync Supabase'}
+                    </span>
+                  </button>
+                </section>
+              )}
+
+              <section className="space-y-2.5 p-4">
+                <div className="flex items-center gap-2">
+                  <Database className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                    Backup e Restauração
+                  </h3>
+                </div>
+                <p className="text-[11px] leading-relaxed text-muted">
+                  Exporte ou restaure cópias assinadas (.json, .ccodex criptografado, .csv, .md), snapshots locais e Google Drive em uma única central.
+                </p>
+                <button
+                  type="button"
+                  data-testid="settings-backup-restore-btn"
+                  onClick={() => {
+                    onClose?.();
+                    if (typeof onOpenBackupModal === 'function') {
+                      onOpenBackupModal();
+                    } else {
+                      onExportBackup?.();
+                    }
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[8px] border border-line bg-app px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                >
+                  <Database className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                  <span>Abrir Backup e Restauração</span>
+                </button>
+              </section>
+            </div>
+          )}
+
+          {/* GRUPO 5: APARÊNCIA (Estúdio Visual OKLCH + Preferências do Aparelho unificados) */}
+          {activeTab === 'appearance' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-appearance"
+              aria-labelledby="settings-tab-appearance"
+              className="space-y-4 p-4"
+            >
+              {/* 1. Modos Base OKLCH + Reset */}
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink">
+                    <Layers className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                    <span>Modos Base OKLCH</span>
+                  </span>
+                  {themeProps?.onResetTheme && (
+                    <button
+                      type="button"
+                      onClick={themeProps.onResetTheme}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border border-line bg-app px-2.5 text-[11px] font-medium text-muted hover:border-accent hover:text-ink"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Padrão</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {THEME_MODES.map((m) => {
+                    const isSelected = activeThemeMode === m.id;
+                    const IconComp = MODE_ICONS[m.id] || Moon;
+                    const previewForMode = buildHarmonizedThemeVars(m.id, activeBgTint);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          themeProps?.onSelectMode?.(m.id);
+                          handleDeviceAppearanceChange({ themePreference: m.id });
+                        }}
+                        className={`flex min-h-[82px] flex-col justify-between rounded-[12px] border p-2.5 text-left transition-colors ${
+                          isSelected
+                            ? 'border-accent bg-accent/15 text-ink'
+                            : 'border-line bg-app text-muted hover:border-accent/50 hover:text-ink'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink">
+                            <IconComp className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                            <span>{m.shortLabel}</span>
+                          </span>
+                          {isSelected && (
+                            <Check className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                          )}
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="mt-2 flex h-6 w-full items-center justify-between rounded-[6px] border px-1.5"
+                          style={{
+                            backgroundColor: previewForMode.vars['--bg-canvas'],
+                            borderColor: previewForMode.vars['--border-hairline'],
+                          }}
+                        >
+                          <span
+                            className="h-2.5 w-6 rounded-sm border"
+                            style={{
+                              backgroundColor: previewForMode.vars['--bg-surface'],
+                              borderColor: previewForMode.vars['--border-hairline'],
+                            }}
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{
+                              backgroundColor: previewForMode.vars['--accent-primary'],
+                            }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 2. Cor de Ambiente / Fundo OKLCH */}
+              <section className="space-y-2.5 rounded-[12px] border border-line bg-app p-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Palette className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                    <span>Cor de Ambiente (OKLCH)</span>
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-subtle">
+                    Harmonização suave com contraste WCAG 2.2 AA automático.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {AMBIENT_TINT_SWATCHES.map((swatch) => {
+                    const isSelected =
+                      swatch.color === null
+                        ? !activeBgTint
+                        : String(activeBgTint || '').toUpperCase() ===
+                          String(swatch.color).toUpperCase();
+                    const swatchPreview = buildHarmonizedThemeVars(activeThemeMode, swatch.color);
+                    return (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectTint(swatch.color)}
+                        className={`flex min-h-[44px] items-center justify-between gap-2 rounded-[8px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                          isSelected
+                            ? 'border-accent bg-accent/15 text-ink'
+                            : 'border-line bg-card text-muted hover:border-accent/50 hover:text-ink'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{swatch.label}</span>
+                        <span
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-line"
+                          style={{
+                            backgroundColor: swatchPreview.vars['--accent-primary'],
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-[8px] border border-line bg-card px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-medium text-ink">
+                      Cor Livre Personalizada
+                    </span>
+                    <span className="block font-mono text-[10px] tabular-nums text-subtle">
+                      {activeBgTint || 'Neutro ativo'}
+                    </span>
+                  </div>
+                  <input
+                    type="color"
+                    value={currentTintHex}
+                    onChange={(e) => handleSelectTint(e.target.value)}
+                    aria-label="Escolher cor de ambiente livre"
+                    className="h-8 w-8 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border border-line bg-transparent p-0"
+                  />
+                </label>
+              </section>
+
+              {/* 3. Tipografia e Acabamento */}
+              {themeProps && (
+                <section className="space-y-3 rounded-[12px] border border-line bg-app p-3">
+                  <div className="space-y-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <Type className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Tipografia</span>
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {FONT_PRESETS.map((f) => {
+                        const active = themeProps.font === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => themeProps.onSelectFont?.(f.id)}
+                            style={{ fontFamily: f.cssValue }}
+                            className={`flex min-h-[44px] items-center justify-between rounded-[8px] border px-3 py-1.5 text-left text-xs transition-colors ${
+                              active
+                                ? 'border-accent bg-accent/15 font-semibold text-ink'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            <span className="truncate">{f.label}</span>
+                            {active && (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.5} />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-muted">
+                      Acabamento da superfície
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {TEXTURE_OPTIONS.map((opt) => {
+                        const active = themeProps.texture === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => themeProps.onSelectTexture?.(opt.id)}
+                            className={`min-h-[44px] rounded-[8px] border px-2 text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'border-accent bg-accent text-accent-ink'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <SettingsSwitchRow
+                    icon={Feather}
+                    label="Espaçamento para Dislexia"
+                    description="Amplia distância entre letras, palavras e entrelinhas na interface."
+                    checked={Boolean(themeProps.dyslexiaSpacing)}
+                    onToggle={() =>
+                      themeProps.onToggleDyslexia?.(!themeProps.dyslexiaSpacing)
+                    }
+                  />
+                </section>
+              )}
+
+              {/* 4. Preferências locais deste aparelho (omniprism_appearance_v1) */}
+              <section
+                aria-label="Preferências de aparência deste aparelho"
+                data-device-appearance-section="true"
+                className="space-y-3 rounded-[12px] border border-line bg-app p-3"
+              >
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                    Preferências deste Aparelho
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-subtle">
+                    Salvas localmente (não sincronizam na nuvem nem entram no backup).
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-muted">
+                    Tema neste aparelho
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {THEME_PREFERENCE_OPTIONS.map((opt) => {
+                      const active = resolvedDeviceAppearance.themePreference === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleDeviceAppearanceChange({ themePreference: opt.id })}
+                          className={`min-h-[44px] rounded-[8px] border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-accent bg-accent/15 text-ink'
+                              : 'border-line bg-card text-muted hover:text-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-muted">
+                    Tamanho do texto
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {TEXT_SIZE_OPTIONS.map((opt) => {
+                      const active = resolvedDeviceAppearance.textSize === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleDeviceAppearanceChange({ textSize: opt.id })}
+                          className={`min-h-[44px] rounded-[8px] border px-2 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-accent bg-accent text-accent-ink'
+                              : 'border-line bg-card text-muted hover:text-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-muted">
+                      Movimento
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {DEVICE_MOTION_OPTIONS.map((opt) => {
+                        const active = resolvedDeviceAppearance.motion === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleDeviceAppearanceChange({ motion: opt.id })}
+                            className={`min-h-[44px] rounded-[8px] border px-2 text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'border-accent bg-accent text-accent-ink'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-muted">
+                      Densidade
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {DEVICE_DENSITY_OPTIONS.map((opt) => {
+                        const active = resolvedDeviceAppearance.density === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleDeviceAppearanceChange({ density: opt.id })}
+                            className={`min-h-[44px] rounded-[8px] border px-2 text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'border-accent bg-accent text-accent-ink'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <SettingsSwitchRow
+                  icon={Zap}
+                  label="Vibração Tátil"
+                  description="Pulso suave ao navegar e confirmar ações quando o aparelho suportar."
+                  checked={Boolean(resolvedDeviceAppearance.haptics)}
+                  onToggle={() =>
+                    handleDeviceAppearanceChange({ haptics: !resolvedDeviceAppearance.haptics })
+                  }
+                />
+
+                {typeof onToggleSound === 'function' && (
+                  <SettingsSwitchRow
+                    icon={soundOn ? Volume2 : VolumeX}
+                    label="Efeitos Sonoros Táteis"
+                    description={soundOn ? 'Som tátil ativo.' : 'Mudo.'}
+                    checked={Boolean(soundOn)}
+                    onToggle={onToggleSound}
+                  />
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* GRUPO 6: AVANÇADO (Shell clássico, Atualização PWA, Diagnóstico, Laboratório & Ajuda) */}
+          {activeTab === 'advanced' && (
+            <div
+              role="tabpanel"
+              id="settings-panel-advanced"
+              aria-labelledby="settings-tab-advanced"
+              className="divide-y divide-line"
+            >
+              {/* Shell clássico fallback */}
+              <section className="space-y-2.5 p-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                  Avançado
+                  Navegação &amp; Atualização
                 </h3>
+
+                <SettingsSwitchRow
+                  icon={Layers}
+                  testId="settings-classic-shell-toggle"
+                  label="Shell clássico (fallback)"
+                  description="O Shell Nativo é o padrão. Ative esta opção apenas se preferir voltar ao layout clássico de cabeçalho e barra inferior."
+                  checked={!featureFlags.nativeShell}
+                  onToggle={() => {
+                    const next = setFeatureFlagOverride(
+                      'nativeShell',
+                      !featureFlags.nativeShell
+                    );
+                    setFeatureFlags(next);
+                  }}
+                />
+
+                {pwaCheckState === 'update_available' && onApplyPwaUpdate ? (
+                  <button
+                    type="button"
+                    data-testid="settings-pwa-update-btn"
+                    onClick={onApplyPwaUpdate}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[8px] bg-accent px-3 py-2 text-left text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                      <span>Atualizar agora (PWA)</span>
+                    </span>
+                    <span className="text-[11px] tabular-nums">
+                      {pwaRemoteVersion
+                        ? `v${pwaRemoteVersion.replace(/^v/i, '')}`
+                        : CODICE_RELEASE.label}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="settings-pwa-update-btn"
+                    disabled={pwaCheckState === 'checking' || !onCheckPwaUpdate}
+                    onClick={() => onCheckPwaUpdate?.()}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[8px] border border-line bg-app px-3 py-2 text-left text-xs font-medium text-ink transition-colors hover:border-accent disabled:opacity-60"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw
+                        className={`h-4 w-4 shrink-0 text-accent ${
+                          pwaCheckState === 'checking' ? 'animate-spin' : ''
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                      <span>
+                        {pwaCheckState === 'checking'
+                          ? 'Verificando atualização...'
+                          : pwaCheckState === 'up_to_date'
+                            ? 'App atualizado'
+                            : 'Verificar atualização (PWA)'}
+                      </span>
+                    </span>
+                    <span className="text-[11px] tabular-nums text-subtle">
+                      {CODICE_RELEASE.label}
+                    </span>
+                  </button>
+                )}
+              </section>
+
+              {/* Diagnóstico Local (1 entrada única) */}
+              <section className="space-y-2.5 p-4">
+                <button
+                  type="button"
+                  data-testid="settings-diagnostics-toggle"
+                  aria-expanded={diagnosticsExpanded}
+                  onClick={() => setDiagnosticsExpanded((prev) => !prev)}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[8px] border border-line bg-app px-3 py-2 text-left text-xs font-semibold text-ink hover:border-accent"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                    <span>Diagnóstico Local</span>
+                  </span>
+                  <span className="text-[11px] font-normal text-subtle">
+                    {diagnosticsExpanded ? 'Ocultar' : 'Abrir'}
+                  </span>
+                </button>
+
+                {diagnosticsExpanded && (
+                  <div className="overflow-hidden rounded-[8px] border border-line bg-card">
+                    <Suspense
+                      fallback={
+                        <div className="p-4">
+                          <div className="h-32 animate-pulse rounded-[6px] border border-line bg-app" />
+                        </div>
+                      }
+                    >
+                      <DiagnosticsPanel
+                        items={items}
+                        authenticated={Boolean(cloudState?.authenticated)}
+                        cloudState={cloudState}
+                        onOpenCloudModal={onOpenCloudModal}
+                        onOpenReleaseNotes={
+                          onOpenReleaseNotes
+                            ? () => {
+                                onClose?.();
+                                onOpenReleaseNotes();
+                              }
+                            : undefined
+                        }
+                      />
+                    </Suspense>
+                  </div>
+                )}
+              </section>
+
+              {/* Laboratório (Interruptores de Recursos — recolhido por padrão) */}
+              <section aria-label="Configurações Avançadas" className="space-y-2.5 p-4">
                 <details
                   data-laboratory-section="true"
-                  className="rounded-[4px] border border-line bg-app"
+                  className="rounded-[8px] border border-line bg-app"
                 >
                   <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold text-ink">
                     <span className="inline-flex items-center gap-2">
@@ -1444,7 +1648,7 @@ export function ProfileSettingsDrawer({
                       <span>Laboratório (Interruptores de Recursos)</span>
                     </span>
                     <span className="text-[10px] font-normal text-subtle">
-                      Recolhido · Toque para abrir
+                      Recolhido
                     </span>
                   </summary>
 
@@ -1454,12 +1658,12 @@ export function ProfileSettingsDrawer({
                     </p>
 
                     <div className="space-y-2">
-                      {FEATURE_FLAG_DEFINITIONS.map((def) => {
+                      {laboratoryFlags.map((def) => {
                         const enabled = Boolean(featureFlags[def.id]);
                         return (
                           <div
                             key={def.id}
-                            className="flex items-start justify-between gap-3 rounded-[4px] border border-line bg-card p-2.5"
+                            className="flex items-start justify-between gap-3 rounded-[8px] border border-line bg-card p-2.5"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1484,7 +1688,7 @@ export function ProfileSettingsDrawer({
                                 const next = setFeatureFlagOverride(def.id, !enabled);
                                 setFeatureFlags(next);
                               }}
-                              className={`min-h-[44px] min-w-[68px] shrink-0 rounded-[4px] border px-2.5 text-[11px] font-semibold transition-colors ${
+                              className={`min-h-[44px] min-w-[68px] shrink-0 rounded-[8px] border px-2.5 text-[11px] font-semibold transition-colors ${
                                 enabled
                                   ? 'border-accent bg-accent text-accent-ink'
                                   : 'border-line bg-app text-muted hover:text-ink'
@@ -1505,7 +1709,7 @@ export function ProfileSettingsDrawer({
                             onClose?.();
                             onOpenNativeGallery();
                           }}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-accent bg-accent/15 px-3 text-xs font-semibold text-ink"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-accent bg-accent/15 px-3 text-xs font-semibold text-ink"
                         >
                           <span>Abrir Galeria Nativa (Dev)</span>
                         </button>
@@ -1517,7 +1721,7 @@ export function ProfileSettingsDrawer({
                           const reset = resetFeatureFlagOverrides();
                           setFeatureFlags(reset);
                         }}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-line bg-card px-3 text-xs font-medium text-muted hover:text-ink"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-line bg-card px-3 text-xs font-medium text-muted hover:text-ink"
                       >
                         <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>Restaurar padrões</span>
@@ -1526,38 +1730,76 @@ export function ProfileSettingsDrawer({
                   </div>
                 </details>
               </section>
-            </div>
-          )}
 
-          {/* ABA 5: DIAGNÓSTICO LOCAL (v2.4.0 Fase 5) */}
-          {activeTab === 'diagnostics' && (
-            <div
-              role="tabpanel"
-              id="settings-panel-diagnostics"
-              aria-labelledby="settings-tab-diagnostics"
-            >
-              <Suspense
-                fallback={
-                  <div className="p-4">
-                    <div className="h-32 animate-pulse rounded-[6px] border border-line bg-app" />
-                  </div>
-                }
-              >
-                <DiagnosticsPanel
-                  items={items}
-                  authenticated={Boolean(cloudState?.authenticated)}
-                  cloudState={cloudState}
-                  onOpenCloudModal={onOpenCloudModal}
-                  onOpenReleaseNotes={
-                    onOpenReleaseNotes
-                      ? () => {
-                          onClose?.();
-                          onOpenReleaseNotes();
-                        }
-                      : undefined
-                  }
-                />
-              </Suspense>
+              {/* Sistema & Ajuda */}
+              <section className="space-y-3 p-4">
+                <div className="divide-y divide-line rounded-[8px] border border-line bg-app">
+                  {onOpenShortcuts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenShortcuts();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
+                    >
+                      <Keyboard className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                      <span>Atalhos de Teclado (?)</span>
+                    </button>
+                  )}
+                  {onReopenOnboarding && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose?.();
+                        onReopenOnboarding();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
+                    >
+                      <Film className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                      <span>Reabrir Boas-Vindas e Tutorial</span>
+                    </button>
+                  )}
+                  {onOpenReleaseNotes && (
+                    <button
+                      type="button"
+                      data-testid="settings-release-notes-btn"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenReleaseNotes();
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <GitBranch className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                        <span>Novidades da versão</span>
+                      </span>
+                      <span className="text-[11px] tabular-nums text-subtle">
+                        {CODICE_RELEASE.label}
+                      </span>
+                    </button>
+                  )}
+                  {onOpenAboutCredits && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenAboutCredits();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-card"
+                    >
+                      <Info className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                      <span>Sobre, Créditos &amp; Fontes</span>
+                    </button>
+                  )}
+                </div>
+
+                <InstallAppBanner variant="settings" />
+
+                <p className="pt-1 text-center text-[10px] tabular-nums text-subtle">
+                  OmniPrism {CODICE_RELEASE.label}
+                </p>
+              </section>
             </div>
           )}
         </div>

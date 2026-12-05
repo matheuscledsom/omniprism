@@ -1,19 +1,15 @@
 import {
-  Activity,
   AlertTriangle,
   BarChart2,
   BookOpen,
   ChevronLeft,
   Cloud,
   CloudOff,
-  Download,
   Film,
   Gamepad2,
   Home,
   Library,
   Music,
-  Palette,
-  PlusCircle,
   RefreshCw,
   Search,
   User,
@@ -23,9 +19,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { OMNIPRISM_DOMAINS } from '../../config/domainConfig.js';
 import { hapticTap } from '../../lib/haptics.js';
 import { OmniLogo } from '../OmniLogo.jsx';
-import { NativeContextMenu } from './NativeContextMenu.jsx';
 import { NativeLargeTitleHeader } from './NativeLargeTitleHeader.jsx';
-import { NativeSegmentedControl } from './NativeSegmentedControl.jsx';
 import { NativeTabBar } from './NativeTabBar.jsx';
 import { shouldReduceNativeMotion } from './nativeHelpers.js';
 import {
@@ -38,7 +32,7 @@ import {
 const NAV_ICONS = {
   Home,
   Library,
-  PlusCircle,
+  BookOpen,
   BarChart2,
   User,
 };
@@ -74,16 +68,10 @@ export function NativeShell({
   onSelectDomain,
   cloudSyncState = {},
   onOpenCloudModal,
-  onOpenBackupModal,
-  onOpenDiagnostics,
-  onCheckPwaUpdate,
-  onOpenThemeStudio,
   onOpenCommandPalette = null,
-  onOpenMyLibrary = null,
   showCommandPaletteButton = true,
   canGoBack = false,
   onNavigateBack = null,
-  pwaCheckState = 'idle',
   reducedMotion = null,
   headerAlerts = null,
   children,
@@ -123,80 +111,6 @@ export function NativeShell({
   const cloudMeta = useMemo(
     () => resolveCloudStatusMeta(cloudSyncState),
     [cloudSyncState]
-  );
-
-  const worldSegments = useMemo(
-    () =>
-      OMNIPRISM_DOMAINS.map((d) => ({
-        value: d.id,
-        label: d.tabLabel || d.shortLabel,
-      })),
-    []
-  );
-
-  const utilityMenuItems = useMemo(
-    () => [
-      {
-        id: 'cloud',
-        label: `Nuvem · ${cloudMeta.shortLabel}`,
-        icon: Cloud,
-        onSelect: () => onOpenCloudModal?.(),
-      },
-      {
-        id: 'backup',
-        label: 'Backup e Restauração',
-        icon: Download,
-        onSelect: () => onOpenBackupModal?.(),
-      },
-      {
-        id: 'diagnostics',
-        label: 'Diagnóstico',
-        icon: Activity,
-        onSelect: () => onOpenDiagnostics?.(),
-      },
-      {
-        id: 'pwa-update',
-        label:
-          pwaCheckState === 'checking'
-            ? 'Verificando atualização...'
-            : 'Verificar atualização',
-        icon: RefreshCw,
-        onSelect: () => onCheckPwaUpdate?.(),
-      },
-      {
-        id: 'appearance',
-        label: 'Aparência e Motor OKLCH',
-        icon: Palette,
-        onSelect: () => onOpenThemeStudio?.(),
-      },
-      ...(typeof onOpenMyLibrary === 'function'
-        ? [
-            {
-              id: 'my-library',
-              label: 'Minha Biblioteca',
-              icon: BookOpen,
-              onSelect: () => onOpenMyLibrary(),
-            },
-          ]
-        : []),
-      {
-        id: 'profile',
-        label: 'Abrir Perfil',
-        icon: User,
-        onSelect: () => onChangeTab?.('profile'),
-      },
-    ],
-    [
-      cloudMeta.shortLabel,
-      onOpenCloudModal,
-      onOpenBackupModal,
-      onOpenDiagnostics,
-      onCheckPwaUpdate,
-      onOpenThemeStudio,
-      onOpenMyLibrary,
-      onChangeTab,
-      pwaCheckState,
-    ]
   );
 
   const handleTouchStart = (e) => {
@@ -277,7 +191,7 @@ export function NativeShell({
         </div>
       )}
 
-      {/* Barra Lateral em Telas Largas (>= lg / 1024px) sem quebrar o mobile */}
+      {/* Barra Lateral em Telas Largas (>= lg / 1024px) */}
       <aside
         aria-label="Navegação lateral OmniPrism"
         data-native-sidebar="true"
@@ -324,7 +238,7 @@ export function NativeShell({
             )}
           </div>
 
-          {/* 5 Destinos principais */}
+          {/* 5 Destinos principais (Início · Estante · Biblioteca · Métricas · Perfil) */}
           <nav aria-label="Destinos principais" className="space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -351,24 +265,9 @@ export function NativeShell({
                 </button>
               );
             })}
-            {typeof onOpenMyLibrary === 'function' && (
-              <button
-                type="button"
-                data-testid="sidebar-my-library-shortcut"
-                onClick={() => {
-                  hapticTap();
-                  onOpenMyLibrary();
-                }}
-                className="native-touch-target native-callout flex min-h-[44px] w-full items-center gap-3 rounded-[12px] px-3 text-left font-medium"
-                style={{ color: 'var(--native-text-primary)' }}
-              >
-                <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.5} />
-                <span className="truncate">Minha Biblioteca</span>
-              </button>
-            )}
           </nav>
 
-          {/* Seletor de 4 Mundos */}
+          {/* Seletor de 4 Mundos (apenas barra lateral desktop; mobile usa a faixa única da tela) */}
           <div className="space-y-1.5">
             <p
               className="native-caption px-3 font-semibold uppercase tracking-wider"
@@ -407,9 +306,9 @@ export function NativeShell({
           </div>
         </div>
 
-        {/* Rodape da barra lateral: TODOS os pontos de entrada preservados */}
+        {/* Rodapé enxuto da barra lateral: apenas indicador discreto de nuvem (configurações vivem em Perfil → engrenagem) */}
         <div
-          className="mt-6 space-y-1 pt-4"
+          className="mt-6 pt-4"
           style={{ borderTop: 'var(--native-divider-width) solid var(--native-separator)' }}
         >
           <button
@@ -432,49 +331,10 @@ export function NativeShell({
               <span className="truncate">{cloudMeta.shortLabel}</span>
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              hapticTap();
-              onOpenBackupModal?.();
-            }}
-            className="native-touch-target native-footnote flex min-h-[44px] w-full items-center gap-2.5 rounded-[12px] px-3 text-left"
-            style={{ color: 'var(--native-text-secondary)' }}
-          >
-            <Download className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="truncate">Backup e Restauração</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              hapticTap();
-              onOpenDiagnostics?.();
-            }}
-            className="native-touch-target native-footnote flex min-h-[44px] w-full items-center gap-2.5 rounded-[12px] px-3 text-left"
-            style={{ color: 'var(--native-text-secondary)' }}
-          >
-            <Activity className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="truncate">Diagnóstico</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              hapticTap();
-              onCheckPwaUpdate?.();
-            }}
-            className="native-touch-target native-footnote flex min-h-[44px] w-full items-center gap-2.5 rounded-[12px] px-3 text-left"
-            style={{ color: 'var(--native-text-secondary)' }}
-          >
-            <RefreshCw className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span className="truncate">Verificar atualização</span>
-          </button>
         </div>
       </aside>
 
-      {/* Area Principal (Mobile + Desktop) */}
+      {/* Área Principal (Mobile + Desktop) */}
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <NativeLargeTitleHeader
           title={screenMeta.title}
@@ -512,23 +372,6 @@ export function NativeShell({
           }
           trailing={
             <div className="flex items-center gap-1">
-              {typeof onOpenMyLibrary === 'function' && (
-                <button
-                  type="button"
-                  data-testid="header-my-library-shortcut"
-                  onClick={() => {
-                    hapticTap();
-                    onOpenMyLibrary();
-                  }}
-                  aria-label="Abrir Minha Biblioteca"
-                  title="Minha Biblioteca"
-                  className="native-touch-target flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[12px]"
-                  style={{ color: 'var(--native-text-secondary)' }}
-                >
-                  <BookOpen className="h-5 w-5" strokeWidth={1.5} />
-                </button>
-              )}
-
               {showCommandPaletteButton && typeof onOpenCommandPalette === 'function' && (
                 <button
                   type="button"
@@ -567,28 +410,9 @@ export function NativeShell({
                   </span>
                 )}
               </button>
-
-              <NativeContextMenu
-                triggerLabel="Atalhos e utilidades"
-                items={utilityMenuItems}
-                reducedMotion={isReduced}
-              >
-                <span className="sr-only">Utilidades</span>
-              </NativeContextMenu>
             </div>
           }
-        >
-          {/* Seletor de mundo no mobile (telas largas ja possuem na barra lateral) */}
-          <div className="lg:hidden">
-            <NativeSegmentedControl
-              ariaLabel="Trocar mundo ativo"
-              options={worldSegments}
-              value={activeDomain}
-              onChange={(next) => onSelectDomain?.(next)}
-              reducedMotion={isReduced}
-            />
-          </div>
-        </NativeLargeTitleHeader>
+        />
 
         {headerAlerts}
 

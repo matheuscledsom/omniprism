@@ -320,13 +320,14 @@ describe('OMNIPRISM v2.7.0 — Fase 2: Novo Perfil de Colecionador (Agregacoes &
     assert.match(profileSrc, /data-testid="milestone-discographies"/);
     assert.match(profileSrc, /data-testid="milestone-lifeworks"/);
 
-    // Gaveta secundária limpa no rodapé agrupando Configurações, APIs, Backup, Atualização e Diagnóstico
-    assert.match(profileSrc, /data-testid="profile-system-drawer"/);
-    assert.match(profileSrc, /data-testid="profile-system-drawer-toggle"/);
-    assert.match(profileSrc, /data-testid="profile-open-settings-btn"/);
-    assert.match(profileSrc, /data-testid="profile-api-status-btn"/);
-    assert.match(profileSrc, /data-testid="profile-backup-center-btn"/);
-    assert.match(profileSrc, /data-testid="profile-check-update-btn"/);
-    assert.match(profileSrc, /data-testid="profile-diagnostics-btn"/);
+    // Configurações centralizadas na engrenagem do Perfil (6 grupos, sem gaveta duplicada no rodapé)
+    assert.match(profileSrc, /data-testid="profile-settings-gear-btn"/);
+    assert.equal(profileSrc.includes('data-testid="profile-system-drawer"'), false);
+    const drawerSrc = readSrc('src/components/ProfileSettingsDrawer.jsx');
+    assert.match(drawerSrc, /data-testid="central-settings-drawer"/);
+    assert.match(drawerSrc, /<ApiStatusPanel/);
+    assert.match(drawerSrc, /data-testid="settings-backup-restore-btn"/);
+    assert.match(drawerSrc, /data-testid="settings-pwa-update-btn"/);
+    assert.match(drawerSrc, /data-testid="settings-diagnostics-toggle"/);
   });
 });

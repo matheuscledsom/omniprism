@@ -2,7 +2,6 @@ import {
   Bookmark,
   Check,
   CheckSquare,
-  Command,
   Copy,
   Dices,
   Disc3,
@@ -207,6 +206,8 @@ export function ListScreen({
   onConsumeRequestedCollection,
   requestedCreatorQuery = '',
   onConsumeRequestedCreatorQuery,
+  requestedListFilter = null,
+  onConsumeRequestedListFilter,
   requestedSavedView = null,
   onConsumeRequestedSavedView,
   tmdbKey = '',
@@ -296,7 +297,10 @@ export function ListScreen({
 
   const domainHeadingTitle = useMemo(() => {
     if (selectedDomain === 'all') return list.title;
-    return getDomainMeta(selectedDomain)?.label || list.title;
+    const domLabel =
+      getDomainMeta(selectedDomain)?.tabLabel ||
+      getDomainMeta(selectedDomain)?.shortLabel;
+    return domLabel ? `${list.title} · ${domLabel}` : list.title;
   }, [selectedDomain, list.title]);
 
   const backlogItems = useMemo(
@@ -345,6 +349,22 @@ export function ListScreen({
     if (!savedViewsEnabled) return undefined;
     return registerSavedViewCommands(savedViews, applySavedView);
   }, [savedViewsEnabled, savedViews, applySavedView]);
+
+  useEffect(() => {
+    if (!requestedListFilter) return;
+    if (requestedListFilter.domain) {
+      if (requestedListFilter.domain === 'all') {
+        setSelectedDomain('all');
+      } else {
+        setSelectedDomain(normalizeDomainId(requestedListFilter.domain));
+      }
+    }
+    if (requestedListFilter.status) {
+      setSelectedStatus(requestedListFilter.status);
+    }
+    setActiveSavedViewId(null);
+    onConsumeRequestedListFilter?.();
+  }, [requestedListFilter, onConsumeRequestedListFilter]);
 
   useEffect(() => {
     if (!requestedSavedView) return;
@@ -1271,6 +1291,62 @@ export function ListScreen({
           : 'Grade',
   ].join(' · ');
 
+  const shelfOverflowItems = useMemo(
+    () => [
+      {
+        id: 'collections',
+        label: 'Coleções',
+        icon: FolderPlus,
+        onSelect: () => setCollectionManagerOpen(true),
+      },
+      ...(savedViewsEnabled
+        ? [
+            {
+              id: 'saved-views',
+              label:
+                savedViews.length > 0
+                  ? `Visões salvas (${savedViews.length})`
+                  : 'Visões salvas',
+              icon: Bookmark,
+              onSelect: () => setSavedViewsSheetOpen(true),
+            },
+          ]
+        : []),
+      {
+        id: 'batch-select',
+        label: selectionMode
+          ? 'Sair da seleção em lote'
+          : 'Selecionar em lote',
+        icon: CheckSquare,
+        onSelect: () => {
+          if (selectionMode) clearSelectionMode();
+          else setSelectionMode(true);
+        },
+      },
+      {
+        id: 'roulette',
+        label: 'Sortear',
+        icon: Dices,
+        onSelect: () => setRouletteOpen(true),
+      },
+      {
+        id: 'duplicates',
+        label:
+          duplicateReport.count > 0
+            ? `Possíveis duplicatas (${duplicateReport.count})`
+            : 'Duplicatas',
+        icon: Copy,
+        onSelect: () => setDuplicatesModalOpen(true),
+      },
+    ],
+    [
+      savedViewsEnabled,
+      savedViews.length,
+      selectionMode,
+      duplicateReport.count,
+    ]
+  );
+
   return (
     <NativePullToRefresh
       onRefresh={async () => {
@@ -1282,67 +1358,38 @@ export function ListScreen({
       className="pb-24"
     >
       <div className="space-y-3.5">
-        {/* Elemento 1: Título Grande por Domínio (NativeLargeTitleHeader) */}
+        {/* Elemento 1: Título Estante + 1 ação primária (+ Adicionar) + menu ⋯ */}
         <NativeLargeTitleHeader
           title={domainHeadingTitle}
           subtitle={`${filteredAndSortedItems.length} ${filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}`}
           className="-mx-1"
           trailing={
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {onOpenCommandPalette && (
+            <div className="flex items-center justify-end gap-1.5">
+              {typeof onNavigateAdd === 'function' && (
                 <button
                   type="button"
-                  onClick={onOpenCommandPalette}
-                  aria-label="Abrir busca global (Ctrl+K)"
-                  title="Busca global (Ctrl+K)"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
+                  data-testid="estante-add-btn"
+                  onClick={() => {
+                    hapticTap();
+                    onNavigateAdd(
+                      '',
+                      selectedDomain === 'all' ? activeDomain : selectedDomain
+                    );
+                  }}
+                  aria-label="Adicionar obra à Estante"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
                 >
-                  <Command className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span className="hidden sm:inline">Atalhos</span>
+                  <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <span>Adicionar</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setRouletteOpen(true)}
-                aria-label={listVocab.rouletteTitle}
-                title={listVocab.rouletteTitle}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-accent transition-colors hover:border-accent"
+
+              <NativeContextMenu
+                triggerLabel="Mais ações da Estante"
+                items={shelfOverflowItems}
               >
-                <Dices className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span className="hidden sm:inline">Sortear</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCollectionManagerOpen(true)}
-                aria-label="Gerenciar coleções personalizadas"
-                title="Coleções personalizadas"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-2.5 text-xs font-medium text-muted transition-colors hover:border-accent hover:text-ink"
-              >
-                <FolderPlus className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span className="hidden sm:inline">Coleções</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectionMode) clearSelectionMode();
-                  else setSelectionMode(true);
-                }}
-                aria-pressed={selectionMode}
-                aria-label={
-                  selectionMode
-                    ? 'Sair da seleção em lote'
-                    : 'Selecionar obras em lote'
-                }
-                title={selectionMode ? 'Sair da seleção em lote' : 'Selecionar em lote'}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-medium transition-colors ${
-                  selectionMode
-                    ? 'border-accent bg-accent text-accent-ink'
-                    : 'border-line bg-card text-muted hover:border-accent hover:text-ink'
-                }`}
-              >
-                <CheckSquare className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span className="hidden sm:inline">Selecionar</span>
-              </button>
+                <span className="sr-only">Mais ações da Estante</span>
+              </NativeContextMenu>
             </div>
           }
         />
@@ -1356,68 +1403,7 @@ export function ListScreen({
           themeMode={themeMode}
         />
 
-        {/* SEMENTE — Visões Salvas (somente local em omniprism_saved_views_v1, flag savedViews) */}
-        {savedViewsEnabled && (
-          <div
-            data-testid="saved-views-bar"
-            data-horizontal-carousel="true"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
-            role="region"
-            aria-label="Visões salvas da Estante"
-          >
-            {savedViews.map((view) => {
-              const isActive = activeSavedViewId === view.id;
-              return (
-                <button
-                  key={view.id}
-                  type="button"
-                  onClick={() => applySavedView(view)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-line bg-card text-ink hover:border-accent'
-                  }`}
-                >
-                  <Bookmark className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-                  <span>{view.name}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              data-testid="saved-views-manage-btn"
-              onClick={() => {
-                hapticTap();
-                setSavedViewsSheetOpen(true);
-              }}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border border-line bg-app px-3 text-xs font-medium text-muted hover:border-accent hover:text-ink"
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.5} />
-              <span>
-                {savedViews.length > 0 ? 'Visões' : 'Salvar visão'}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Aviso discreto de possíveis duplicatas (nunca mescla automaticamente) */}
-        {duplicateReport.count > 0 && (
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setDuplicatesModalOpen(true)}
-              data-testid="duplicates-notice-button"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-[12px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-accent"
-            >
-              <Copy className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-              <span className="tabular-nums">
-                Possíveis duplicatas ({duplicateReport.count})
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Elemento 2: Busca integrada + Botão único Filtrar + Seletor Grade/Lista/Estante */}
+        {/* Elemento 2: Busca integrada + 1 ação secundária (Filtrar) + Seletor Grade/Lista/Estante */}
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <Search
@@ -1451,7 +1437,7 @@ export function ListScreen({
             type="button"
             onClick={() => setFiltersOpen(true)}
             aria-expanded={filtersOpen}
-            aria-label="Filtrar e ordenar catálogo"
+            aria-label="Filtrar e ordenar Estante"
             title="Filtrar"
             data-testid="list-filter-button"
             className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -1464,7 +1450,7 @@ export function ListScreen({
               className="h-3.5 w-3.5 text-accent"
               strokeWidth={1.5}
             />
-            <span className="hidden sm:inline">Filtrar</span>
+            <span>Filtrar</span>
             {extraFilterCount > 0 && (
               <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-accent-ink">
                 {extraFilterCount}

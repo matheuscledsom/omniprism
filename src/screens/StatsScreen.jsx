@@ -199,41 +199,30 @@ export function StatsScreen({
         </div>
       </header>
 
-      {/* Alternador Domínio Ativo vs Visão Global OmniPrism + Portais */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="w-full max-w-md">
-            <NativeSegmentedControl
-              ariaLabel="Escopo das métricas"
-              value={viewScope}
-              onChange={setViewScope}
-              options={[
-                { value: 'domain', label: domainMeta.label },
-                { value: 'global', label: 'Visão Global OmniPrism' },
-              ]}
-            />
-          </div>
-
-          {analytics.openProgressCount > 0 && (
-            <span className="text-xs font-medium tabular-nums text-muted">
-              {analytics.openProgressCount}{' '}
-              {analytics.openProgressCount === 1 ? 'obra em' : 'obras em'} Progresso aberto
-            </span>
-          )}
-        </div>
-
-        {onSelectDomain && (
-          <DomainSwitcherBar
-            compact
-            activeDomain={cleanDomain}
-            onSelectDomain={(nextDom) => {
-              hapticTap();
+      {/* Faixa única compacta e rolável de mundos (Todos · Cinema · Livros · Games · Música) */}
+      <div className="space-y-1.5">
+        <DomainSwitcherBar
+          compact
+          includeAll
+          activeDomain={viewScope === 'global' ? 'all' : cleanDomain}
+          onSelectDomain={(nextDom) => {
+            hapticTap();
+            if (nextDom === 'all') {
+              setViewScope('global');
+            } else {
               setViewScope('domain');
-              onSelectDomain(nextDom);
-            }}
-            items={items}
-            themeMode={themeMode}
-          />
+              onSelectDomain?.(nextDom);
+            }
+          }}
+          items={items}
+          themeMode={themeMode}
+        />
+
+        {analytics.openProgressCount > 0 && (
+          <p className="text-xs font-medium tabular-nums text-muted">
+            {analytics.openProgressCount}{' '}
+            {analytics.openProgressCount === 1 ? 'obra em' : 'obras em'} Progresso aberto
+          </p>
         )}
       </div>
 
@@ -374,35 +363,16 @@ export function StatsScreen({
               </h2>
             </div>
 
-            <div className="inline-flex rounded-[10px] border border-line bg-app p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  setRankingMode('primary');
-                }}
-                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  rankingMode === 'primary'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {analytics.ranking.primaryTabLabel}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  setRankingMode('secondary');
-                }}
-                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  rankingMode === 'secondary'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {analytics.ranking.secondaryTabLabel}
-              </button>
+            <div className="w-full sm:w-auto sm:min-w-[220px]">
+              <NativeSegmentedControl
+                ariaLabel="Alternar ranking Top 5"
+                value={rankingMode}
+                onChange={setRankingMode}
+                options={[
+                  { value: 'primary', label: analytics.ranking.primaryTabLabel },
+                  { value: 'secondary', label: analytics.ranking.secondaryTabLabel },
+                ]}
+              />
             </div>
           </div>
 

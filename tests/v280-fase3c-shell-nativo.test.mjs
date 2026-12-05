@@ -61,17 +61,17 @@ describe('OMNIPRISM v2.8.0 — Fase 3C: Shell Nativo atras do interruptor native
     }
   });
 
-  it('1. mantem nativeShell DESLIGADO por padrao, alterna via sobrescrita local e preserva shell legado intacto', () => {
+  it('1. mantem nativeShell LIGADO por padrao (v2.8.0 Fase 3A), alterna para Shell classico via sobrescrita local e preserva shell legado intacto', () => {
     const storage = createMemoryStorage();
-    assert.equal(DEFAULT_FEATURE_FLAGS.nativeShell, false);
-    assert.equal(isFeatureEnabled('nativeShell', storage), false);
-
-    setFeatureFlagOverride('nativeShell', true, { storage, emitEvent: false });
+    assert.equal(DEFAULT_FEATURE_FLAGS.nativeShell, true);
     assert.equal(isFeatureEnabled('nativeShell', storage), true);
-    assert.equal(getFeatureFlags(storage).nativeShell, true);
+
+    setFeatureFlagOverride('nativeShell', false, { storage, emitEvent: false });
+    assert.equal(isFeatureEnabled('nativeShell', storage), false);
+    assert.equal(getFeatureFlags(storage).nativeShell, false);
 
     resetFeatureFlagOverrides({ storage, emitEvent: false });
-    assert.equal(isFeatureEnabled('nativeShell', storage), false);
+    assert.equal(isFeatureEnabled('nativeShell', storage), true);
 
     // Verifica ambos os caminhos (nativeShell ON e OFF) em App.jsx
     const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');
@@ -85,15 +85,12 @@ describe('OMNIPRISM v2.8.0 — Fase 3C: Shell Nativo atras do interruptor native
     assert.match(appSrc, /onCheckPwaUpdate=\{handleCheckPwaUpdate\}/);
   });
 
-  it('2. renderiza NativeShell completo com barra inferior (max 5), barra lateral desktop, 4 mundos e todos os 6 pontos de entrada', () => {
+  it('2. renderiza NativeShell completo com barra inferior unificada de 5 abas, barra lateral desktop, 4 mundos e nuvem discreta sem utilidades duplicadas', () => {
     const { NativeShell } = shellMod;
     assert.equal(NATIVE_SHELL_DESTINATIONS.length, 5);
     assert.deepEqual(NATIVE_SHELL_ENTRY_POINTS, [
       'profile',
-      'backup',
-      'diagnostics',
       'cloud',
-      'pwaUpdate',
       'domainSwitch',
     ]);
 
@@ -108,10 +105,6 @@ describe('OMNIPRISM v2.8.0 — Fase 3C: Shell Nativo atras do interruptor native
           onSelectDomain: () => {},
           cloudSyncState: { authenticated: true, offline: false, pendingCount: 2 },
           onOpenCloudModal: () => {},
-          onOpenBackupModal: () => {},
-          onOpenDiagnostics: () => {},
-          onCheckPwaUpdate: () => {},
-          onOpenThemeStudio: () => {},
           onOpenCommandPalette: () => {},
           canGoBack: true,
           onNavigateBack: () => {},
@@ -132,21 +125,20 @@ describe('OMNIPRISM v2.8.0 — Fase 3C: Shell Nativo atras do interruptor native
     // Botao voltar quando canGoBack=true
     assert.match(html, />Voltar</);
 
-    // Todos os 5 destinos de navegacao
-    for (const label of ['Início', 'Catálogo', 'Catalogar', 'Métricas', 'Perfil']) {
+    // Todos os 5 destinos unificados de navegacao
+    for (const label of ['Início', 'Estante', 'Biblioteca', 'Métricas', 'Perfil']) {
       assert.ok(html.includes(label), `Destino ausente no NativeShell: ${label}`);
     }
 
-    // Troca de dominio (4 mundos)
+    // Troca de dominio na barra lateral desktop (sem seletor fixo duplicado no header mobile)
     for (const world of ['Cinema', 'Livros', 'Games', 'Música']) {
       assert.ok(html.includes(world), `Mundo ausente no NativeShell: ${world}`);
     }
 
-    // Pontos de entrada obrigatorios (Perfil, Backup, Diagnostico, Nuvem, Verificar atualizacao)
-    assert.ok(html.includes('Backup e Restauração'));
-    assert.ok(html.includes('Diagnóstico'));
-    assert.ok(html.includes('Verificar atualização'));
+    // Indicador discreto de nuvem mantido e entradas duplicadas de configuracoes removidas do shell
     assert.ok(html.includes('Na fila (2)'));
+    assert.equal(html.includes('Backup e Restauração'), false);
+    assert.equal(html.includes('header-my-library-shortcut'), false);
     assert.ok(html.includes('Conteúdo da tela'));
   });
 
@@ -231,7 +223,8 @@ describe('OMNIPRISM v2.8.0 — Fase 3C: Shell Nativo atras do interruptor native
     assert.equal(resolveCloudStatusMeta({ authenticated: false }).shortLabel, 'Local Offline');
 
     assert.equal(resolveNativeShellScreenMeta('home', { label: 'Cinema & Séries' }).title, 'Início');
-    assert.equal(resolveNativeShellScreenMeta('list', { label: 'Games' }).title, 'Catálogo');
+    assert.equal(resolveNativeShellScreenMeta('list', { label: 'Games' }).title, 'Estante');
+    assert.equal(resolveNativeShellScreenMeta('library', { label: 'Leitura' }).title, 'Biblioteca');
     assert.equal(resolveNativeShellScreenMeta('profile', { label: 'Música' }).title, 'Perfil');
   });
 });

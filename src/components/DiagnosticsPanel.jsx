@@ -29,7 +29,6 @@ import {
   readSyncQueue,
 } from '../services/omniSyncService';
 import { getSupabaseConfig } from '../services/supabaseClient';
-import { ApiStatusPanel } from './ApiStatusPanel';
 
 async function copyTextToClipboard(text) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -335,10 +334,7 @@ export function DiagnosticsPanel({
         })()}
       </section>
 
-      {/* Status das Fontes */}
-      <section className="space-y-2.5 p-4">
-        <ApiStatusPanel authenticated={authenticated} />
-      </section>
+      {/* Status das Fontes vive em Configurações → APIs (sem duplicar ApiStatusPanel aqui) */}
 
       {/* Log local dos últimos 50 erros (copiável) */}
       <section className="space-y-3 p-4" data-testid="diagnostics-error-log">

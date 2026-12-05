@@ -83,7 +83,7 @@ describe('OMNIPRISM v2.8.0 — Fase 3D: Sementes para o Futuro (Flags, Aparelho,
       assert.ok(def.description && def.description.length > 15, `Flag ${requiredFlag} precisa de descricao`);
     }
 
-    assert.equal(DEFAULT_FEATURE_FLAGS.nativeShell, false);
+    assert.equal(DEFAULT_FEATURE_FLAGS.nativeShell, true);
     assert.equal(DEFAULT_FEATURE_FLAGS.nativeCoverTransition, false);
     assert.equal(DEFAULT_FEATURE_FLAGS.commandPalette, true);
     assert.equal(DEFAULT_FEATURE_FLAGS.workSectionRegistry, true);
@@ -244,7 +244,8 @@ describe('OMNIPRISM v2.8.0 — Fase 3D: Sementes para o Futuro (Flags, Aparelho,
     const labels = emptyEntries.map((e) => e.label);
     for (const expected of [
       'Ir para Início',
-      'Ir para Catálogo',
+      'Ir para Estante',
+      'Ir para Biblioteca',
       'Abrir Catalogar',
       'Ir para Métricas',
       'Ir para Perfil',

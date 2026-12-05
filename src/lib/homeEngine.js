@@ -28,6 +28,7 @@ export const HOME_DISCOVERY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const HERO_QUICK_MINUTES_STEP = 20;
 export const MAX_SESSION_PILLS = 12;
 export const MAX_FAVORITE_SCENE_CHARS = 200;
+export const HOME_MAX_ACTIVE_ITEMS = 3;
 
 function parseRecencyMs(work) {
   return Date.parse(work?.updatedAt || work?.createdAt || '') || 0;
@@ -508,7 +509,10 @@ function hasKnownDomainTotal(work, domain) {
  * reúne os itens ativos (Assistindo/Lendo/Jogando/Ouvindo e Revisitando) dos 4 domínios
  * ou filtra por um domínio específico quando selecionado nas abas.
  */
-export function buildHomeInProgressStrip(items = [], { domainFilter = 'all' } = {}) {
+export function buildHomeInProgressStrip(
+  items = [],
+  { domainFilter = 'all', limit = null } = {}
+) {
   const backlog = (Array.isArray(items) ? items : []).filter(
     (item) => item && item.inBacklog !== false
   );
@@ -527,7 +531,12 @@ export function buildHomeInProgressStrip(items = [], { domainFilter = 'all' } = 
     })
   );
 
-  return active.map((work) => {
+  const sliced =
+    typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+      ? active.slice(0, limit)
+      : active;
+
+  return sliced.map((work) => {
     const domain = inferDomainFromWork(work);
     const domainMeta = getDomainMeta(domain);
     const vocab = getDomainVocabulary(domain);

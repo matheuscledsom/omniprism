@@ -394,7 +394,10 @@ describe('OmniPrism v2.3.0 — Vocabulário por Domínio, Catalogação Rápida,
     assert.equal(/Cinéfilo/i.test(domainConfig.ui.profile.displayName), false);
 
     const profileSrc = readSrc('src/screens/ProfileScreen.jsx');
-    assert.match(profileSrc, /Temas &amp; Aparência/);
+    const drawerSrc = readSrc('src/components/ProfileSettingsDrawer.jsx');
+    assert.match(profileSrc, /data-testid="profile-settings-gear-btn"/);
+    assert.match(drawerSrc, /Modos Base OKLCH/);
+    assert.match(drawerSrc, /Cor de Ambiente \(OKLCH\)/);
     assert.match(profileSrc, /Meu arquivo/);
     assert.equal(/Cinéfilo/.test(profileSrc), false);
 
@@ -513,13 +516,15 @@ describe('OmniPrism v2.3.0 — Vocabulário por Domínio, Catalogação Rápida,
     assert.ok(remake2018, 'Deve retornar entrada de 2018');
     assert.equal(remake2018.editionType, 'Remake');
 
-    // ListScreen.jsx: sem a fileira intermediária de formato, usa vocabulário do domínio e os 4 botões têm title + aria-label
+    // ListScreen.jsx: sem a fileira intermediária de formato, usa vocabulário do domínio, + Adicionar, Filtrar e menu ⋯
     const listSrc = readSrc('src/screens/ListScreen.jsx');
     assert.equal(listSrc.includes('aria-label="Filtrar catálogo por formato"'), false);
     assert.equal(listSrc.includes('Buscar filme, diretor, anime, saga'), false);
     assert.match(listSrc, /getStatusListForDomain\(selectedDomain\)/);
-    assert.match(listSrc, /title=\{selectionMode \?/);
-    assert.match(listSrc, /aria-label=\{listVocab\.rouletteTitle\}/);
+    assert.match(listSrc, /data-testid="estante-add-btn"/);
+    assert.match(listSrc, /triggerLabel="Mais ações da Estante"/);
+    assert.match(listSrc, /Selecionar em lote/);
+    assert.match(listSrc, /label:\s*'Sortear'/);
 
     // Campo "Build / Personagem / Time" só aparece dentro de "Mais detalhes" na ficha (nunca na folha rápida do AddScreen nem no WorkCard)
     const addSrc = readSrc('src/screens/AddScreen.jsx');

@@ -1030,11 +1030,13 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
     const libSrc = readText('src/components/MyLibrarySection.jsx');
     const importerSrc = readText('src/services/bookImporter.js');
 
-    // Montada no Perfil abaixo da Estante de Marcos e antes da gaveta de sistema
+    // Montada no Perfil abaixo da Estante de Marcos e acessível pela aba Biblioteca (sem gaveta duplicada no rodapé)
     const milestonesIdx = profileSrc.indexOf('data-testid="collector-milestones-shelf"');
     const libraryIdx = profileSrc.indexOf('<MyLibrarySection');
-    const drawerIdx = profileSrc.indexOf('data-testid="profile-system-drawer"');
-    assert.ok(milestonesIdx > 0 && libraryIdx > milestonesIdx && drawerIdx > libraryIdx);
+    const settingsIdx = profileSrc.indexOf('<ProfileSettingsDrawer');
+    assert.ok(milestonesIdx > 0 && libraryIdx > milestonesIdx && settingsIdx > libraryIdx);
+    const appSrc = readText('src/App.jsx');
+    assert.match(appSrc, /activeTab === 'library'/);
 
     // Barra de ferramentas da Biblioteca com "+ Importar Arquivo" e ferramentas 5C funcionais
     assert.match(libSrc, /\+ Importar Arquivo/);

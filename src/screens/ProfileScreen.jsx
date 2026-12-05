@@ -58,9 +58,6 @@ const ReaderPassportWidget = lazy(() =>
 const ReleaseHistoryModal = lazy(() =>
   import('../components/ReleaseHistoryModal').then((m) => ({ default: m.ReleaseHistoryModal }))
 );
-const ThemeModal = lazy(() =>
-  import('../components/ThemeModal').then((m) => ({ default: m.ThemeModal }))
-);
 const TitlesBadgesModal = lazy(() =>
   import('../components/TitlesBadgesModal').then((m) => ({ default: m.TitlesBadgesModal }))
 );
@@ -161,6 +158,7 @@ export function ProfileScreen({
   onOpenShortcuts,
   onOpenAboutCredits,
   cloudState = null,
+  onOpenAuthModal = null,
   onOpenCloudModal,
   pwaCheckState = 'idle',
   pwaRemoteVersion = '',
@@ -187,7 +185,6 @@ export function ProfileScreen({
   const [shelfLimit, setShelfLimit] = useState(PAGE_SIZE);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState(null);
-  const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [titlesModalOpen, setTitlesModalOpen] = useState(false);
   const [releaseModalOpen, setReleaseModalOpen] = useState(false);
@@ -196,15 +193,6 @@ export function ProfileScreen({
   const [selectedPostId, setSelectedPostId] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
-  const [systemDrawerOpen, setSystemDrawerOpen] = useState(
-    () => pwaCheckState === 'update_available'
-  );
-
-  useEffect(() => {
-    if (pwaCheckState === 'update_available') {
-      setSystemDrawerOpen(true);
-    }
-  }, [pwaCheckState]);
 
   useEffect(() => {
     if (!requestedSettingsTab) return;
@@ -640,19 +628,6 @@ export function ProfileScreen({
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  onOpenThemeStudio ? onOpenThemeStudio() : setThemeModalOpen(true)
-                }
-                aria-label="Temas e Aparência"
-                title="Temas e Aparência"
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-muted"
-              >
-                <Palette className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} />
-                <span>Temas &amp; Aparência</span>
-              </button>
-
-              <button
-                type="button"
                 data-testid="inline-identity-edit-btn"
                 onClick={() =>
                   inlineEditing ? setInlineEditing(false) : handleOpenInlineEdit()
@@ -671,6 +646,7 @@ export function ProfileScreen({
               <button
                 ref={settingsBtnRef}
                 type="button"
+                data-testid="profile-settings-gear-btn"
                 onClick={() => {
                   setSettingsInitialTab(null);
                   setSettingsOpen(true);
@@ -678,13 +654,19 @@ export function ProfileScreen({
                 aria-label="Configurações"
                 aria-expanded={settingsOpen}
                 title="Configurações"
-                className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] border transition-colors ${
+                className={`relative flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] border transition-colors ${
                   hasAnyAiConfigured
                     ? 'border-line bg-card text-accent hover:border-muted'
                     : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
                 }`}
               >
                 <Settings className="h-4 w-4" strokeWidth={1.5} />
+                {pwaCheckState === 'update_available' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent"
+                  />
+                )}
               </button>
             </div>
           </div>
@@ -1821,171 +1803,6 @@ export function ProfileScreen({
         )}
       </section>
 
-      {/* 8. GAVETA / SEÇÃO SECUNDÁRIA DE SISTEMA, APIS, BACKUP, ATUALIZAÇÃO E DIAGNÓSTICO NO RODAPÉ */}
-      <section
-        aria-label="Configurações, APIs e Ferramentas do Sistema"
-        data-testid="profile-system-drawer"
-        className="border-t border-line pt-4 space-y-2"
-      >
-        <button
-          type="button"
-          data-testid="profile-system-drawer-toggle"
-          onClick={() => {
-            hapticTap();
-            setSystemDrawerOpen((v) => !v);
-          }}
-          aria-expanded={systemDrawerOpen}
-          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[12px] border border-line bg-card px-3.5 py-2.5 text-left transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <div className="min-w-0">
-            <p className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <Settings className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-              <span>Configurações, APIs &amp; Sistema</span>
-              {pwaCheckState === 'update_available' && (
-                <span className="inline-block h-2 w-2 rounded-full bg-accent" />
-              )}
-            </p>
-            <p className="mt-0.5 truncate text-[11px] text-subtle">
-              Configurações · Status das APIs · Central de Backup · Atualização · Diagnóstico
-            </p>
-          </div>
-          {systemDrawerOpen ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-          ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-          )}
-        </button>
-
-        {systemDrawerOpen && (
-          <div className="overflow-hidden divide-y divide-line rounded-[12px] border border-line bg-card">
-            <button
-              type="button"
-              data-testid="profile-open-settings-btn"
-              onClick={() => {
-                setSettingsInitialTab(null);
-                setSettingsOpen(true);
-              }}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <Settings className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                <span>Configurações</span>
-              </span>
-              <span className="text-[11px] text-subtle">Aparência · DNA · Modo Calmo</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="profile-api-status-btn"
-              onClick={() => {
-                setSettingsInitialTab('data');
-                setSettingsOpen(true);
-              }}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <Globe className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                <span>Status das APIs</span>
-              </span>
-              <span className="text-[11px] text-subtle">Fontes &amp; Proxies</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="profile-backup-center-btn"
-              onClick={() => {
-                if (onOpenBackupModal) onOpenBackupModal();
-                else onExportBackup?.();
-              }}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <Database className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                <span>Central de Backup</span>
-              </span>
-              <span className="text-[11px] text-subtle">.ccodex / .json</span>
-            </button>
-
-            {pwaCheckState === 'update_available' && onApplyPwaUpdate ? (
-              <button
-                type="button"
-                onClick={onApplyPwaUpdate}
-                data-testid="profile-pwa-update-now-btn"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 bg-accent px-3.5 py-2.5 text-left text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <RefreshCw className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                  <span>Atualizar agora</span>
-                </span>
-                <span className="text-[11px] tabular-nums">
-                  {pwaRemoteVersion
-                    ? `v${pwaRemoteVersion.replace(/^v/i, '')}`
-                    : APP_BUILD_LABEL}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={pwaCheckState === 'checking'}
-                onClick={() => onCheckPwaUpdate?.()}
-                data-testid="profile-check-update-btn"
-                className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app disabled:opacity-60"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <RefreshCw
-                    className={`h-4 w-4 shrink-0 text-muted ${
-                      pwaCheckState === 'checking' ? 'animate-spin' : ''
-                    }`}
-                    strokeWidth={1.5}
-                  />
-                  <span>
-                    {pwaCheckState === 'checking'
-                      ? 'Verificando...'
-                      : pwaCheckState === 'up_to_date'
-                        ? 'App atualizado'
-                        : 'Verificar atualização'}
-                  </span>
-                </span>
-                <span className="text-[11px] tabular-nums text-subtle">
-                  {APP_BUILD_LABEL}
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="profile-diagnostics-btn"
-              onClick={() => {
-                setSettingsInitialTab('diagnostics');
-                setSettingsOpen(true);
-              }}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <Activity className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                <span>Diagnóstico</span>
-              </span>
-              <span className="text-[11px] text-subtle">Local</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="profile-release-notes-btn"
-              onClick={() => setReleaseModalOpen(true)}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-app"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <GitBranch className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                <span>Novidades da versão</span>
-              </span>
-              <span className="text-[11px] tabular-nums text-subtle">
-                {APP_BUILD_LABEL}
-              </span>
-            </button>
-          </div>
-        )}
-      </section>
-
       <Suspense fallback={null}>
         {settingsOpen && (
           <ProfileSettingsDrawer
@@ -2007,27 +1824,23 @@ export function ProfileScreen({
               setSoundOn(next);
               if (next) playTactileSound('tap');
             }}
+            onOpenAuthModal={onOpenAuthModal || onOpenCloudModal}
             onOpenCloudModal={onOpenCloudModal}
+            onOpenDedicatedLibrary={onOpenDedicatedLibrary}
             onUpdateProfile={onUpdateProfile}
-            onOpenThemeStudio={() => {
-              if (onOpenThemeStudio) {
-                onOpenThemeStudio();
-              } else {
-                setThemeModalOpen(true);
-              }
-            }}
             themeProps={themeProps}
             onReopenOnboarding={onReopenOnboarding}
             onOpenGeminiSettings={onOpenGeminiSettings}
             onExportBackup={onExportBackup}
-            onExportCsv={onExportCsv}
-            onExportMarkdown={onExportBibtex}
-            onImportBackupClick={() => fileInputRef.current?.click()}
             onOpenBackupModal={onOpenBackupModal}
             onOpenImportCatalog={onOpenImportCatalog}
             onOpenShortcuts={onOpenShortcuts}
             onOpenAboutCredits={onOpenAboutCredits}
             onOpenNativeGallery={onOpenNativeGallery}
+            pwaCheckState={pwaCheckState}
+            pwaRemoteVersion={pwaRemoteVersion}
+            onCheckPwaUpdate={onCheckPwaUpdate}
+            onApplyPwaUpdate={onApplyPwaUpdate}
             aiPanelSlot={
               <Suspense fallback={null}>
                 <AiProvidersPanel
@@ -2046,14 +1859,6 @@ export function ProfileScreen({
                 />
               </Suspense>
             }
-          />
-        )}
-
-        {!onOpenThemeStudio && themeModalOpen && (
-          <ThemeModal
-            isOpen={themeModalOpen}
-            onClose={() => setThemeModalOpen(false)}
-            {...themeProps}
           />
         )}
       </Suspense>

@@ -642,9 +642,9 @@ export const domainConfig = {
 
   navigation: [
     { id: 'home', label: 'Início', icon: 'Home' },
+    { id: 'list', label: 'Estante', icon: 'Library' },
+    { id: 'library', label: 'Biblioteca', icon: 'BookOpen' },
     { id: 'stats', label: 'Métricas', icon: 'BarChart2' },
-    { id: 'add', label: 'Catalogar', icon: 'PlusCircle', isCenterHighlight: true },
-    { id: 'list', label: 'Catálogo', icon: 'Library' },
     { id: 'profile', label: 'Perfil', icon: 'User' },
   ],
 
@@ -668,7 +668,7 @@ export const domainConfig = {
       activeSectionTitle: 'Em andamento',
       emptyActiveMessage: 'Nenhum item ativo no momento.',
       emptyActiveCta: 'Escolher próximo item',
-      seeAllLabel: 'Ver catálogo',
+      seeAllLabel: 'Ver todos',
       emptyBacklogTitle: 'Seu catálogo está vazio',
       emptyBacklogDescription:
         'Catalogue filmes, livros, games e músicas em um único lugar.',
@@ -730,7 +730,7 @@ export const domainConfig = {
       manualGenresPlaceholder: 'Separados por vírgula (ex: Ficção Científica, Noir)',
     },
     list: {
-      title: 'Catálogo',
+      title: 'Estante',
       allTabLabel: 'Todos',
       allTypesLabel: 'Todos os formatos',
       emptyMessage: 'Nenhuma obra neste filtro.',

@@ -71,10 +71,10 @@ describe('FASE 1 (v1.3.0) — Motor Visual OKLCH (Dark, White, Sepia + Cor de Am
     }
   });
 
-  it('Padroniza vocabulário para "Catálogo" e elimina "Cinemateca" e "Acervo" das telas e configurações', () => {
+  it('Padroniza vocabulário para "Estante" (navegação/título) e elimina "Cinemateca" e "Acervo" das telas e configurações', () => {
     const navList = domainConfig.navigation.find((n) => n.id === 'list');
-    assert.equal(navList?.label, 'Catálogo');
-    assert.equal(domainConfig.ui.list.title, 'Catálogo');
+    assert.equal(navList?.label, 'Estante');
+    assert.equal(domainConfig.ui.list.title, 'Estante');
     assert.equal(domainConfig.ui.add.drawerSaveLabel, 'Guardar no Catálogo');
     assert.equal(domainConfig.ui.add.suggestionsLabel, 'Sugestões do Catálogo');
 

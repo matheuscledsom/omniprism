@@ -7,9 +7,12 @@ export function MyLibraryScreen({
   onUpdateItem = null,
   onSelectItem = null,
   onClose = null,
+  embedded = false,
 }) {
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof onClose !== 'function') return undefined;
+    if (embedded || typeof window === 'undefined' || typeof onClose !== 'function') {
+      return undefined;
+    }
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         const tag = String(event.target?.tagName || '').toLowerCase();
@@ -19,13 +22,32 @@ export function MyLibraryScreen({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [embedded, onClose]);
+
+  if (embedded || typeof onClose !== 'function') {
+    return (
+      <div
+        data-testid="my-library-screen"
+        role="region"
+        aria-label="Biblioteca"
+        className="w-full pb-20 text-ink"
+      >
+        <MyLibrarySection
+          mode="dedicated"
+          items={items}
+          onAddItem={onAddItem}
+          onUpdateItem={onUpdateItem}
+          onSelectItem={onSelectItem}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
       data-testid="my-library-screen"
       role="region"
-      aria-label="Minha Biblioteca"
+      aria-label="Biblioteca"
       className="fixed inset-0 z-40 overflow-y-auto bg-app text-ink"
     >
       <div className="mx-auto min-h-screen w-full max-w-md px-4 pb-16 sm:px-6 md:max-w-2xl lg:max-w-4xl">

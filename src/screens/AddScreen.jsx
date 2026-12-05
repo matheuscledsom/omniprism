@@ -1,11 +1,11 @@
 import {
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
-  FileSpreadsheet,
   Film,
   Gamepad2,
   Link2,
@@ -168,7 +168,7 @@ export function AddScreen({
   onAddItem,
   onUpdateItem,
   onSelectExisting,
-  onOpenImportCatalog,
+  onBack = null,
   requestedSearchQuery = '',
   onConsumeRequestedSearchQuery,
   isCloudAuthenticated = false,
@@ -1252,26 +1252,28 @@ export function AddScreen({
 
   return (
     <div className="space-y-4 pb-24">
-      <header className="flex flex-wrap items-baseline justify-between gap-2 pt-2">
-        <div>
-          <h1 className="font-editorial text-2xl font-semibold tracking-tight text-ink">
-            {add.title}
-          </h1>
-          <p className="mt-0.5 text-xs text-muted">
-            {domainMeta.label} · {domainMeta.description}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {onOpenImportCatalog && effectiveDomain === 'cinema' && (
+      <header className="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {typeof onBack === 'function' && (
             <button
               type="button"
-              onClick={onOpenImportCatalog}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-muted"
+              data-testid="add-back-to-shelf-btn"
+              onClick={onBack}
+              aria-label="Voltar para Estante"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] border border-line bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-accent"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} />
-              <span className="hidden sm:inline">Importar CSV</span>
+              <ArrowLeft className="h-4 w-4 text-accent" strokeWidth={1.5} />
+              <span>Voltar</span>
             </button>
           )}
+          <div className="min-w-0">
+            <h1 className="font-editorial text-2xl font-semibold tracking-tight text-ink">
+              {add.title}
+            </h1>
+            <p className="mt-0.5 truncate text-xs text-muted">
+              {domainMeta.label} · {domainMeta.description}
+            </p>
+          </div>
         </div>
       </header>
 
