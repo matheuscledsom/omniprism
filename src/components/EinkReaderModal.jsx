@@ -30,6 +30,15 @@ import {
   getEpubEngineMeta,
   resolveEffectiveEpubEngine,
 } from '../lib/readerEngineRegistry.js';
+import { createReaderGestureMachine } from '../lib/readerGestures.js';
+import {
+  computeAlignedScrollLeft,
+  computeCharOffsetFromPageIndex,
+  computeColumnLayout,
+  computeColumnPageCount,
+  resolveAnchorPageOnResize,
+  resolveMarginPxForViewport,
+} from '../lib/readerLayout.js';
 import {
   buildEpubEngineLocator,
   computeIdealFontSizeForWidth,
@@ -51,6 +60,7 @@ import {
   loadReaderPreferences,
   READER_FONT_FAMILIES,
   READER_FONT_SIZE_STEPS,
+  READER_GESTURE_MODES,
   READER_LINE_HEIGHTS,
   READER_MARGIN_PRESETS,
   saveReaderPreferences,
@@ -128,6 +138,129 @@ function isSingleWordSelection(rawText = '') {
   const clean = String(rawText || '').trim();
   if (!clean || clean.length > 42) return false;
   return clean.split(/\s+/).length === 1;
+}
+
+function findDomAnchorXForCharOffset(doc, flow, targetCharOffset) {
+  if (!doc || !flow || typeof doc.createTreeWalker !== 'function' || typeof doc.createRange !== 'function') {
+    return null;
+  }
+  const target = Math.max(0, Math.round(Number(targetCharOffset) || 0));
+  if (target <= 0) return 0;
+
+  try {
+    const flowRect = flow.getBoundingClientRect();
+    if (!flowRect || !Number.isFinite(flowRect.left)) return null;
+
+    const filterShowText =
+      typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
+    const walker = doc.createTreeWalker(flow, filterShowText);
+    let accumulated = 0;
+    let node = walker.nextNode();
+    let lastValidNode = null;
+
+    while (node) {
+      const text = String(node.nodeValue || '');
+      const len = text.length;
+      if (len > 0 && /\S/.test(text)) {
+        lastValidNode = node;
+        if (accumulated + len >= target) {
+          const localOffset = Math.max(0, Math.min(len - 1, target - accumulated));
+          const range = doc.createRange();
+          range.setStart(node, localOffset);
+          range.setEnd(node, Math.min(len, localOffset + 1));
+          const rect = range.getBoundingClientRect();
+          if (rect && (rect.width > 0 || rect.height > 0)) {
+            return Math.max(0, rect.left - flowRect.left);
+          }
+        }
+        accumulated += len;
+      }
+      node = walker.nextNode();
+    }
+
+    if (lastValidNode && String(lastValidNode.nodeValue || '').length > 0) {
+      const len = String(lastValidNode.nodeValue).length;
+      const range = doc.createRange();
+      range.setStart(lastValidNode, Math.max(0, len - 1));
+      range.setEnd(lastValidNode, len);
+      const rect = range.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        return Math.max(0, rect.left - flowRect.left);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function findFirstVisibleCharOffsetOnPage(doc, flow, pageIndex, pageStride) {
+  if (
+    !doc ||
+    !flow ||
+    !pageStride ||
+    typeof doc.createTreeWalker !== 'function' ||
+    typeof doc.createRange !== 'function'
+  ) {
+    return null;
+  }
+  if (pageIndex <= 0) return 0;
+
+  try {
+    const flowRect = flow.getBoundingClientRect();
+    if (!flowRect || !Number.isFinite(flowRect.left)) return null;
+    const pageStart = pageIndex * pageStride - 2;
+    const pageEnd = (pageIndex + 1) * pageStride + 2;
+
+    const filterShowText =
+      typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
+    const walker = doc.createTreeWalker(flow, filterShowText);
+    let accumulated = 0;
+    let node = walker.nextNode();
+
+    while (node) {
+      const text = String(node.nodeValue || '');
+      const len = text.length;
+      if (len > 0 && /\S/.test(text)) {
+        const range = doc.createRange();
+        range.selectNodeContents(node);
+        const rect = range.getBoundingClientRect();
+        if (rect && (rect.width > 0 || rect.height > 0)) {
+          const absLeft = rect.left - flowRect.left;
+          const absRight = rect.right - flowRect.left;
+          if (absRight >= pageStart && absLeft < pageEnd) {
+            // Se o nó começa antes desta página, busca aproximadamente o primeiro caractere visível na página
+            if (absLeft < pageStart && len > 1) {
+              let lo = 0;
+              let hi = len - 1;
+              while (lo < hi) {
+                const mid = Math.floor((lo + hi) / 2);
+                const r = doc.createRange();
+                r.setStart(node, mid);
+                r.setEnd(node, Math.min(len, mid + 1));
+                const rRect = r.getBoundingClientRect();
+                if (rRect && rRect.left - flowRect.left < pageStart) {
+                  lo = mid + 1;
+                } else {
+                  hi = mid;
+                }
+              }
+              return accumulated + lo;
+            }
+            return accumulated;
+          }
+          if (absLeft >= pageEnd) {
+            break;
+          }
+        }
+        accumulated += len;
+      }
+      node = walker.nextNode();
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 class ReaderErrorBoundary extends Component {
@@ -296,11 +429,48 @@ function EinkReaderModalInner({
   const [pdfQuickNoteText, setPdfQuickNoteText] = useState('');
   const [dictState, setDictState] = useState(null); // { loading, result, lang }
 
-  // Swipe sem rebote (< 180 ms)
+  // Swipe sem rebote (< 180 ms) e máquina de gestos (tap, double-tap, long-press, swipe)
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const pointerGestureRef = useRef(null);
+  const [bookmarkFeedback, setBookmarkFeedback] = useState('');
+  const bookmarkFeedbackTimerRef = useRef(null);
+  const gestureMachineRef = useRef(null);
+  const tapFlushTimerRef = useRef(null);
+  const longPressTimerRef = useRef(null);
+  const iframeCleanupRef = useRef(null);
+  const prevPageIndexRef = useRef(0);
+  const realignPaginatedIframeRef = useRef(null);
+  const goForwardPageRef = useRef(null);
+  const goBackwardPageRef = useRef(null);
+  const toggleBookmarkRef = useRef(null);
+  const captureSelectionFromIframeRef = useRef(null);
+  const stageSizeRef = useRef(stageSize);
+  stageSizeRef.current = stageSize;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const currentCharOffsetRef = useRef(currentCharOffset);
+  currentCharOffsetRef.current = currentCharOffset;
+  const currentChapterIndexRef = useRef(currentChapterIndex);
+  currentChapterIndexRef.current = currentChapterIndex;
+  const chapterDataRef = useRef(chapterData);
+  chapterDataRef.current = chapterData;
+  const chapterPageIndexRef = useRef(chapterPageIndex);
+  chapterPageIndexRef.current = chapterPageIndex;
+  const chapterPageCountRef = useRef(chapterPageCount);
+  chapterPageCountRef.current = chapterPageCount;
+  const activeEpubEngineRef = useRef(activeEpubEngine);
+  activeEpubEngineRef.current = activeEpubEngine;
   const reducedMotion = prefersReducedMotionNow();
+
+  if (!gestureMachineRef.current) {
+    gestureMachineRef.current = createReaderGestureMachine({
+      mode: prefs.gestureMode,
+      readingMode: prefs.readingMode,
+      rtl: false,
+      viewportWidth: stageSize.width,
+      viewportHeight: stageSize.height,
+    });
+  }
 
   // Sessões e velocidade WPM
   const [wpmInfo, setWpmInfo] = useState({ wpm: 230, isDefault: true, validSessionsCount: 0 });
@@ -309,25 +479,92 @@ function EinkReaderModalInner({
   const progressThrottleRef = useRef(null);
   const latestProgressPayloadRef = useRef(null);
 
-  // Mede viewport responsivo
+  // Mede viewport responsivo com ResizeObserver + orientationchange + visualViewport
   useEffect(() => {
-    const updateSize = () => {
+    let orientationTimer = null;
+    let rafId = null;
+
+    const measureAndSync = () => {
       const rect = stageRef.current?.getBoundingClientRect();
+      let nextW;
+      let nextH;
       if (rect && rect.width > 100 && rect.height > 150) {
-        setStageSize({
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-        });
+        nextW = Math.floor(rect.width);
+        nextH = Math.floor(rect.height);
       } else if (typeof window !== 'undefined') {
-        setStageSize({
-          width: Math.max(300, window.innerWidth),
-          height: Math.max(400, window.innerHeight - 34),
+        const vv = window.visualViewport;
+        nextW = Math.max(200, Math.floor(vv?.width || window.innerWidth || 390));
+        nextH = Math.max(260, Math.floor((vv?.height || window.innerHeight || 640) - 34));
+      } else {
+        return;
+      }
+
+      const prev = stageSizeRef.current;
+      if (prev.width !== nextW || prev.height !== nextH) {
+        stageSizeRef.current = { width: nextW, height: nextH };
+        setStageSize({ width: nextW, height: nextH });
+      }
+      realignPaginatedIframeRef.current?.(nextW, nextH);
+    };
+
+    const scheduleOrientationResync = () => {
+      measureAndSync();
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          measureAndSync();
         });
       }
+      if (orientationTimer) clearTimeout(orientationTimer);
+      orientationTimer = setTimeout(() => {
+        orientationTimer = null;
+        measureAndSync();
+      }, 140);
     };
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+
+    measureAndSync();
+
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        measureAndSync();
+      });
+      resizeObserver.observe(stageRef.current);
+    }
+
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', measureAndSync);
+      window.addEventListener('orientationchange', scheduleOrientationResync);
+      vv?.addEventListener?.('resize', measureAndSync);
+    }
+
+    return () => {
+      resizeObserver?.disconnect?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', measureAndSync);
+        window.removeEventListener('orientationchange', scheduleOrientationResync);
+        vv?.removeEventListener?.('resize', measureAndSync);
+      }
+      if (orientationTimer) clearTimeout(orientationTimer);
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
+
+  // Limpa timers de gestos, feedback e listeners do iframe ao desmontar
+  useEffect(() => {
+    return () => {
+      if (tapFlushTimerRef.current) clearTimeout(tapFlushTimerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      if (bookmarkFeedbackTimerRef.current) clearTimeout(bookmarkFeedbackTimerRef.current);
+      iframeCleanupRef.current?.();
+      iframeCleanupRef.current = null;
+    };
   }, []);
 
   // Carrega OpenDyslexic somente quando escolhida
@@ -571,11 +808,14 @@ function EinkReaderModalInner({
             Math.min(epubDoc.chapterCount - 1, converted.locator.chapterIndex)
           );
           const initOffset = Math.max(0, converted.locator.charOffset);
+          currentChapterIndexRef.current = initCh;
+          currentCharOffsetRef.current = initOffset;
           setCurrentChapterIndex(initCh);
           setCurrentCharOffset(initOffset);
 
           const chData = await epubDoc.loadChapter(initCh);
           if (cancelled) return;
+          chapterDataRef.current = chData;
           setChapterData(chData);
           setChapterCharLengths(epubDoc.getChapterCharLengths());
           setChapterWordCounts(epubDoc.getChapterWordCounts());
@@ -767,8 +1007,12 @@ function EinkReaderModalInner({
     const epubDoc = epubDocRef.current;
     if (!epubDoc) return;
     const safeIdx = Math.max(0, Math.min(epubDoc.chapterCount - 1, chIndex));
+    const prevChapterData = chapterDataRef.current;
     const data = await epubDoc.loadChapter(safeIdx);
     const safeOffset = Math.max(0, Math.min(data.charLength, targetCharOffset));
+    currentChapterIndexRef.current = safeIdx;
+    currentCharOffsetRef.current = safeOffset;
+    chapterDataRef.current = data;
     setCurrentChapterIndex(safeIdx);
     setCurrentCharOffset(safeOffset);
     setChapterData(data);
@@ -778,6 +1022,28 @@ function EinkReaderModalInner({
       epubDoc.buildCfi(safeIdx, safeOffset).then((cfi) => setCurrentCfi(cfi)).catch(() => {});
     } else {
       setCurrentCfi(null);
+    }
+
+    // Se permaneceu no mesmo capítulo em cache, o iframe não dispara onLoad: realinha já
+    if (prevChapterData === data) {
+      if (prefsRef.current.readingMode === 'swipe') {
+        realignPaginatedIframeRef.current?.(
+          stageSizeRef.current.width,
+          stageSizeRef.current.height
+        );
+      } else {
+        const doc = iframeRef.current?.contentDocument;
+        const win = iframeRef.current?.contentWindow;
+        if (doc && win) {
+          const chLen = Math.max(1, data.charLength || 1);
+          const ratio = Math.max(0, Math.min(1, safeOffset / chLen));
+          const maxScroll = Math.max(
+            0,
+            doc.documentElement.scrollHeight - stageSizeRef.current.height
+          );
+          win.scrollTo(0, Math.round(ratio * maxScroll));
+        }
+      }
     }
   }, []);
 
@@ -1164,79 +1430,104 @@ function EinkReaderModalInner({
     flushProgressNow,
   ]);
 
+  const updateCharOffsetForPage = useCallback((targetPageIdx, pageCountVal) => {
+    const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
+    const doc = iframeRef.current?.contentDocument;
+    const flow = doc?.getElementById('omniprism-reader-flow');
+    const layout = computeColumnLayout({
+      viewportWidth: stageSizeRef.current.width,
+      paddingX: resolveMarginPxForViewport(stageSizeRef.current.width, prefsRef.current.marginPreset),
+    });
+    const domOffset =
+      doc && flow
+        ? findFirstVisibleCharOffsetOnPage(doc, flow, targetPageIdx, layout.pageStride)
+        : null;
+    const nextOffset =
+      domOffset !== null && Number.isFinite(domOffset)
+        ? Math.max(0, Math.min(chLen, domOffset))
+        : computeCharOffsetFromPageIndex({
+            pageIndex: targetPageIdx,
+            pageCount: pageCountVal,
+            chapterCharLength: chLen,
+          });
+    currentCharOffsetRef.current = nextOffset;
+    setCurrentCharOffset(nextOffset);
+
+    if (
+      activeEpubEngineRef.current === EPUB_ENGINE_FOLIATE &&
+      typeof epubDocRef.current?.buildCfi === 'function'
+    ) {
+      epubDocRef.current
+        .buildCfi(currentChapterIndexRef.current, nextOffset)
+        .then((cfi) => setCurrentCfi(cfi))
+        .catch(() => {});
+    }
+  }, []);
+
   // Navegação de página (EPUB colunas CSS, PDF, CBZ)
   const goForwardPage = useCallback(() => {
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
-      if (prefs.readingMode === 'scroll') {
+      if (prefsRef.current.readingMode === 'scroll') {
         const epubDoc = epubDocRef.current;
-        if (epubDoc && currentChapterIndex + 1 < epubDoc.chapterCount) {
-          loadEpubChapter(currentChapterIndex + 1, 0);
+        if (epubDoc && currentChapterIndexRef.current + 1 < epubDoc.chapterCount) {
+          loadEpubChapter(currentChapterIndexRef.current + 1, 0);
         }
         return;
       }
 
-      if (chapterPageIndex + 1 < chapterPageCount) {
-        const nextPageIdx = chapterPageIndex + 1;
+      const curPage = chapterPageIndexRef.current;
+      const totalPagesInCh = chapterPageCountRef.current;
+      if (curPage + 1 < totalPagesInCh) {
+        const nextPageIdx = curPage + 1;
+        chapterPageIndexRef.current = nextPageIdx;
         setChapterPageIndex(nextPageIdx);
-        const chLen = chapterData?.charLength || 1;
-        setCurrentCharOffset(Math.round((nextPageIdx / Math.max(1, chapterPageCount)) * chLen));
+        updateCharOffsetForPage(nextPageIdx, totalPagesInCh);
       } else {
         const epubDoc = epubDocRef.current;
-        if (epubDoc && currentChapterIndex + 1 < epubDoc.chapterCount) {
+        if (epubDoc && currentChapterIndexRef.current + 1 < epubDoc.chapterCount) {
+          chapterPageIndexRef.current = 0;
+          prevPageIndexRef.current = 0;
           setChapterPageIndex(0);
-          loadEpubChapter(currentChapterIndex + 1, 0);
+          loadEpubChapter(currentChapterIndexRef.current + 1, 0);
         }
       }
       return;
     }
 
     setFixedPageIndex((curr) => Math.min(fixedTotalPages - 1, curr + 1));
-  }, [
-    book?.format,
-    prefs.readingMode,
-    chapterPageIndex,
-    chapterPageCount,
-    chapterData?.charLength,
-    currentChapterIndex,
-    loadEpubChapter,
-    fixedTotalPages,
-  ]);
+  }, [book?.format, loadEpubChapter, fixedTotalPages, updateCharOffsetForPage]);
 
   const goBackwardPage = useCallback(() => {
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
-      if (prefs.readingMode === 'scroll') {
-        if (currentChapterIndex > 0) {
-          loadEpubChapter(currentChapterIndex - 1, 0);
+      if (prefsRef.current.readingMode === 'scroll') {
+        if (currentChapterIndexRef.current > 0) {
+          loadEpubChapter(currentChapterIndexRef.current - 1, 0);
         }
         return;
       }
 
-      if (chapterPageIndex > 0) {
-        const prevPageIdx = chapterPageIndex - 1;
+      const curPage = chapterPageIndexRef.current;
+      const totalPagesInCh = chapterPageCountRef.current;
+      if (curPage > 0) {
+        const prevPageIdx = curPage - 1;
+        chapterPageIndexRef.current = prevPageIdx;
         setChapterPageIndex(prevPageIdx);
-        const chLen = chapterData?.charLength || 1;
-        setCurrentCharOffset(Math.round((prevPageIdx / Math.max(1, chapterPageCount)) * chLen));
-      } else if (currentChapterIndex > 0) {
-        const prevChIdx = currentChapterIndex - 1;
+        updateCharOffsetForPage(prevPageIdx, totalPagesInCh);
+      } else if (currentChapterIndexRef.current > 0) {
+        const prevChIdx = currentChapterIndexRef.current - 1;
         const prevLen = chapterCharLengths[prevChIdx] || 1;
-        loadEpubChapter(prevChIdx, Math.max(0, prevLen - 1));
+        loadEpubChapter(prevChIdx, Math.max(0, prevLen));
       }
       return;
     }
 
     setFixedPageIndex((curr) => Math.max(0, curr - 1));
-  }, [
-    book?.format,
-    prefs.readingMode,
-    chapterPageIndex,
-    chapterPageCount,
-    chapterData?.charLength,
-    currentChapterIndex,
-    chapterCharLengths,
-    loadEpubChapter,
-  ]);
+  }, [book?.format, chapterCharLengths, loadEpubChapter, updateCharOffsetForPage]);
+
+  goForwardPageRef.current = goForwardPage;
+  goBackwardPageRef.current = goBackwardPage;
 
   // Atalhos de teclado no desktop (Esc fecha, setas viram página)
   useEffect(() => {
@@ -1284,31 +1575,28 @@ function EinkReaderModalInner({
     onClose,
   ]);
 
-  // Calcula srcDoc do iframe sandboxed (EPUB)
+  // Calcula srcDoc do iframe sandboxed (EPUB — compartilhado pelos motores OmniPrism e foliate-js)
   const activeFontMeta = useMemo(
     () =>
       READER_FONT_FAMILIES.find((f) => f.id === prefs.fontFamily) || READER_FONT_FAMILIES[0],
     [prefs.fontFamily]
   );
 
-  const activeMarginPx = useMemo(() => {
-    const preset =
-      READER_MARGIN_PRESETS.find((m) => m.id === prefs.marginPreset) || READER_MARGIN_PRESETS[1];
-    return Math.max(preset.px, Math.round(stageSize.width * preset.ratio));
-  }, [prefs.marginPreset, stageSize.width]);
-
   const epubSrcDoc = useMemo(() => {
     if (book?.format !== 'epub' || !chapterData) return '';
+    const initW = stageSizeRef.current.width;
+    const initH = stageSizeRef.current.height;
+    const initMargin = resolveMarginPxForViewport(initW, prefs.marginPreset);
     return buildSandboxedChapterSrcDoc({
       sanitizedHtml: chapterData.sanitizedHtml,
       themeTokens,
       fontCssStack: activeFontMeta.cssStack,
       fontSize: prefs.fontSize,
       lineHeight: prefs.lineHeight,
-      marginPx: activeMarginPx,
+      marginPx: initMargin,
       readingMode: prefs.readingMode,
-      viewportWidth: stageSize.width,
-      viewportHeight: stageSize.height,
+      viewportWidth: initW,
+      viewportHeight: initH,
       extraFontFaceCss: prefs.fontFamily === 'opendyslexic' ? openDyslexicCss : '',
       highlights: book?.highlights || [],
     });
@@ -1322,131 +1610,334 @@ function EinkReaderModalInner({
     prefs.lineHeight,
     prefs.readingMode,
     prefs.fontFamily,
-    activeMarginPx,
-    stageSize.width,
-    stageSize.height,
+    prefs.marginPreset,
     openDyslexicCss,
   ]);
 
-  // Aplica translação das colunas CSS no iframe EPUB (sem rebote, < 180 ms)
-  const applyIframeColumnTransform = useCallback(
+  // Recalcula colunas exatas e realinha `scrollLeft` ancorado por offset textual (sem buraco preto na rotação)
+  const realignPaginatedIframe = useCallback((nextWidth, nextHeight) => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc || prefsRef.current.readingMode !== 'swipe') return;
+
+    const viewport = doc.getElementById('omniprism-reader-viewport');
+    const track = doc.getElementById('omniprism-reader-track');
+    const flow = doc.getElementById('omniprism-reader-flow');
+    if (!viewport || !flow) return;
+
+    const measuredVpW = viewport.clientWidth >= 200 ? viewport.clientWidth : 0;
+    const measuredVpH = viewport.clientHeight >= 200 ? viewport.clientHeight : 0;
+    const exactW = Math.max(
+      200,
+      Math.floor(measuredVpW || Number(nextWidth) || stageSizeRef.current.width || 390)
+    );
+    const exactH = Math.max(
+      260,
+      Math.floor(measuredVpH || Number(nextHeight) || stageSizeRef.current.height || 640)
+    );
+    const padX = resolveMarginPxForViewport(exactW, prefsRef.current.marginPreset);
+    const layout = computeColumnLayout({ viewportWidth: exactW, paddingX: padX });
+
+    const rootStyle = doc.documentElement?.style;
+    if (rootStyle) {
+      rootStyle.setProperty('--reader-vp-w', `${layout.viewportWidth}px`);
+      rootStyle.setProperty('--reader-vp-h', `${exactH}px`);
+      rootStyle.setProperty('--reader-pad-x', `${layout.paddingX}px`);
+      rootStyle.setProperty('--reader-col-w', `${layout.columnWidth}px`);
+      rootStyle.setProperty('--reader-col-gap', `${layout.columnGap}px`);
+      rootStyle.setProperty('--reader-img-max-h', `${Math.max(220, exactH - 80)}px`);
+    }
+
+    flow.style.transition = 'none';
+    flow.style.transform = '';
+    if (track) {
+      track.style.width = `${layout.pageStride}px`;
+    }
+
+    const measuredScrollW = Math.max(layout.pageStride, flow.scrollWidth || layout.pageStride);
+    const computedPages = computeColumnPageCount({
+      scrollWidth: measuredScrollW,
+      pageStride: layout.pageStride,
+    });
+    const domAnchorX = findDomAnchorXForCharOffset(doc, flow, currentCharOffsetRef.current);
+    const anchored = resolveAnchorPageOnResize({
+      charOffset: currentCharOffsetRef.current,
+      chapterCharLength: chapterDataRef.current?.charLength || 1,
+      newPageCount: computedPages,
+      pageStride: layout.pageStride,
+      domAnchorX,
+    });
+
+    if (track) {
+      track.style.width = `${anchored.trackWidth}px`;
+    }
+    viewport.scrollLeft = anchored.scrollLeft;
+    if (doc.documentElement) doc.documentElement.scrollLeft = 0;
+    if (doc.body) doc.body.scrollLeft = 0;
+
+    prevPageIndexRef.current = anchored.pageIndex;
+    chapterPageCountRef.current = anchored.pageCount;
+    chapterPageIndexRef.current = anchored.pageIndex;
+    setChapterPageCount(anchored.pageCount);
+    setChapterPageIndex(anchored.pageIndex);
+  }, []);
+
+  realignPaginatedIframeRef.current = realignPaginatedIframe;
+
+  // Alinha página exata via `viewport.scrollLeft = pageIdx * pageStride` + deslize tátil durante drag
+  const applyIframeColumnAlignment = useCallback(
     (pageIdx, extraDx = 0, animate = true) => {
       const doc = iframeRef.current?.contentDocument;
+      const viewport = doc?.getElementById('omniprism-reader-viewport');
+      const track = doc?.getElementById('omniprism-reader-track');
       const flow = doc?.getElementById('omniprism-reader-flow');
-      if (!flow || prefs.readingMode !== 'swipe') return;
-      const offsetPx = -(pageIdx * stageSize.width) + extraDx;
-      flow.style.transition =
-        animate && !reducedMotion ? 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)' : 'none';
-      flow.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+      if (!viewport || !flow || prefs.readingMode !== 'swipe') return;
+
+      const exactW = Math.max(
+        200,
+        Math.floor((viewport.clientWidth >= 200 ? viewport.clientWidth : stageSize.width) || 390)
+      );
+      const padX = resolveMarginPxForViewport(exactW, prefs.marginPreset);
+      const layout = computeColumnLayout({ viewportWidth: exactW, paddingX: padX });
+      const aligned = computeAlignedScrollLeft({
+        pageIndex: pageIdx,
+        pageCount: chapterPageCountRef.current,
+        pageStride: layout.pageStride,
+      });
+
+      if (track) {
+        track.style.width = `${aligned.trackWidth}px`;
+      }
+
+      if (extraDx !== 0) {
+        flow.style.transition = 'none';
+        flow.style.transform = `translate3d(${extraDx}px, 0, 0)`;
+        return;
+      }
+
+      const prevIdx = prevPageIndexRef.current;
+      const pageDelta = aligned.pageIndex - prevIdx;
+      prevPageIndexRef.current = aligned.pageIndex;
+
+      viewport.scrollLeft = aligned.scrollLeft;
+      if (doc.documentElement) doc.documentElement.scrollLeft = 0;
+      if (doc.body) doc.body.scrollLeft = 0;
+
+      if (animate && !reducedMotion && pageDelta !== 0 && Math.abs(pageDelta) === 1) {
+        const startOffset = pageDelta * Math.min(layout.pageStride, 180);
+        flow.style.transition = 'none';
+        flow.style.transform = `translate3d(${startOffset}px, 0, 0)`;
+        // Força frame para animar suavemente até 0 sem rebote
+        void flow.offsetWidth;
+        flow.style.transition = 'transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1)';
+        flow.style.transform = 'translate3d(0, 0, 0)';
+      } else {
+        flow.style.transition = 'none';
+        flow.style.transform = '';
+      }
     },
-    [prefs.readingMode, stageSize.width, reducedMotion]
+    [prefs.readingMode, prefs.marginPreset, stageSize.width, reducedMotion]
   );
 
   useEffect(() => {
-    applyIframeColumnTransform(chapterPageIndex, dragOffsetX, !isDragging);
-  }, [chapterPageIndex, dragOffsetX, isDragging, applyIframeColumnTransform]);
+    applyIframeColumnAlignment(chapterPageIndex, dragOffsetX, !isDragging);
+  }, [chapterPageIndex, dragOffsetX, isDragging, applyIframeColumnAlignment]);
 
-  // Captura gestos (swipe + toque central 40% para HUD) e seleção dentro do iframe EPUB
-  const handleSwipeStart = useCallback((clientX, clientY) => {
-    pointerGestureRef.current = {
-      startX: clientX,
-      startY: clientY,
-      startTime: Date.now(),
-      moved: false,
-      horizontal: false,
-    };
+  // Mantém configuração da máquina de gestos sincronizada
+  useEffect(() => {
+    gestureMachineRef.current?.updateConfig({
+      mode: prefs.gestureMode,
+      readingMode: prefs.readingMode,
+      rtl: book?.format === 'cbz' && prefs.mangaDirection === 'rtl',
+      viewportWidth: stageSize.width,
+      viewportHeight: stageSize.height,
+    });
+  }, [prefs.gestureMode, prefs.readingMode, prefs.mangaDirection, book?.format, stageSize.width, stageSize.height]);
+
+  const clearGestureTimers = useCallback(() => {
+    if (tapFlushTimerRef.current) {
+      clearTimeout(tapFlushTimerRef.current);
+      tapFlushTimerRef.current = null;
+    }
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   }, []);
 
-  const handleSwipeMove = useCallback(
-    (clientX, clientY) => {
-      const g = pointerGestureRef.current;
-      if (!g) return;
-      const dx = clientX - g.startX;
-      const dy = clientY - g.startY;
-      if (!g.moved && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
-        g.moved = true;
-        g.horizontal = Math.abs(dx) > Math.abs(dy) * 1.15;
+  const dispatchGestureAction = useCallback((action) => {
+    if (action === 'next') {
+      goForwardPageRef.current?.();
+    } else if (action === 'prev') {
+      goBackwardPageRef.current?.();
+    } else if (action === 'hud') {
+      setHudOpen((open) => !open);
+    } else if (action === 'bookmark') {
+      toggleBookmarkRef.current?.({ fromDoubleTap: true });
+    }
+  }, []);
+
+  const handleGesturePointerDown = useCallback(
+    (relX, relY, { isInteractiveTarget = false, hasSelection = false } = {}) => {
+      const machine = gestureMachineRef.current;
+      if (!machine) return;
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
       }
-      if (g.horizontal && prefs.readingMode === 'swipe') {
-        setIsDragging(true);
-        setDragOffsetX(dx);
+
+      const res = machine.onPointerDown({
+        x: relX,
+        y: relY,
+        time: Date.now(),
+        isInteractiveTarget,
+        hasSelection,
+      });
+
+      if (res.shouldStartLongPressTimer) {
+        longPressTimerRef.current = setTimeout(() => {
+          longPressTimerRef.current = null;
+          const iframeWin = iframeRef.current?.contentWindow;
+          const activeSel = String(iframeWin?.getSelection?.()?.toString() || '').trim().length >= 2;
+          const lpRes = machine.onLongPressTimer({
+            time: Date.now(),
+            hasSelection: activeSel,
+          });
+          if (lpRes.type === 'long-press') {
+            if (tapFlushTimerRef.current) {
+              clearTimeout(tapFlushTimerRef.current);
+              tapFlushTimerRef.current = null;
+            }
+            if (activeSel) {
+              captureSelectionFromIframeRef.current?.();
+            }
+          }
+        }, res.longPressMs);
       }
     },
-    [prefs.readingMode]
+    []
   );
 
-  const handleSwipeEnd = useCallback(
-    (clientX, hasActiveSelection = false) => {
-      const g = pointerGestureRef.current;
-      pointerGestureRef.current = null;
-      if (!g) return;
+  const handleGesturePointerMove = useCallback((relX, relY, { hasSelection = false } = {}) => {
+    const machine = gestureMachineRef.current;
+    if (!machine) return;
+    const res = machine.onPointerMove({
+      x: relX,
+      y: relY,
+      hasSelection,
+    });
+    if (res.cancelLongPressTimer && longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    if (res.type === 'drag') {
+      setIsDragging(true);
+      setDragOffsetX(res.dragOffsetX);
+    } else if (res.type === 'selection-active' || res.type === 'scroll') {
+      setIsDragging(false);
+      setDragOffsetX(0);
+    }
+  }, []);
 
-      const dx = clientX - g.startX;
-      const elapsed = Math.max(1, Date.now() - g.startTime);
+  const handleGesturePointerCancel = useCallback(() => {
+    clearGestureTimers();
+    gestureMachineRef.current?.onPointerCancel();
+    setIsDragging(false);
+    setDragOffsetX(0);
+  }, [clearGestureTimers]);
+
+  const handleGesturePointerUp = useCallback(
+    (relX, relY, { hasSelection = false } = {}) => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      const machine = gestureMachineRef.current;
+      if (!machine) return;
+
       setIsDragging(false);
       setDragOffsetX(0);
 
-      // Se arrastou horizontalmente em modo Somente Swipe, vira página sem rebote
-      if (g.horizontal && prefs.readingMode === 'swipe') {
-        const threshold = Math.min(72, stageSize.width * 0.16);
-        const fastFlick = Math.abs(dx) > 28 && elapsed < 240;
-        if (Math.abs(dx) >= threshold || fastFlick) {
-          const isMangaRtl = book?.format === 'cbz' && prefs.mangaDirection === 'rtl';
-          if (dx < 0) {
-            if (isMangaRtl) goBackwardPage();
-            else goForwardPage();
-          } else {
-            if (isMangaRtl) goForwardPage();
-            else goBackwardPage();
-          }
+      const res = machine.onPointerUp({
+        x: relX,
+        y: relY,
+        time: Date.now(),
+        hasSelection,
+      });
+
+      if (res.cancelPendingTapTimer && tapFlushTimerRef.current) {
+        clearTimeout(tapFlushTimerRef.current);
+        tapFlushTimerRef.current = null;
+      }
+
+      if (res.type === 'double-tap') {
+        dispatchGestureAction(res.action);
+        return;
+      }
+
+      if (res.type === 'swipe') {
+        dispatchGestureAction(res.action);
+        return;
+      }
+
+      if (res.type === 'long-press' || res.type === 'selection') {
+        if (hasSelection) {
+          captureSelectionFromIframeRef.current?.();
         }
         return;
       }
 
-      // Toque limpo (sem seleção de texto): APENAS os 40% centrais (30%..70%) abrem/fecham o HUD.
-      // As bordas NÃO viram página por toque no modo Somente Swipe!
-      if (!g.moved && !hasActiveSelection) {
-        const relX = stageSize.width > 0 ? clientX / stageSize.width : 0.5;
-        if (relX >= 0.3 && relX <= 0.7) {
-          setHudOpen((open) => !open);
+      if (res.type === 'tap-pending') {
+        if (tapFlushTimerRef.current) {
+          clearTimeout(tapFlushTimerRef.current);
         }
+        tapFlushTimerRef.current = setTimeout(() => {
+          tapFlushTimerRef.current = null;
+          const flushed = machine.flushPendingTap();
+          if (flushed.type === 'tap' && flushed.action !== 'none') {
+            dispatchGestureAction(flushed.action);
+          }
+        }, res.delayMs);
       }
     },
-    [prefs.readingMode, stageSize.width, book?.format, prefs.mangaDirection, goForwardPage, goBackwardPage]
+    [dispatchGestureAction]
   );
 
   const handleIframeLoad = useCallback(() => {
+    iframeCleanupRef.current?.();
+    iframeCleanupRef.current = null;
+
     const iframe = iframeRef.current;
     const doc = iframe?.contentDocument;
     const win = iframe?.contentWindow;
     if (!doc || !win) return;
 
     const flow = doc.getElementById('omniprism-reader-flow');
-    if (flow && prefs.readingMode === 'swipe') {
-      const totalScrollW = Math.max(stageSize.width, flow.scrollWidth);
-      const computedPages = Math.max(1, Math.round(totalScrollW / stageSize.width));
-      setChapterPageCount(computedPages);
-
-      const chLen = Math.max(1, chapterData?.charLength || 1);
-      const anchoredIdx = Math.max(
-        0,
-        Math.min(computedPages - 1, Math.floor((currentCharOffset / chLen) * computedPages))
-      );
-      setChapterPageIndex(anchoredIdx);
-      applyIframeColumnTransform(anchoredIdx, 0, false);
-    } else if (flow && prefs.readingMode === 'scroll') {
-      const chLen = Math.max(1, chapterData?.charLength || 1);
-      const ratio = Math.max(0, Math.min(1, currentCharOffset / chLen));
-      const maxScroll = Math.max(0, doc.documentElement.scrollHeight - stageSize.height);
+    if (flow && prefsRef.current.readingMode === 'swipe') {
+      realignPaginatedIframe(stageSizeRef.current.width, stageSizeRef.current.height);
+      if (doc.fonts?.ready && typeof doc.fonts.ready.then === 'function') {
+        doc.fonts.ready
+          .then(() => {
+            if (iframeRef.current?.contentDocument === doc) {
+              realignPaginatedIframe(stageSizeRef.current.width, stageSizeRef.current.height);
+            }
+          })
+          .catch(() => {});
+      }
+    } else if (flow && prefsRef.current.readingMode === 'scroll') {
+      const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
+      const ratio = Math.max(0, Math.min(1, currentCharOffsetRef.current / chLen));
+      const maxScroll = Math.max(0, doc.documentElement.scrollHeight - stageSizeRef.current.height);
       win.scrollTo(0, Math.round(ratio * maxScroll));
     }
 
     const onScroll = () => {
-      if (prefs.readingMode !== 'scroll') return;
-      const maxScroll = Math.max(1, doc.documentElement.scrollHeight - stageSize.height);
+      if (prefsRef.current.readingMode !== 'scroll') return;
+      const maxScroll = Math.max(1, doc.documentElement.scrollHeight - stageSizeRef.current.height);
       const ratio = Math.max(0, Math.min(1, win.scrollY / maxScroll));
-      const chLen = Math.max(1, chapterData?.charLength || 1);
-      setCurrentCharOffset(Math.round(ratio * chLen));
+      const chLen = Math.max(1, chapterDataRef.current?.charLength || 1);
+      const nextOff = Math.round(ratio * chLen);
+      currentCharOffsetRef.current = nextOff;
+      setCurrentCharOffset(nextOff);
     };
 
     const captureSelection = () => {
@@ -1470,38 +1961,71 @@ function EinkReaderModalInner({
         }
       }
     };
+    captureSelectionFromIframeRef.current = captureSelection;
+
+    let selectionTimer = null;
+    const onSelectionChange = () => {
+      if (selectionTimer) clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(() => {
+        selectionTimer = null;
+        const rawText = String(win.getSelection?.()?.toString() || '').trim();
+        if (rawText.length >= 2) {
+          gestureMachineRef.current?.cancelPendingTap();
+          if (tapFlushTimerRef.current) {
+            clearTimeout(tapFlushTimerRef.current);
+            tapFlushTimerRef.current = null;
+          }
+          captureSelection();
+        }
+      }, 240);
+    };
 
     const onPointerDown = (e) => {
-      handleSwipeStart(e.clientX, e.clientY);
+      const isInteractive = Boolean(e.target?.closest?.('a, button, input, select, textarea'));
+      const hasSel = String(win.getSelection?.()?.toString() || '').trim().length >= 2;
+      handleGesturePointerDown(e.clientX, e.clientY, {
+        isInteractiveTarget: isInteractive,
+        hasSelection: hasSel,
+      });
     };
     const onPointerMove = (e) => {
-      if (pointerGestureRef.current) {
-        handleSwipeMove(e.clientX, e.clientY);
-      }
+      const hasSel = String(win.getSelection?.()?.toString() || '').trim().length >= 2;
+      handleGesturePointerMove(e.clientX, e.clientY, { hasSelection: hasSel });
+    };
+    const onPointerCancel = () => {
+      handleGesturePointerCancel();
     };
     const onPointerUp = (e) => {
       const hasSel = String(win.getSelection?.()?.toString() || '').trim().length >= 2;
       if (hasSel) {
         captureSelection();
       }
-      handleSwipeEnd(e.clientX, hasSel);
+      handleGesturePointerUp(e.clientX, e.clientY, { hasSelection: hasSel });
     };
 
     doc.addEventListener('pointerdown', onPointerDown, { passive: true });
     doc.addEventListener('pointermove', onPointerMove, { passive: true });
+    doc.addEventListener('pointercancel', onPointerCancel, { passive: true });
     doc.addEventListener('pointerup', onPointerUp, { passive: true });
+    doc.addEventListener('selectionchange', onSelectionChange, { passive: true });
     win.addEventListener('scroll', onScroll, { passive: true });
+
+    iframeCleanupRef.current = () => {
+      if (selectionTimer) clearTimeout(selectionTimer);
+      doc.removeEventListener('pointerdown', onPointerDown);
+      doc.removeEventListener('pointermove', onPointerMove);
+      doc.removeEventListener('pointercancel', onPointerCancel);
+      doc.removeEventListener('pointerup', onPointerUp);
+      doc.removeEventListener('selectionchange', onSelectionChange);
+      win.removeEventListener('scroll', onScroll);
+    };
   }, [
-    prefs.readingMode,
-    stageSize.width,
-    stageSize.height,
-    chapterData?.charLength,
-    currentCharOffset,
-    applyIframeColumnTransform,
     book?.language,
-    handleSwipeStart,
-    handleSwipeMove,
-    handleSwipeEnd,
+    realignPaginatedIframe,
+    handleGesturePointerDown,
+    handleGesturePointerMove,
+    handleGesturePointerCancel,
+    handleGesturePointerUp,
   ]);
 
   // Busca interna com debounce (EPUB e PDF; oculta no CBZ)
@@ -1587,12 +2111,13 @@ function EinkReaderModalInner({
     });
   }, [book?.bookmarks, book?.format, currentChapterIndex, currentCharOffset, progressSnapshot.currentPage]);
 
-  const handleToggleBookmark = async () => {
+  const handleToggleBookmark = async ({ fromDoubleTap = false } = {}) => {
     if (!book?.id) return;
     hapticTap();
     const list = Array.isArray(book.bookmarks) ? book.bookmarks : [];
+    const wasBookmarked = isCurrentBookmarked;
     let nextBookmarks;
-    if (isCurrentBookmarked) {
+    if (wasBookmarked) {
       nextBookmarks = list.filter((bm) => {
         if (book.format === 'epub') {
           return !(
@@ -1619,12 +2144,23 @@ function EinkReaderModalInner({
     const res = await updateBookFileMetadata(book.id, { bookmarks: nextBookmarks });
     if (res.ok) {
       setBook((prev) => (prev ? { ...prev, bookmarks: nextBookmarks } : prev));
-      showToast({
-        message: isCurrentBookmarked ? 'Marcador removido.' : 'Página marcada.',
-        type: 'success',
-      });
+      setBookmarkFeedback(wasBookmarked ? 'Marcador removido' : 'Marcador salvo');
+      if (bookmarkFeedbackTimerRef.current) {
+        clearTimeout(bookmarkFeedbackTimerRef.current);
+      }
+      bookmarkFeedbackTimerRef.current = setTimeout(() => {
+        bookmarkFeedbackTimerRef.current = null;
+        setBookmarkFeedback('');
+      }, 1400);
+      if (!fromDoubleTap) {
+        showToast({
+          message: wasBookmarked ? 'Marcador removido.' : 'Página marcada.',
+          type: 'success',
+        });
+      }
     }
   };
+  toggleBookmarkRef.current = handleToggleBookmark;
 
   // Salvar destaque + nota (3 estilos sólidos)
   const handleSaveHighlight = async () => {
@@ -1885,20 +2421,58 @@ function EinkReaderModalInner({
         style={{ backgroundColor: themeTokens.background }}
         onPointerDown={(e) => {
           if (book?.format !== 'epub') {
-            handleSwipeStart(e.clientX, e.clientY);
+            const rect = stageRef.current?.getBoundingClientRect();
+            const relX = rect ? e.clientX - rect.left : e.clientX;
+            const relY = rect ? e.clientY - rect.top : e.clientY;
+            const isInteractive = Boolean(
+              e.target?.closest?.('a, button, input, select, textarea')
+            );
+            handleGesturePointerDown(relX, relY, { isInteractiveTarget: isInteractive });
           }
         }}
         onPointerMove={(e) => {
-          if (book?.format !== 'epub' && pointerGestureRef.current) {
-            handleSwipeMove(e.clientX, e.clientY);
+          if (book?.format !== 'epub') {
+            const rect = stageRef.current?.getBoundingClientRect();
+            const relX = rect ? e.clientX - rect.left : e.clientX;
+            const relY = rect ? e.clientY - rect.top : e.clientY;
+            handleGesturePointerMove(relX, relY);
+          }
+        }}
+        onPointerCancel={() => {
+          if (book?.format !== 'epub') {
+            handleGesturePointerCancel();
           }
         }}
         onPointerUp={(e) => {
           if (book?.format !== 'epub') {
-            handleSwipeEnd(e.clientX, false);
+            const rect = stageRef.current?.getBoundingClientRect();
+            const relX = rect ? e.clientX - rect.left : e.clientX;
+            const relY = rect ? e.clientY - rect.top : e.clientY;
+            handleGesturePointerUp(relX, relY);
           }
         }}
       >
+        {bookmarkFeedback && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="reader-bookmark-feedback"
+            className="pointer-events-none absolute right-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-sm"
+            style={{
+              backgroundColor: themeTokens.surface,
+              borderColor: themeTokens.border,
+              color: themeTokens.text,
+            }}
+          >
+            <Bookmark
+              className="h-3.5 w-3.5 shrink-0"
+              strokeWidth={1.75}
+              style={{ color: themeTokens.accent }}
+              fill={bookmarkFeedback === 'Marcador salvo' ? themeTokens.accent : 'none'}
+            />
+            <span>{bookmarkFeedback}</span>
+          </div>
+        )}
         {loading ? (
           <div
             aria-busy="true"
@@ -2486,7 +3060,7 @@ function EinkReaderModalInner({
           </div>
 
           {/* Modo de navegação */}
-          <div className="space-y-2 border-t border-line pt-4">
+          <div className="space-y-3 border-t border-line pt-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted">
               Navegação
             </p>
@@ -2495,10 +3069,24 @@ function EinkReaderModalInner({
               value={prefs.readingMode}
               onChange={(val) => updatePrefs({ readingMode: val })}
               options={[
-                { value: 'swipe', label: 'Somente Swipe' },
+                { value: 'swipe', label: 'Paginado' },
                 { value: 'scroll', label: 'Rolagem Contínua' },
               ]}
             />
+            {prefs.readingMode === 'swipe' && (
+              <div data-testid="reader-gesture-mode-control" className="space-y-1.5">
+                <p className="text-xs font-medium text-muted">Gestos de virada</p>
+                <NativeSegmentedControl
+                  ariaLabel="Gestos de virada de página"
+                  value={prefs.gestureMode}
+                  onChange={(val) => updatePrefs({ gestureMode: val })}
+                  options={READER_GESTURE_MODES.map((g) => ({
+                    value: g.id,
+                    label: g.label,
+                  }))}
+                />
+              </div>
+            )}
             {book?.format === 'cbz' && (
               <div className="pt-2 space-y-1.5">
                 <p className="text-xs font-medium text-muted">Direção Mangá / HQ</p>

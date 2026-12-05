@@ -9,12 +9,15 @@
  *   por capítulo sob demanda com pré-carga ociosa.
  */
 
+import { computeColumnLayout } from '../lib/readerLayout.js';
 import { parseOpfMetadata, resolveSafeZipPath } from './bookImporter.js';
 import {
   decodeBytesWithDeclaredEncoding,
   findZipEntryRobust,
   validateZipSafety,
 } from './epubInspector.js';
+
+export { computeColumnLayout };
 
 let cachedJsZip = null;
 
@@ -817,10 +820,14 @@ export function buildSandboxedChapterSrcDoc({
   extraFontFaceCss = '',
   highlights = [],
 } = {}) {
-  const safeWidth = Math.max(240, Math.round(Number(viewportWidth) || 390));
-  const safeHeight = Math.max(260, Math.round(Number(viewportHeight) || 640));
+  const safeWidth = Math.max(200, Math.floor(Number(viewportWidth) || 390));
+  const safeHeight = Math.max(260, Math.floor(Number(viewportHeight) || 640));
   const safeMargin = Math.max(12, Math.round(Number(marginPx) || 28));
   const isPaginated = readingMode === 'swipe';
+  const colLayout = computeColumnLayout({
+    viewportWidth: safeWidth,
+    paddingX: safeMargin,
+  });
 
   // Destaca trechos salvos no capítulo (substituição segura em texto visível)
   let markedHtml = sanitizedHtml;
@@ -844,45 +851,90 @@ export function buildSandboxedChapterSrcDoc({
     }
   }
 
+  const maxImgH = Math.max(220, safeHeight - 80);
+
   const paginatedCss = isPaginated
     ? `
+      :root {
+        --reader-vp-w: ${colLayout.viewportWidth}px;
+        --reader-vp-h: ${safeHeight}px;
+        --reader-pad-x: ${colLayout.paddingX}px;
+        --reader-col-w: ${colLayout.columnWidth}px;
+        --reader-col-gap: ${colLayout.columnGap}px;
+        --reader-img-max-h: ${maxImgH}px;
+      }
       html, body {
         margin: 0;
         padding: 0;
-        height: ${safeHeight}px;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
         overflow: hidden;
         background: ${themeTokens.background};
         color: ${themeTokens.text};
       }
+      #omniprism-reader-viewport {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+        overflow: hidden;
+        touch-action: pan-y pinch-zoom;
+      }
+      #omniprism-reader-track {
+        position: relative;
+        min-width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+      }
       #omniprism-reader-flow {
         box-sizing: border-box;
-        height: ${safeHeight}px;
-        padding: 20px ${safeMargin}px 28px ${safeMargin}px;
-        column-width: ${safeWidth}px;
-        column-gap: 0px;
+        width: var(--reader-vp-w, ${colLayout.viewportWidth}px);
+        height: var(--reader-vp-h, ${safeHeight}px);
+        padding: 20px var(--reader-pad-x, ${colLayout.paddingX}px) 28px var(--reader-pad-x, ${colLayout.paddingX}px);
+        column-width: var(--reader-col-w, ${colLayout.columnWidth}px);
+        column-gap: var(--reader-col-gap, ${colLayout.columnGap}px);
         column-fill: auto;
-        width: ${safeWidth}px;
         will-change: transform;
+        user-select: text;
+        -webkit-user-select: text;
       }
     `
     : `
+      :root {
+        --reader-pad-x: ${colLayout.paddingX}px;
+        --reader-img-max-h: ${maxImgH}px;
+      }
       html, body {
         margin: 0;
         padding: 0;
+        width: 100%;
         min-height: 100%;
+        box-sizing: border-box;
         background: ${themeTokens.background};
         color: ${themeTokens.text};
         overflow-x: hidden;
         overflow-y: auto;
         -webkit-overflow-scrolling: touch;
       }
+      #omniprism-reader-viewport {
+        width: 100%;
+        min-height: 100%;
+        box-sizing: border-box;
+      }
       #omniprism-reader-flow {
         box-sizing: border-box;
         max-width: 720px;
         margin: 0 auto;
-        padding: 24px ${safeMargin}px 64px ${safeMargin}px;
+        padding: 24px var(--reader-pad-x, ${colLayout.paddingX}px) 64px var(--reader-pad-x, ${colLayout.paddingX}px);
+        user-select: text;
+        -webkit-user-select: text;
       }
     `;
+
+  const bodyMarkup = isPaginated
+    ? `<div id="omniprism-reader-viewport"><div id="omniprism-reader-track"><article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article></div></div>`
+    : `<div id="omniprism-reader-viewport"><article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article></div>`;
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -901,6 +953,15 @@ ${paginatedCss}
   overflow-wrap: break-word;
   hyphens: auto;
   text-rendering: optimizeLegibility;
+}
+#omniprism-reader-flow * {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+#omniprism-reader-flow pre,
+#omniprism-reader-flow code {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 #omniprism-reader-flow p {
   margin: 0 0 0.9em 0;
@@ -923,11 +984,16 @@ ${paginatedCss}
 }
 #omniprism-reader-flow img {
   max-width: 100%;
-  max-height: ${Math.max(220, safeHeight - 80)}px;
+  max-height: var(--reader-img-max-h, ${maxImgH}px);
   height: auto;
   display: block;
   margin: 0.9em auto;
   object-fit: contain;
+  break-inside: avoid;
+}
+#omniprism-reader-flow figure {
+  margin: 0.9em 0;
+  break-inside: avoid;
 }
 #omniprism-reader-flow a {
   color: ${themeTokens.accent};
@@ -941,7 +1007,7 @@ ${paginatedCss}
 </style>
 </head>
 <body>
-<article id="omniprism-reader-flow">${markedHtml || '<p>Capítulo sem texto visível.</p>'}</article>
+${bodyMarkup}
 </body>
 </html>`;
 }
