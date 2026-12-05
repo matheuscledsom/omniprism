@@ -7,6 +7,7 @@ import {
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
 import { extractAkashicWorkFields } from '../lib/akashicFields.js';
+import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
@@ -116,9 +117,9 @@ function buildDefaultUserProfile(profileData) {
     age: profileData?.age || '',
     viewerFocus,
     readerFocus: viewerFocus[0] || 'Cinéfilo Curador',
-    annualGoal: Math.max(
-      1,
-      Number(profileData?.annualGoal ?? profileData?.annual_goal) || 24
+    annualGoal: normalizeAnnualGoalValue(
+      profileData?.annualGoal ?? profileData?.annual_goal,
+      24
     ),
     preferredFormat: profileData?.preferredFormat || 'Streaming',
     preferredCriteria,
@@ -227,19 +228,45 @@ export function buildCodiceDatabase({
       bookmarks: Array.isArray(b.bookmarks) ? b.bookmarks : [],
       highlights: Array.isArray(b.highlights) ? b.highlights : [],
       vocabulary: Array.isArray(b.vocabulary) ? b.vocabulary : [],
+      startedReadingAt: b.startedReadingAt || null,
+      firstCompletedAt: b.firstCompletedAt || null,
+      rereads: Array.isArray(b.rereads) ? b.rereads : [],
       importedAt: b.importedAt || null,
       lastReadAt: b.lastReadAt || null,
       updatedAt: b.updatedAt || b.importedAt || null,
     }));
   const safeBookReadingSessions = (Array.isArray(bookReadingSessions) ? bookReadingSessions : [])
     .filter((s) => s && typeof s === 'object' && s.bookId)
-    .map((s) => ({
-      id: String(s.id || createUuid()),
-      bookId: String(s.bookId),
-      startedAt: s.startedAt || new Date().toISOString(),
-      endedAt: s.endedAt || s.startedAt || new Date().toISOString(),
-      pagesRead: Math.max(0, Number(s.pagesRead) || 0),
-    }));
+    .map((s) => {
+      const hasActiveMs =
+        s.activeMs !== undefined &&
+        s.activeMs !== null &&
+        s.activeMs !== '' &&
+        Number.isFinite(Number(s.activeMs));
+      const hasWordsRead =
+        s.wordsRead !== undefined &&
+        s.wordsRead !== null &&
+        s.wordsRead !== '' &&
+        Number.isFinite(Number(s.wordsRead));
+      return {
+        id: String(s.id || createUuid()),
+        bookId: String(s.bookId),
+        startedAt: s.startedAt || new Date().toISOString(),
+        endedAt: s.endedAt || s.startedAt || new Date().toISOString(),
+        ...(typeof s.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.localDate.trim())
+          ? { localDate: s.localDate.trim() }
+          : {}),
+        pagesRead: Math.max(0, Number(s.pagesRead) || 0),
+        ...(hasWordsRead ? { wordsRead: Math.max(0, Math.round(Number(s.wordsRead))) } : {}),
+        ...(hasActiveMs ? { activeMs: Math.max(0, Math.round(Number(s.activeMs))) } : {}),
+        ...(s.startPosition && typeof s.startPosition === 'object'
+          ? { startPosition: s.startPosition }
+          : {}),
+        ...(s.endPosition && typeof s.endPosition === 'object'
+          ? { endPosition: s.endPosition }
+          : {}),
+      };
+    });
   const safeLibraryCollections = (Array.isArray(libraryCollections) ? libraryCollections : [])
     .filter((c) => c && typeof c === 'object' && String(c.name || '').trim())
     .map((c) => ({
@@ -553,6 +580,9 @@ export function buildCodiceDatabase({
       inBacklog: rawItem.inBacklog !== undefined ? Boolean(rawItem.inBacklog) : true,
       dropReason: rawItem.dropReason || null,
       startDate: rawItem.startDate || null,
+      startedReadingAt: rawItem.startedReadingAt || null,
+      firstCompletedAt: rawItem.firstCompletedAt || null,
+      rereads: Array.isArray(rawItem.rereads) ? rawItem.rereads : [],
       completedDate: rawItem.completedDate || null,
       completedYear:
         status === 'completed'

@@ -5,6 +5,7 @@
  */
 
 export const FEATURE_FLAGS_STORAGE_KEY = 'omniprism_feature_flags_v1';
+export const NATIVE_SHELL_DEFAULT_MIGRATION_KEY = 'omniprism_native_shell_default_v280';
 export const FEATURE_FLAGS_EVENT = 'omniprism:feature-flags-changed';
 
 export const FEATURE_FLAG_DEFINITIONS = Object.freeze([
@@ -12,8 +13,8 @@ export const FEATURE_FLAG_DEFINITIONS = Object.freeze([
     id: 'nativeShell',
     label: 'Shell Nativo',
     description:
-      'Ativa a navegação com títulos grandes que encolhem ao rolar, barra inferior nativa, gesto de voltar pela borda e barra lateral em telas largas.',
-    defaultValue: false,
+      'Ativa a navegação com títulos grandes que encolhem ao rolar, barra inferior nativa, gesto de voltar pela borda e barra lateral em telas largas. Desligue para voltar ao Shell clássico.',
+    defaultValue: true,
     category: 'interface',
   },
   {
@@ -89,10 +90,57 @@ function getDefaultStorage() {
   }
 }
 
+/**
+ * Migração única (v2.8.0 Fase 3A):
+ * Se o aparelho tinha uma sobrescrita antiga `nativeShell: false` gravada antes
+ * de o Shell Nativo virar padrão, limpa apenas essa sobrescrita uma única vez
+ * e grava o marcador `NATIVE_SHELL_DEFAULT_MIGRATION_KEY`.
+ * Escolhas futuras do usuário pelo "Shell clássico" são preservadas permanentemente.
+ */
+export function migrateLegacyNativeShellDefault(storage = getDefaultStorage()) {
+  try {
+    if (
+      !storage ||
+      typeof storage.getItem !== 'function' ||
+      typeof storage.setItem !== 'function'
+    ) {
+      return { migrated: false, hadLegacyFalse: false };
+    }
+    if (storage.getItem(NATIVE_SHELL_DEFAULT_MIGRATION_KEY) === '1') {
+      return { migrated: false, hadLegacyFalse: false };
+    }
+
+    let hadLegacyFalse = false;
+    const raw = storage.getItem(FEATURE_FLAGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.nativeShell === false) {
+        hadLegacyFalse = true;
+        delete parsed.nativeShell;
+        if (Object.keys(parsed).length === 0) {
+          if (typeof storage.removeItem === 'function') {
+            storage.removeItem(FEATURE_FLAGS_STORAGE_KEY);
+          } else {
+            storage.setItem(FEATURE_FLAGS_STORAGE_KEY, '{}');
+          }
+        } else {
+          storage.setItem(FEATURE_FLAGS_STORAGE_KEY, JSON.stringify(parsed));
+        }
+      }
+    }
+
+    storage.setItem(NATIVE_SHELL_DEFAULT_MIGRATION_KEY, '1');
+    return { migrated: hadLegacyFalse, hadLegacyFalse };
+  } catch {
+    return { migrated: false, hadLegacyFalse: false };
+  }
+}
+
 export function loadFeatureFlagOverrides(storage = getDefaultStorage()) {
   const overrides = {};
   try {
     if (!storage || typeof storage.getItem !== 'function') return overrides;
+    migrateLegacyNativeShellDefault(storage);
     const raw = storage.getItem(FEATURE_FLAGS_STORAGE_KEY);
     if (!raw) return overrides;
     const parsed = JSON.parse(raw);
@@ -135,6 +183,9 @@ export function setFeatureFlagOverride(
   };
   try {
     if (storage && typeof storage.setItem === 'function') {
+      if (flagId === 'nativeShell') {
+        storage.setItem(NATIVE_SHELL_DEFAULT_MIGRATION_KEY, '1');
+      }
       storage.setItem(FEATURE_FLAGS_STORAGE_KEY, JSON.stringify(overrides));
     }
   } catch {

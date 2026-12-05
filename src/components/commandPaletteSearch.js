@@ -31,10 +31,18 @@ export function buildCommandPaletteEntries({
     {
       id: 'act-list',
       kind: 'Aba',
-      label: 'Ir para Catálogo',
+      label: 'Ir para Estante',
       hint: 'Parede de capas e filtros dos 4 mundos',
       iconKey: 'library',
       run: () => onNavigateTab?.('list'),
+    },
+    {
+      id: 'act-library',
+      kind: 'Aba',
+      label: 'Ir para Biblioteca',
+      hint: 'Leitor local EPUB, PDF e CBZ no aparelho',
+      iconKey: 'library',
+      run: () => onNavigateTab?.('library'),
     },
     {
       id: 'act-add',
@@ -99,14 +107,6 @@ export function buildCommandPaletteEntries({
       hint: 'Motor OKLCH, cor de ambiente e preferências deste aparelho',
       iconKey: 'palette',
       run: () => onOpenThemeStudio?.(),
-    },
-    {
-      id: 'act-roulette',
-      kind: 'Curadoria',
-      label: 'Sortear da fila',
-      hint: 'Escolhe aleatoriamente a próxima obra da fila do mundo ativo',
-      iconKey: 'film',
-      run: () => onOpenRoulette?.(),
     },
     {
       id: 'act-backup',

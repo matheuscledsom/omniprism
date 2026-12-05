@@ -20,10 +20,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   SlidersHorizontal,
   Trash2,
   Unlink,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -55,6 +57,10 @@ import {
   saveReaderPreferences,
 } from '../lib/readerThemeTokens.js';
 import {
+  computeBookReadingSummary,
+  computeReadingDatesPatch,
+} from '../lib/readingTime.js';
+import {
   createLibraryCollection,
   deleteBookFile,
   deleteLibraryCollection,
@@ -76,8 +82,14 @@ import {
   matchKindleBooksToLibrary,
   parseKindleClippings,
 } from '../services/kindleClippings.js';
+import {
+  LibrarySettingsSheetContent,
+  useSharedReaderPreferences,
+} from './LibraryReadingSettingsContent.jsx';
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
+import { NativeGroupedList, NativeRow } from './native/NativeGroupedList.jsx';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
+import { ReadingDetailsSheet } from './ReadingDetailsSheet.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
 import { NativeStepper } from './native/NativeStepper.jsx';
@@ -147,6 +159,7 @@ export function MyLibrarySection({
   onAddItem = null,
   onUpdateItem = null,
   onSelectItem = null,
+  onOpenBackupModal = null,
   mode = 'compact',
   onOpenDedicatedLibrary = null,
   onCloseDedicated = null,
@@ -167,6 +180,7 @@ export function MyLibrarySection({
   const [viewMode, setViewMode] = useState(loadSavedLibraryViewMode);
 
   // Coleções locais (`library_collections`)
+  const [collectionsStripOpen, setCollectionsStripOpen] = useState(false);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
   const [editingCollectionId, setEditingCollectionId] = useState(null);
@@ -181,6 +195,7 @@ export function MyLibrarySection({
   const [importNotices, setImportNotices] = useState([]);
   const abortControllerRef = useRef(null);
   const fileInputRef = useRef(null);
+  const clippingsInputRef = useRef(null);
 
   // Reimportar arquivo faltante (após restauração de backup em outro aparelho)
   const relinkInputRef = useRef(null);
@@ -190,13 +205,16 @@ export function MyLibrarySection({
   // Folha de detalhes do livro e Leitor Kindle/OLED (5B / 5B.1)
   const [selectedBookId, setSelectedBookId] = useState(null);
   const [readingBookId, setReadingBookId] = useState(null);
+  // Gavetas enxutas (Fase 3B): Ferramentas & Configurações da Biblioteca (alias único)
+  const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
+  const [librarySettingsOpen, setLibrarySettingsOpen] = useState(false);
   // Ferramentas da Biblioteca (5C — carregadas via import() dinâmico)
   const [activeToolSheet, setActiveToolSheet] = useState(null); // null | 'pdfToEpub' | 'xteink' | 'coverStudio'
   const [coverStudioBookId, setCoverStudioBookId] = useState(null);
   const [linkSearchQuery, setLinkSearchQuery] = useState('');
-  const [globalEpubEngine, setGlobalEpubEngine] = useState(
-    () => loadReaderPreferences().epubEngine
-  );
+  const [readerPrefs, handleUpdateReaderPrefs] = useSharedReaderPreferences();
+  const globalEpubEngine = readerPrefs.epubEngine;
+  const [readingDetailsBookId, setReadingDetailsBookId] = useState(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busyDetailAction, setBusyDetailAction] = useState(false);
 
@@ -298,6 +316,30 @@ export function MyLibrarySection({
     () => computeReadingTimeByBookMap(sessions),
     [sessions]
   );
+
+  const readingSummaryByBookId = useMemo(() => {
+    const map = new Map();
+    const worksById = new Map(
+      (Array.isArray(items) ? items : [])
+        .filter((it) => it && it.id)
+        .map((it) => [String(it.id), it])
+    );
+    for (const b of books) {
+      if (!b?.id) continue;
+      const linked = b.workId ? worksById.get(String(b.workId)) || null : null;
+      map.set(
+        b.id,
+        computeBookReadingSummary({
+          bookId: b.id,
+          book: b,
+          work: linked,
+          sessions,
+          prefs: readerPrefs,
+        })
+      );
+    }
+    return map;
+  }, [books, items, sessions, readerPrefs]);
 
   const collectionsByBookId = useMemo(() => {
     const map = new Map();
@@ -631,17 +673,6 @@ export function MyLibrarySection({
     }
   };
 
-  const handleSelectGlobalEpubEngine = (engineId) => {
-    hapticTap();
-    const currentPrefs = loadReaderPreferences();
-    const saved = saveReaderPreferences({ ...currentPrefs, epubEngine: engineId });
-    setGlobalEpubEngine(saved.epubEngine);
-    showToast({
-      message: `Motor padrão de EPUB: ${getEpubEngineMeta(saved.epubEngine).name}.`,
-      type: 'success',
-    });
-  };
-
   const handleSetBookPreferredEngine = async (bookIdToUpdate, nextEngineId) => {
     setBusyDetailAction(true);
     try {
@@ -831,12 +862,17 @@ export function MyLibrarySection({
           ? 'reading'
           : 'unread';
     const nowIso = new Date().toISOString();
+    const datesPatch = computeReadingDatesPatch(book, {
+      nextStatus,
+      progressPct: nextPct,
+    });
 
     await updateBookFileMetadata(book.id, {
       currentPage: safeCurrent,
       totalPages: safeTotal,
       progressPct: nextPct,
       status: nextStatus,
+      ...datesPatch,
       updatedAt: nowIso,
     });
     if (book.workId && typeof onUpdateItem === 'function') {
@@ -845,6 +881,9 @@ export function MyLibrarySection({
         currentPage: safeCurrent,
         totalPages: safeTotal,
         status: nextStatus === 'completed' ? 'completed' : nextStatus === 'reading' ? 'playing' : 'queued',
+        ...(datesPatch.startedReadingAt ? { startedReadingAt: datesPatch.startedReadingAt } : {}),
+        ...(datesPatch.firstCompletedAt ? { firstCompletedAt: datesPatch.firstCompletedAt } : {}),
+        ...(datesPatch.rereads ? { rereads: datesPatch.rereads } : {}),
         updatedAt: nowIso,
         updated_at: nowIso,
       });
@@ -1012,7 +1051,7 @@ export function MyLibrarySection({
       data-testid={isDedicated ? 'my-library-dedicated-view' : 'my-library-section'}
       className={isDedicated ? 'space-y-4 pb-10' : 'border-t border-line pt-5 space-y-4'}
     >
-      {/* Inputs ocultos para importação múltipla e religação */}
+      {/* Inputs ocultos para importação múltipla, My Clippings.txt e religação */}
       <input
         ref={fileInputRef}
         type="file"
@@ -1023,6 +1062,14 @@ export function MyLibrarySection({
         aria-label="Selecionar arquivos EPUB, PDF, CBZ ou My Clippings.txt"
       />
       <input
+        ref={clippingsInputRef}
+        type="file"
+        accept=".txt,text/plain"
+        onChange={handleImportFilesSelected}
+        className="hidden"
+        aria-label="Importar arquivo My Clippings.txt do Kindle"
+      />
+      <input
         ref={relinkInputRef}
         type="file"
         accept=".epub,.pdf,.cbz,application/epub+zip,application/pdf"
@@ -1031,96 +1078,94 @@ export function MyLibrarySection({
         aria-label="Selecionar arquivo local para religar livro"
       />
 
-      {/* Cabeçalho dedicado (Fase 6A) vs Resumo compacto no Perfil */}
-      {isDedicated ? (
-        <div className="space-y-3">
-          {/* Barra superior limpa */}
-          <div className="native-chrome-header sticky top-0 z-20 -mx-4 border-b border-line px-4 py-2.5 sm:-mx-6 sm:px-6">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                {typeof onCloseDedicated === 'function' && (
-                  <button
-                    type="button"
-                    data-testid="library-dedicated-back-btn"
-                    onClick={() => {
-                      hapticTap();
-                      onCloseDedicated();
-                    }}
-                    aria-label="Voltar"
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[12px] text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  >
-                    <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
-                  </button>
-                )}
-                <div className="min-w-0">
-                  <h1 className="font-editorial truncate text-lg font-semibold leading-tight text-ink">
-                    Minha Biblioteca
-                  </h1>
-                  <p className="text-[11px] tabular-nums text-subtle">
-                    {books.length} {books.length === 1 ? 'arquivo local' : 'arquivos locais'} ·{' '}
-                    {metrics.readingCount} lendo
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1.5">
-                {/* Alternador Lista detalhada vs Grade de capas */}
-                <div
-                  role="group"
-                  aria-label="Modo de visualização da Biblioteca"
-                  className="inline-flex items-center rounded-[10px] border border-line bg-card p-0.5"
-                >
-                  <button
-                    type="button"
-                    data-testid="library-view-list"
-                    aria-label="Visualização em Lista detalhada"
-                    aria-pressed={viewMode === 'list'}
-                    onClick={() => handleChangeViewMode('list')}
-                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      viewMode === 'list'
-                        ? 'bg-accent text-accent-ink'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    <List className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="library-view-grid"
-                    aria-label="Visualização em Grade de capas"
-                    aria-pressed={viewMode === 'grid'}
-                    onClick={() => handleChangeViewMode('grid')}
-                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      viewMode === 'grid'
-                        ? 'bg-accent text-accent-ink'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="library-import-button"
-                  disabled={importing}
-                  onClick={() => {
-                    hapticTap();
-                    fileInputRef.current?.click();
-                  }}
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <Plus className="h-4 w-4 shrink-0" strokeWidth={2} />
-                  <span>Adicionar</span>
-                </button>
-              </div>
+      {/* Topo enxuto da Biblioteca: Título + 3 ícones (+ Adicionar, Ferramentas, Configurações) + Busca + Lista/Grade + Chips */}
+      <div className="space-y-3" data-testid="library-clean-header">
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {isDedicated && typeof onCloseDedicated === 'function' && (
+              <button
+                type="button"
+                data-testid="library-dedicated-back-btn"
+                onClick={() => {
+                  hapticTap();
+                  onCloseDedicated();
+                }}
+                aria-label="Voltar"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[12px] text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <ArrowLeft className="h-5 w-5" strokeWidth={1.75} />
+              </button>
+            )}
+            <div className="min-w-0">
+              <h1 className="font-editorial truncate text-xl font-semibold leading-tight text-ink">
+                Biblioteca
+              </h1>
+              <p className="text-[11px] tabular-nums text-subtle">
+                {books.length} {books.length === 1 ? 'livro local' : 'livros locais'} ·{' '}
+                {metrics.readingCount} lendo
+              </p>
             </div>
           </div>
 
-          {/* Busca interna por título ou autor */}
-          <div className="relative">
+          {/* Exatamente 3 ícones de ação: + Adicionar, Ferramentas, Configurações da Biblioteca */}
+          <div
+            role="toolbar"
+            aria-label="Ações da Biblioteca"
+            data-testid="library-top-icon-actions"
+            className="flex shrink-0 items-center gap-1.5"
+          >
+            <button
+              type="button"
+              data-testid="library-import-button"
+              disabled={importing}
+              onClick={() => {
+                hapticTap();
+                fileInputRef.current?.click();
+              }}
+              aria-label="Adicionar arquivo (EPUB, PDF, CBZ)"
+              title="Adicionar arquivo"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Plus className="h-5 w-5" strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="library-tools-sheet-btn"
+              onClick={() => {
+                hapticTap();
+                setSelectedBookId(null);
+                setToolsDrawerOpen(true);
+              }}
+              aria-label="Ferramentas da Biblioteca"
+              title="Ferramentas"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-line bg-card text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Wrench className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="library-settings-sheet-btn"
+              onClick={() => {
+                hapticTap();
+                setSelectedBookId(null);
+                setLibrarySettingsOpen(true);
+              }}
+              aria-label="Configurações da Biblioteca"
+              title="Configurações da Biblioteca"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-line bg-card text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Settings className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+
+        {/* Busca compacta + Alternador Lista/Grade */}
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
               strokeWidth={1.5}
             />
             <input
@@ -1128,9 +1173,9 @@ export function MyLibrarySection({
               data-testid="library-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por título ou autor..."
-              aria-label="Buscar livros na Minha Biblioteca por título ou autor"
-              className="min-h-[44px] w-full rounded-[12px] border border-line bg-card pl-10 pr-11 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+              placeholder="Buscar título ou autor..."
+              aria-label="Buscar livros na Biblioteca por título ou autor"
+              className="min-h-[44px] w-full rounded-[12px] border border-line bg-card pl-9 pr-10 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -1144,41 +1189,112 @@ export function MyLibrarySection({
             )}
           </div>
 
-          {/* Filtros por status (NativeSegmentedControl) */}
-          <div data-testid="library-status-filter">
-            <NativeSegmentedControl
-              ariaLabel="Filtrar Biblioteca por status de leitura"
-              options={LIBRARY_STATUS_OPTIONS}
-              value={statusFilter}
-              onChange={(val) => {
-                hapticTap();
-                setStatusFilter(val);
-              }}
-            />
-          </div>
-
-          {/* Coleções da Biblioteca (`library_collections`) */}
           <div
-            data-testid="library-collections-strip"
-            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Modo de visualização da Biblioteca"
+            className="inline-flex shrink-0 items-center rounded-[10px] border border-line bg-card p-0.5"
           >
             <button
               type="button"
-              onClick={() => {
-                hapticTap();
-                setSelectedCollectionId('all');
-              }}
-              aria-pressed={selectedCollectionId === 'all'}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold tabular-nums transition-colors ${
-                selectedCollectionId === 'all'
-                  ? 'border-accent bg-accent text-accent-ink'
-                  : 'border-line bg-card text-ink hover:border-muted'
+              data-testid="library-view-list"
+              aria-label="Visualização em Lista"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => handleChangeViewMode('list')}
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                viewMode === 'list'
+                  ? 'bg-accent text-accent-ink'
+                  : 'text-muted hover:text-ink'
               }`}
             >
-              <span>Todas</span>
-              <span className="opacity-80">{books.length}</span>
+              <List className="h-4 w-4" strokeWidth={1.75} />
             </button>
+            <button
+              type="button"
+              data-testid="library-view-grid"
+              aria-label="Visualização em Grade"
+              aria-pressed={viewMode === 'grid'}
+              onClick={() => handleChangeViewMode('grid')}
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                viewMode === 'grid'
+                  ? 'bg-accent text-accent-ink'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
 
+        {/* Chips horizontais enxutos: Todos · Lendo · Concluídos · Coleções */}
+        <div
+          data-testid="library-status-filter"
+          role="tablist"
+          aria-label="Filtrar Biblioteca"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          {[
+            { id: 'all', label: 'Todos' },
+            { id: 'reading', label: 'Lendo' },
+            { id: 'completed', label: 'Concluídos' },
+          ].map((chip) => {
+            const active =
+              statusFilter === chip.id &&
+              (chip.id !== 'all' || selectedCollectionId === 'all');
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  hapticTap();
+                  setStatusFilter(chip.id);
+                  if (chip.id === 'all') setSelectedCollectionId('all');
+                }}
+                className={`inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border px-3 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-line bg-card text-muted hover:text-ink'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            data-testid="library-collections-chip"
+            aria-expanded={collectionsStripOpen || selectedCollectionId !== 'all'}
+            onClick={() => {
+              hapticTap();
+              if (libraryCollections.length === 0) {
+                setCollectionManagerOpen(true);
+              } else {
+                setCollectionsStripOpen((prev) => !prev);
+              }
+            }}
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold transition-colors ${
+              selectedCollectionId !== 'all' || collectionsStripOpen
+                ? 'border-accent bg-accent/15 text-ink'
+                : 'border-line bg-card text-muted hover:text-ink'
+            }`}
+          >
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+            <span>
+              {selectedCollectionId !== 'all'
+                ? libraryCollections.find((c) => c.id === selectedCollectionId)?.name || 'Coleções'
+                : 'Coleções'}
+            </span>
+          </button>
+        </div>
+
+        {/* Faixa secundária de Coleções exibida sob demanda ao tocar no chip Coleções */}
+        {(collectionsStripOpen || selectedCollectionId !== 'all') && (
+          <div
+            data-testid="library-collections-strip"
+            className="flex flex-wrap items-center gap-1.5"
+          >
             {libraryCollections.map((col) => {
               const isSelected = selectedCollectionId === col.id;
               const activeCount = (col.bookIds || []).filter((id) =>
@@ -1194,19 +1310,17 @@ export function MyLibrarySection({
                     hapticTap();
                     setSelectedCollectionId(isSelected ? 'all' : col.id);
                   }}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium tabular-nums transition-colors ${
                     isSelected
                       ? 'border-accent bg-accent text-accent-ink'
                       : 'border-line bg-card text-ink hover:border-muted'
                   }`}
                 >
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
                   <span>{col.name}</span>
                   <span className="opacity-80">{activeCount}</span>
                 </button>
               );
             })}
-
             <button
               type="button"
               data-testid="library-manage-collections-btn"
@@ -1219,109 +1333,11 @@ export function MyLibrarySection({
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-semibold text-accent hover:border-accent"
             >
               <FolderPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{libraryCollections.length > 0 ? 'Coleções' : '+ Nova coleção'}</span>
+              <span>Gerenciar</span>
             </button>
           </div>
-        </div>
-      ) : (
-        /* Cabeçalho compacto no Perfil + atalho para abrir visão dedicada completa */
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Minha Biblioteca
-                </h2>
-              </div>
-              <p className="text-[11px] leading-relaxed text-subtle">
-                Os arquivos ficam salvos apenas neste aparelho (não sincronizam entre aparelhos).
-                Somente o progresso das obras vinculadas ao Catálogo é sincronizado.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {typeof onOpenDedicatedLibrary === 'function' && (
-                <button
-                  type="button"
-                  data-testid="open-dedicated-library-btn"
-                  onClick={() => {
-                    hapticTap();
-                    onOpenDedicatedLibrary();
-                  }}
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] border border-accent bg-card px-3.5 text-xs font-semibold text-accent transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <BookOpen className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  <span>Abrir Minha Biblioteca</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                data-testid="library-import-button"
-                disabled={importing}
-                onClick={() => {
-                  hapticTap();
-                  fileInputRef.current?.click();
-                }}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                <span>+ Importar Arquivo</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Barra de ferramentas 5C: Conversor PDF -> EPUB, Otimizador Xteink e Criador de Capas */}
-      <div
-        data-testid="library-tools-toolbar"
-        className="flex flex-wrap items-center gap-2"
-      >
-          <button
-            type="button"
-            data-testid="library-tool-convert-pdf"
-            onClick={() => {
-              hapticTap();
-              setSelectedBookId(null);
-              setActiveToolSheet('pdfToEpub');
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <FileText className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-            <span>Converter PDF → EPUB</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="library-tool-xteink"
-            onClick={() => {
-              hapticTap();
-              setSelectedBookId(null);
-              setActiveToolSheet('xteink');
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-            <span>Otimizar EPUB para Xteink</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="library-tool-cover-studio"
-            onClick={() => {
-              hapticTap();
-              setSelectedBookId(null);
-              setCoverStudioBookId(books[0]?.id || null);
-              setActiveToolSheet('coverStudio');
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-            <span>Criar / Trocar Capa</span>
-          </button>
-        </div>
+        )}
+      </div>
 
       {/* Progresso da importação múltipla com botão de cancelamento */}
       {importQueue.length > 0 && (
@@ -1415,112 +1431,6 @@ export function MyLibrarySection({
           </ul>
         </div>
       )}
-
-      {/* Resumo de métricas da Biblioteca local (tabular-nums) */}
-      <div
-        data-testid="library-metrics-summary"
-        className="grid grid-cols-2 gap-3 border-y border-line py-3 sm:grid-cols-4 tabular-nums"
-      >
-        <div className="flex min-h-[44px] flex-col justify-center px-1">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-subtle">
-            Arquivos locais
-          </span>
-          <span className="text-sm font-semibold text-ink">
-            {metrics.totalFiles}{' '}
-            <span className="text-xs font-normal text-muted">
-              ({metrics.readingCount} em leitura)
-            </span>
-          </span>
-          <span className="text-[11px] text-subtle">
-            EPUB {metrics.byFormat.epub} · PDF {metrics.byFormat.pdf} · CBZ {metrics.byFormat.cbz}
-          </span>
-        </div>
-
-        <div className="flex min-h-[44px] flex-col justify-center px-1">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-subtle">
-            Páginas
-          </span>
-          <span className="text-sm font-semibold text-ink">
-            {metrics.pagesRead} lidas
-          </span>
-          <span className="text-[11px] text-subtle">
-            Faltam {metrics.pagesRemaining} em leitura
-          </span>
-        </div>
-
-        <div className="flex min-h-[44px] flex-col justify-center px-1">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-subtle">
-            Progresso médio
-          </span>
-          <span className="text-sm font-semibold text-ink">
-            {metrics.averageProgressPct}%
-          </span>
-          <span className="text-[11px] text-subtle">
-            {metrics.qualifyingBooksCount > 0
-              ? `${metrics.qualifyingBooksCount} com leitura iniciada`
-              : 'Nenhum iniciado ainda'}
-          </span>
-        </div>
-
-        <div className="flex min-h-[44px] flex-col justify-center px-1">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-subtle">
-            Ritmo (14 dias)
-          </span>
-          <span className="text-sm font-semibold text-ink">
-            {metrics.hasReadingPace ? `${metrics.pacePagesPerDay} pág/dia` : 'Sem ritmo ainda'}
-          </span>
-          <span className="text-[11px] text-subtle">
-            {metrics.hasReadingPace
-              ? `Estimativa: ${metrics.estimatedTimeLabel}`
-              : 'Sem ritmo ainda'}
-          </span>
-        </div>
-      </div>
-
-      {/* Seleção do motor padrão de EPUB (cards lado a lado, sem select escondido) */}
-      <div
-        data-testid="library-global-engine-selector"
-        className="space-y-2"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Motor de leitura (EPUB)
-          </p>
-          <span className="text-[11px] text-subtle">
-            Padrão para novos livros · pode trocar por livro
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {EPUB_ENGINE_OPTIONS.map((opt) => {
-            const isActive = globalEpubEngine === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`library-engine-card-${opt.id}`}
-                aria-pressed={isActive}
-                onClick={() => handleSelectGlobalEpubEngine(opt.id)}
-                className={`flex min-h-[72px] flex-col justify-between gap-1 rounded-[12px] border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  isActive
-                    ? 'border-accent bg-elevated'
-                    : 'border-line bg-card hover:border-muted'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-ink">{opt.name}</span>
-                  {isActive && (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
-                      <Check className="h-3 w-3" strokeWidth={2} />
-                      <span>Padrão</span>
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] leading-snug text-muted">{opt.description}</p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
       {/* Estados: Carregando / Erro / Vazio / Estante local */}
       {loading ? (
@@ -1690,8 +1600,10 @@ export function MyLibrarySection({
           {visibleBooks.map((book) => {
             const pct = Math.round(resolveBookProgressPct(book));
             const remainingMetrics = computeBookRemainingMetrics(book);
+            const readingSummary = readingSummaryByBookId.get(book.id) || null;
             const readingSeconds = readingTimeByBook.get(book.id) || 0;
-            const readingDurationLabel = formatReadingDurationLabel(readingSeconds);
+            const readingDurationLabel =
+              readingSummary?.summaryLine || formatReadingDurationLabel(readingSeconds);
             const linkedWork = book.workId ? catalogWorkById.get(String(book.workId)) : null;
             const coverSrc = book.coverDataUrl || linkedWork?.coverUrl || '';
             const isMissingFile = book.hasLocalFile === false;
@@ -1790,13 +1702,23 @@ export function MyLibrarySection({
                         </p>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           {readingDurationLabel && (
-                            <span
+                            <button
+                              type="button"
                               data-testid={`library-book-time-${book.id}`}
-                              className="inline-flex items-center gap-1 font-medium text-muted"
+                              onClick={() => {
+                                hapticTap();
+                                setReadingDetailsBookId(book.id);
+                              }}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 text-left font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
                             >
                               <Clock className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
-                              <span>{readingDurationLabel}</span>
-                            </span>
+                              <span className="truncate">{readingDurationLabel}</span>
+                              {readingSummary?.hasEstimatedLegacy && (
+                                <span className="shrink-0 rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-subtle">
+                                  estimado
+                                </span>
+                              )}
+                            </button>
                           )}
                           {linkedWork && (
                             <span className="inline-flex items-center gap-1 truncate text-accent">
@@ -2030,11 +1952,31 @@ export function MyLibrarySection({
                 <p className="text-xs font-medium tabular-nums text-ink">
                   {computeBookRemainingMetrics(selectedBook).summaryLine}
                 </p>
-                {readingTimeByBook.get(selectedBook.id) > 0 && (
-                  <p className="text-xs tabular-nums text-muted">
-                    Tempo total lido: {formatReadingDurationLabel(readingTimeByBook.get(selectedBook.id))}
-                  </p>
-                )}
+                {(() => {
+                  const selSummary = readingSummaryByBookId.get(selectedBook.id);
+                  const line =
+                    selSummary?.summaryLine ||
+                    formatReadingDurationLabel(readingTimeByBook.get(selectedBook.id));
+                  if (!line) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        setReadingDetailsBookId(selectedBook.id);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-left text-xs tabular-nums text-accent hover:underline"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                      <span>{line}</span>
+                      {selSummary?.hasEstimatedLegacy && (
+                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                          estimado
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
 
@@ -2868,14 +2810,113 @@ export function MyLibrarySection({
             }
             onClose={() => {
               setReadingBookId(null);
-              setGlobalEpubEngine(loadReaderPreferences().epubEngine);
               loadLibrary();
+            }}
+            onOpenLibrarySettings={() => {
+              setReadingBookId(null);
+              setLibrarySettingsOpen(true);
             }}
             onSyncLinkedWork={onUpdateItem}
             onBookUpdated={loadLibrary}
           />
         )}
       </Suspense>
+
+      {/* Detalhes de leitura (Fase 2 — NativeSheet) */}
+      <ReadingDetailsSheet
+        isOpen={Boolean(readingDetailsBookId)}
+        onClose={() => setReadingDetailsBookId(null)}
+        title={books.find((b) => b.id === readingDetailsBookId)?.title || ''}
+        summary={readingDetailsBookId ? readingSummaryByBookId.get(readingDetailsBookId) : null}
+        prefs={readerPrefs}
+      />
+
+      {/* Gaveta Ferramentas da Biblioteca (NativeSheet — Fase 3B) */}
+      <NativeSheet
+        isOpen={toolsDrawerOpen}
+        onClose={() => setToolsDrawerOpen(false)}
+        title="Ferramentas da Biblioteca"
+        cancelLabel="Fechar"
+      >
+        <div data-testid="library-tools-sheet">
+          <NativeGroupedList footer="Arquivos locais não sincronizam entre aparelhos; as ferramentas processam tudo localmente.">
+            <NativeRow
+              icon={FileText}
+              title="Converter PDF → EPUB"
+              detail="Extrai texto e capítulos de PDFs para leitura fluida"
+              chevron
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                setSelectedBookId(null);
+                setActiveToolSheet('pdfToEpub');
+              }}
+            />
+            <NativeRow
+              icon={SlidersHorizontal}
+              title="Otimizar EPUB para Xteink"
+              detail="Reduz peso e ajusta layout para leitores e-ink compactos"
+              chevron
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                setSelectedBookId(null);
+                setActiveToolSheet('xteink');
+              }}
+            />
+            <NativeRow
+              icon={ImageIcon}
+              title="Criar / Trocar Capa"
+              detail="Escolha ou gere uma capa personalizada para seus livros"
+              chevron
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                setSelectedBookId(null);
+                setCoverStudioBookId(books[0]?.id || null);
+                setActiveToolSheet('coverStudio');
+              }}
+            />
+            <NativeRow
+              icon={Upload}
+              title="Importar My Clippings.txt"
+              detail="Importa destaques e notas diretamente do Kindle"
+              chevron
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                clippingsInputRef.current?.click();
+              }}
+            />
+          </NativeGroupedList>
+        </div>
+      </NativeSheet>
+
+      {/* Gaveta Configurações da Biblioteca (NativeSheet — alias explícito dos grupos Leitura e Biblioteca) */}
+      <NativeSheet
+        isOpen={librarySettingsOpen}
+        onClose={() => setLibrarySettingsOpen(false)}
+        title="Configurações da Biblioteca"
+        cancelLabel="Fechar"
+      >
+        <div data-testid="library-settings-sheet">
+          <LibrarySettingsSheetContent
+            prefs={readerPrefs}
+            onUpdatePrefs={handleUpdateReaderPrefs}
+            metrics={metrics}
+            onEngineSelected={(opt) => {
+              showToast({
+                message: `Motor padrão de EPUB: ${opt.name}.`,
+                type: 'success',
+              });
+            }}
+            onOpenBackupModal={
+              typeof onOpenBackupModal === 'function'
+                ? () => {
+                    setLibrarySettingsOpen(false);
+                    onOpenBackupModal();
+                  }
+                : null
+            }
+          />
+        </div>
+      </NativeSheet>
     </section>
   );
 }

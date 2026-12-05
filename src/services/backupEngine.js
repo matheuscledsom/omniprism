@@ -1,5 +1,6 @@
 import { domainConfig, inferDomainFromWork } from '../config/domainConfig.js';
 import { APP_BUILD_VERSION } from '../config/versioning.js';
+import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
 import { migrateProfileData, migrateWorkItem } from '../lib/migrations.js';
 import { getTodayLocalISO } from '../utils/backlogHelpers.js';
 import { normalizeCollectionList } from '../utils/collections.js';
@@ -1270,6 +1271,9 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'hype',
   'dropReason',
   'startDate',
+  'startedReadingAt',
+  'firstCompletedAt',
+  'rereads',
   'completedDate',
   'completedYear',
   'dropDate',
@@ -1356,7 +1360,7 @@ function compactMirrorProfile(profile) {
     preferredAtmosphere: profile.preferredAtmosphere || '',
     readerDna: profile.readerDna || null,
     onboardingCompleted: Boolean(profile.onboardingCompleted),
-    annualGoal: Number(profile.annualGoal) || 24,
+    annualGoal: normalizeAnnualGoalValue(profile.annualGoal, 24),
     preferredFormat: profile.preferredFormat || 'Streaming',
     privacyLevel: profile.privacyLevel || 'private',
     gamificationEnabled:

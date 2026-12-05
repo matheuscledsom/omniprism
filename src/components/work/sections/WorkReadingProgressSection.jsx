@@ -1,7 +1,11 @@
-import { Check, Edit3, Plus } from 'lucide-react';
+import { Check, Clock, Edit3, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { BOOK_FORMATS } from '../../../config/domainConfig';
 import { hapticSuccess, hapticTap } from '../../../lib/haptics';
+import { loadReaderPreferences } from '../../../lib/readerThemeTokens.js';
+import { computeBookReadingSummary } from '../../../lib/readingTime.js';
 import { playTactileSound } from '../../../utils/soundEffects';
+import { ReadingDetailsSheet } from '../../ReadingDetailsSheet.jsx';
 
 export const WORK_READING_PROGRESS_SECTION_ID = 'reading-progress-and-format';
 
@@ -15,6 +19,46 @@ export function WorkReadingProgressSection({
   onOpenEditDrawer,
   showToast,
 }) {
+  const [linkedBook, setLinkedBook] = useState(null);
+  const [bookSessions, setBookSessions] = useState([]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [readerPrefs] = useState(() => loadReaderPreferences());
+
+  useEffect(() => {
+    if (!item?.id) return undefined;
+    let cancelled = false;
+    import('../../../services/bookStorage.js')
+      .then(async (mod) => {
+        const allBooks = await mod.listBookFiles({ includeBlob: false });
+        if (cancelled) return;
+        const matched =
+          allBooks.find((b) => b?.workId && String(b.workId) === String(item.id)) || null;
+        setLinkedBook(matched);
+        if (matched?.id) {
+          const sess = await mod.listBookReadingSessions({ bookId: matched.id });
+          if (!cancelled) setBookSessions(sess);
+        } else {
+          setBookSessions([]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [item?.id, item?.updatedAt, item?.status, item?.pagesRead]);
+
+  const readingSummary = useMemo(
+    () =>
+      computeBookReadingSummary({
+        bookId: linkedBook?.id || null,
+        book: linkedBook,
+        work: item,
+        sessions: bookSessions,
+        prefs: readerPrefs,
+      }),
+    [linkedBook, item, bookSessions, readerPrefs]
+  );
+
   if (!item) return null;
 
   return (
@@ -43,6 +87,25 @@ export function WorkReadingProgressSection({
               .filter(Boolean)
               .join(' · ')}
           </p>
+          {readingSummary.summaryLine && (
+            <button
+              type="button"
+              data-testid="work-reading-time-summary"
+              onClick={() => {
+                hapticTap();
+                setDetailsOpen(true);
+              }}
+              className="mt-1 inline-flex min-h-[44px] items-center gap-1.5 text-left text-xs tabular-nums text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+              <span>{readingSummary.summaryLine}</span>
+              {readingSummary.hasEstimatedLegacy && (
+                <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-subtle">
+                  estimado
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -132,6 +195,14 @@ export function WorkReadingProgressSection({
           </button>
         </div>
       </div>
+
+      <ReadingDetailsSheet
+        isOpen={detailsOpen}
+        onClose={() => setDetailsOpen(false)}
+        title={item.title}
+        summary={readingSummary}
+        prefs={readerPrefs}
+      />
     </section>
   );
 }

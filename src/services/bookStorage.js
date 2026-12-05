@@ -14,6 +14,14 @@ import {
   formatHighlightEngineLabel,
   normalizeBookPreferredEngine,
 } from '../lib/readerEngineRegistry.js';
+import {
+  canCoalesceReadingSessions,
+  formatLocalDateISO,
+  mergeCoalescedSessions,
+  normalizeRereadsList,
+  normalizeSessionPosition,
+  SESSION_COALESCE_GAP_MS,
+} from '../lib/readingTime.js';
 import { isLocalStorageQuotaError } from '../lib/storagePersistence.js';
 import { createUuid } from './codiceDatabase.js';
 import { openRelationalDb } from './relationalDb.js';
@@ -201,6 +209,12 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     bookmarks,
     highlights,
     vocabulary,
+    startedReadingAt: raw.startedReadingAt ? formatLocalDateISO(raw.startedReadingAt) : null,
+    firstCompletedAt: raw.firstCompletedAt ? formatLocalDateISO(raw.firstCompletedAt) : null,
+    rereads: normalizeRereadsList(raw.rereads),
+    ...(raw.currentRereadStartedAt
+      ? { currentRereadStartedAt: formatLocalDateISO(raw.currentRereadStartedAt) }
+      : {}),
     importedAt,
     lastReadAt: raw.lastReadAt || null,
     updatedAt,
@@ -210,12 +224,30 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
 export function normalizeBookReadingSession(raw = {}, { nowIso = new Date().toISOString() } = {}) {
   const startedAt = raw.startedAt || nowIso;
   const endedAt = raw.endedAt || startedAt;
+  const localDate =
+    typeof raw.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.localDate.trim())
+      ? raw.localDate.trim()
+      : formatLocalDateISO(Date.parse(String(startedAt)) || Date.now());
+  const hasExplicitActiveMs =
+    raw.activeMs !== undefined &&
+    raw.activeMs !== null &&
+    raw.activeMs !== '' &&
+    Number.isFinite(Number(raw.activeMs));
+  const startPosition = normalizeSessionPosition(raw.startPosition);
+  const endPosition = normalizeSessionPosition(raw.endPosition);
+
   return {
     id: String(raw.id || createUuid()),
     bookId: String(raw.bookId || '').trim(),
     startedAt,
     endedAt,
+    localDate,
     pagesRead: Math.max(0, Number(raw.pagesRead) || 0),
+    ...(hasExplicitActiveMs
+      ? { activeMs: Math.max(0, Math.round(Number(raw.activeMs))) }
+      : {}),
+    ...(startPosition ? { startPosition } : {}),
+    ...(endPosition ? { endPosition } : {}),
     ...(raw.wordsRead !== undefined && Number.isFinite(Number(raw.wordsRead))
       ? { wordsRead: Math.max(0, Math.round(Number(raw.wordsRead))) }
       : {}),
@@ -310,6 +342,9 @@ export function stripBookFileForBackup(book = {}) {
     bookmarks: normalized.bookmarks,
     highlights: normalized.highlights,
     vocabulary: normalized.vocabulary,
+    startedReadingAt: normalized.startedReadingAt || null,
+    firstCompletedAt: normalized.firstCompletedAt || null,
+    rereads: normalized.rereads || [],
     importedAt: normalized.importedAt,
     lastReadAt: normalized.lastReadAt,
     updatedAt: normalized.updatedAt,
@@ -696,10 +731,30 @@ export async function deleteBookFile(bookId, { idbFactory = null } = {}) {
 // CRUD de `reading_sessions`
 // =============================================================================
 
-export async function saveBookReadingSession(rawSession, { idbFactory = null } = {}) {
-  const session = normalizeBookReadingSession(rawSession);
+export async function saveBookReadingSession(
+  rawSession,
+  { idbFactory = null, coalesce = true, coalesceGapMs = SESSION_COALESCE_GAP_MS } = {}
+) {
+  let session = normalizeBookReadingSession(rawSession);
   if (!session.bookId) {
     return { ok: false, error: 'Sessão de leitura sem identificador de livro.' };
+  }
+
+  let coalesced = false;
+  if (coalesce && session.activeMs !== undefined) {
+    const existingForBook = await listBookReadingSessions({
+      idbFactory,
+      bookId: session.bookId,
+    });
+    const candidate = existingForBook.find(
+      (prev) =>
+        prev.id !== session.id &&
+        canCoalesceReadingSessions(prev, session, { gapMs: coalesceGapMs })
+    );
+    if (candidate) {
+      session = normalizeBookReadingSession(mergeCoalescedSessions(candidate, session));
+      coalesced = true;
+    }
   }
 
   const db = await openLibraryDb(idbFactory);
@@ -707,7 +762,7 @@ export async function saveBookReadingSession(rawSession, { idbFactory = null } =
     try {
       await idbPutRecord(db, RELATIONAL_STORES.readingSessions, session);
       memoryBookSessions.set(session.id, session);
-      return { ok: true, persisted: true, session };
+      return { ok: true, persisted: true, coalesced, session };
     } catch (err) {
       if (isStorageQuotaError(err)) {
         return {
@@ -723,7 +778,7 @@ export async function saveBookReadingSession(rawSession, { idbFactory = null } =
   }
 
   memoryBookSessions.set(session.id, session);
-  return { ok: true, persisted: false, session };
+  return { ok: true, persisted: false, coalesced, session };
 }
 
 export async function listBookReadingSessions({ idbFactory = null, bookId = null } = {}) {
@@ -860,6 +915,17 @@ export async function restoreBookFilesFromBackup(
       const incomingMs = Date.parse(stripped.updatedAt || '') || 0;
       const incomingWins = mode === 'replace' || incomingMs > existingMs;
 
+      const mergedStart = [existing.startedReadingAt, stripped.startedReadingAt]
+        .filter(Boolean)
+        .sort()[0] || null;
+      const mergedFirstCompleted = [existing.firstCompletedAt, stripped.firstCompletedAt]
+        .filter(Boolean)
+        .sort()[0] || null;
+      const mergedRereads = normalizeRereadsList([
+        ...(Array.isArray(existing.rereads) ? existing.rereads : []),
+        ...(Array.isArray(stripped.rereads) ? stripped.rereads : []),
+      ]);
+
       const merged = normalizeBookFileRecord({
         ...existing,
         ...(incomingWins
@@ -874,6 +940,9 @@ export async function restoreBookFilesFromBackup(
               updatedAt: stripped.updatedAt || existing.updatedAt,
             }
           : {}),
+        startedReadingAt: mergedStart,
+        firstCompletedAt: mergedFirstCompleted,
+        rereads: mergedRereads,
         blob: existing.blob,
         hasLocalFile: true,
         coverDataUrl: existing.coverDataUrl || '',
@@ -949,6 +1018,25 @@ export function resolveLinkedBookCatalogSync(book, work, { preferBookOnTie = fal
 
   const bookWins = bookMs > workMs || (bookMs === workMs && preferBookOnTie);
 
+  const mergedStarted =
+    [book.startedReadingAt, work.startedReadingAt, work.startDate]
+      .filter(Boolean)
+      .map((d) => formatLocalDateISO(d))
+      .sort()[0] || null;
+  const mergedFirstCompleted =
+    [
+      book.firstCompletedAt,
+      work.firstCompletedAt,
+      String(work.status || '').toLowerCase() === 'completed' ? work.completedDate : null,
+    ]
+      .filter(Boolean)
+      .map((d) => formatLocalDateISO(d))
+      .sort()[0] || null;
+  const mergedRereads = normalizeRereadsList([
+    ...(Array.isArray(book.rereads) ? book.rereads : []),
+    ...(Array.isArray(work.rereads) ? work.rereads : []),
+  ]);
+
   if (bookWins) {
     const resolvedTotal = bookTotalPages ?? workTotalPages;
     const nextUpdatedAt = nowIso || book.updatedAt || new Date().toISOString();
@@ -959,6 +1047,9 @@ export function resolveLinkedBookCatalogSync(book, work, { preferBookOnTie = fal
         workId: String(work.id),
         totalPages: resolvedTotal,
         progressPct: computeBookProgressPct(bookCurrentPage, resolvedTotal, book.progressPct),
+        ...(mergedStarted ? { startedReadingAt: mergedStarted } : {}),
+        ...(mergedFirstCompleted ? { firstCompletedAt: mergedFirstCompleted } : {}),
+        ...(mergedRereads.length > 0 ? { rereads: mergedRereads } : {}),
         updatedAt: nextUpdatedAt,
       },
       workPatch: {
@@ -966,6 +1057,9 @@ export function resolveLinkedBookCatalogSync(book, work, { preferBookOnTie = fal
         currentPage: bookCurrentPage,
         totalPages: resolvedTotal,
         status: mappedStatus,
+        ...(mergedStarted ? { startedReadingAt: mergedStarted, startDate: work.startDate || mergedStarted } : {}),
+        ...(mergedFirstCompleted ? { firstCompletedAt: mergedFirstCompleted } : {}),
+        ...(mergedRereads.length > 0 ? { rereads: mergedRereads } : {}),
         updatedAt: nextUpdatedAt,
         updated_at: nextUpdatedAt,
       },
@@ -984,6 +1078,9 @@ export function resolveLinkedBookCatalogSync(book, work, { preferBookOnTie = fal
         totalPages: resolvedTotal,
         progressPct: computeBookProgressPct(workCurrentPage, resolvedTotal, book.progressPct),
         status: mappedBookStatus,
+        ...(mergedStarted ? { startedReadingAt: mergedStarted } : {}),
+        ...(mergedFirstCompleted ? { firstCompletedAt: mergedFirstCompleted } : {}),
+        ...(mergedRereads.length > 0 ? { rereads: mergedRereads } : {}),
         updatedAt: nextUpdatedAt,
       },
       workPatch: null,
@@ -995,6 +1092,9 @@ export function resolveLinkedBookCatalogSync(book, work, { preferBookOnTie = fal
     bookPatch: {
       workId: String(work.id),
       totalPages: bookTotalPages ?? workTotalPages,
+      ...(mergedStarted ? { startedReadingAt: mergedStarted } : {}),
+      ...(mergedFirstCompleted ? { firstCompletedAt: mergedFirstCompleted } : {}),
+      ...(mergedRereads.length > 0 ? { rereads: mergedRereads } : {}),
     },
     workPatch: null,
   };

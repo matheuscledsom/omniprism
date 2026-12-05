@@ -15,6 +15,7 @@ import {
 } from './readerEngineRegistry.js';
 
 export const READER_PREFS_STORAGE_KEY = 'omniprism_reader_prefs_v1';
+export const READER_PREFS_EVENT = 'omniprism:reader-prefs-changed';
 
 export const READER_THEMES = Object.freeze(['white', 'sepia', 'dark', 'oled']);
 export const READER_FONT_SIZE_STEPS = Object.freeze([14, 16, 18, 20, 22, 24, 26, 28]);
@@ -78,6 +79,12 @@ export const DEFAULT_READER_PREFS = Object.freeze({
   gestureMode: 'tap-swipe', // 'tap-swipe' | 'swipe-only'
   pageAnimation: 'slide', // 'slide' | 'fade' | 'none'
   keepScreenAwake: true, // Wake Lock API quando suportado
+  trackReadingTime: true, // Interruptor mestre: Registrar tempo de leitura
+  showReadingTotal: true, // Exibir tempo total
+  showReadingToday: true, // Exibir tempo de hoje
+  showReadingDates: true, // Exibir datas (iniciado / concluído)
+  showReadingSessionDetail: true, // Exibir detalhe por sessão na folha
+  includeLegacyReadingHistory: true, // Incluir histórico antigo (sem activeMs, teto 30 min + estimado)
   mangaDirection: 'rtl', // 'rtl' | 'ltr'
   epubEngine: EPUB_ENGINE_OMNIPRISM, // 'omniprism' | 'foliate'
 });
@@ -282,6 +289,30 @@ export function normalizeReaderPreferences(raw = {}) {
     raw?.keepScreenAwake === undefined
       ? DEFAULT_READER_PREFS.keepScreenAwake
       : Boolean(raw.keepScreenAwake);
+  const trackReadingTime =
+    raw?.trackReadingTime === undefined
+      ? DEFAULT_READER_PREFS.trackReadingTime
+      : Boolean(raw.trackReadingTime);
+  const showReadingTotal =
+    raw?.showReadingTotal === undefined
+      ? DEFAULT_READER_PREFS.showReadingTotal
+      : Boolean(raw.showReadingTotal);
+  const showReadingToday =
+    raw?.showReadingToday === undefined
+      ? DEFAULT_READER_PREFS.showReadingToday
+      : Boolean(raw.showReadingToday);
+  const showReadingDates =
+    raw?.showReadingDates === undefined
+      ? DEFAULT_READER_PREFS.showReadingDates
+      : Boolean(raw.showReadingDates);
+  const showReadingSessionDetail =
+    raw?.showReadingSessionDetail === undefined
+      ? DEFAULT_READER_PREFS.showReadingSessionDetail
+      : Boolean(raw.showReadingSessionDetail);
+  const includeLegacyReadingHistory =
+    raw?.includeLegacyReadingHistory === undefined
+      ? DEFAULT_READER_PREFS.includeLegacyReadingHistory
+      : Boolean(raw.includeLegacyReadingHistory);
   const mangaDirection = raw?.mangaDirection === 'ltr' ? 'ltr' : 'rtl';
   const epubEngine = normalizeEpubEngineId(raw?.epubEngine, DEFAULT_READER_PREFS.epubEngine);
 
@@ -299,6 +330,12 @@ export function normalizeReaderPreferences(raw = {}) {
     gestureMode,
     pageAnimation,
     keepScreenAwake,
+    trackReadingTime,
+    showReadingTotal,
+    showReadingToday,
+    showReadingDates,
+    showReadingSessionDetail,
+    includeLegacyReadingHistory,
     mangaDirection,
     epubEngine,
   };
@@ -331,5 +368,32 @@ export function saveReaderPreferences(
       // Silencioso em modo privado/cota
     }
   }
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    (typeof localStorage === 'undefined' || storage === localStorage)
+  ) {
+    window.dispatchEvent(new CustomEvent(READER_PREFS_EVENT, { detail: normalized }));
+  }
   return normalized;
+}
+
+export function subscribeReaderPreferences(listener) {
+  if (typeof window === 'undefined' || typeof listener !== 'function') {
+    return () => {};
+  }
+  const handleCustom = (e) => {
+    listener(e?.detail ? normalizeReaderPreferences(e.detail) : loadReaderPreferences());
+  };
+  const handleStorage = (e) => {
+    if (!e || e.key === READER_PREFS_STORAGE_KEY) {
+      listener(loadReaderPreferences());
+    }
+  };
+  window.addEventListener(READER_PREFS_EVENT, handleCustom);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener(READER_PREFS_EVENT, handleCustom);
+    window.removeEventListener('storage', handleStorage);
+  };
 }

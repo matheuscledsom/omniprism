@@ -1,12 +1,14 @@
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Play,
   Plus,
   Search,
   Sparkles,
-  Star,
+  X,
 } from 'lucide-react';
 import { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import { BackupReminderBanner } from '../components/BackupReminderBanner';
@@ -41,6 +43,7 @@ import { CODICE_RELEASE } from '../config/versioning';
 import { useToast } from '../context/ToastContext';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
 import {
+  HOME_MAX_ACTIVE_ITEMS,
   buildHomeInProgressStrip,
   buildHomeNextInQueue,
   buildHomeRecentlyCompleted,
@@ -74,6 +77,7 @@ export function HomeScreen({
   const [emptySearchQuery, setEmptySearchQuery] = useState('');
   const [releaseModalOpen, setReleaseModalOpen] = useState(false);
   const [rouletteOpen, setRouletteOpen] = useState(false);
+  const [quickSuggestionsOpen, setQuickSuggestionsOpen] = useState(false);
   const [advancingWorkId, setAdvancingWorkId] = useState(null);
   const [completionPrompt, setCompletionPrompt] = useState(null);
 
@@ -111,6 +115,11 @@ export function HomeScreen({
   const inProgressEntries = useMemo(
     () => buildHomeInProgressStrip(items, { domainFilter: homeFilterDomain }),
     [items, homeFilterDomain]
+  );
+
+  const visibleInProgressEntries = useMemo(
+    () => inProgressEntries.slice(0, HOME_MAX_ACTIVE_ITEMS),
+    [inProgressEntries]
   );
 
   const nextInQueueEntries = useMemo(
@@ -195,8 +204,9 @@ export function HomeScreen({
 
   return (
     <div className="space-y-5 pb-8">
-      {/* Abas curtas de domínio (Cinema, Livros, Games, Música) que filtram o painel abaixo */}
+      {/* Faixa única compacta e rolável de mundos (Todos · Cinema · Livros · Games · Música) */}
       <DomainSwitcherBar
+        compact
         includeAll
         activeDomain={homeFilterDomain}
         onSelectDomain={handleSelectHomeDomain}
@@ -267,13 +277,17 @@ export function HomeScreen({
               {onNavigateList && (
                 <button
                   type="button"
+                  data-testid="home-see-all-active-btn"
                   onClick={() => {
                     hapticTap();
-                    onNavigateList();
+                    onNavigateList({
+                      status: inProgressEntries.length > 0 ? 'playing' : 'all',
+                      domain: homeFilterDomain,
+                    });
                   }}
                   className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2 text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <span>Catálogo</span>
+                  <span>Ver todos</span>
                   <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
                 </button>
               )}
@@ -299,8 +313,11 @@ export function HomeScreen({
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {inProgressEntries.map((entry) => {
+              <div
+                data-testid="home-in-progress-list"
+                className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+              >
+                {visibleInProgressEntries.map((entry) => {
                   const {
                     work,
                     domain,
@@ -385,7 +402,7 @@ export function HomeScreen({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2.5">
-                        {quickActions.map((act, idx) => (
+                        {quickActions.slice(0, 2).map((act, idx) => (
                           <button
                             key={act.actionType}
                             type="button"
@@ -405,13 +422,15 @@ export function HomeScreen({
                             <span>{act.label.replace(/^\+/, '')}</span>
                           </button>
                         ))}
-                        <button
-                          type="button"
-                          onClick={() => onSelectItem?.(work)}
-                          className="ml-auto inline-flex min-h-[44px] items-center rounded-[8px] px-3 text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          Ficha
-                        </button>
+                        {quickActions.length < 2 && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectItem?.(work)}
+                            className="ml-auto inline-flex min-h-[44px] items-center rounded-[8px] px-3 text-xs font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          >
+                            Ficha
+                          </button>
+                        )}
                       </div>
                     </article>
                   );
@@ -428,14 +447,26 @@ export function HomeScreen({
               aria-label="Confirmar conclusão da série"
               className="rounded-[12px] border border-accent bg-card p-3.5 text-xs text-ink space-y-2.5"
             >
-              <p className="font-semibold">
-                {completionPrompt.plan?.passesTotal
-                  ? `Você já passou do total conhecido de episódios de "${completionPrompt.work.title}".`
-                  : `Você chegou ao último episódio conhecido de "${completionPrompt.work.title}".`}
-              </p>
-              <p className="text-[11px] text-muted">
-                Deseja marcar esta obra como Concluída ou apenas avançar o episódio?
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    {completionPrompt.plan?.passesTotal
+                      ? `Você já passou do total conhecido de episódios de "${completionPrompt.work.title}".`
+                      : `Você chegou ao último episódio conhecido de "${completionPrompt.work.title}".`}
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    Deseja marcar esta obra como Concluída ou apenas avançar o episódio?
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCompletionPrompt(null)}
+                  aria-label="Fechar confirmação"
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] border border-line bg-app text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -451,125 +482,170 @@ export function HomeScreen({
                 >
                   Só avançar (+1 Ep)
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setCompletionPrompt(null)}
-                  className="inline-flex min-h-[44px] items-center rounded-[8px] border border-line bg-card px-3 text-xs text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  Cancelar
-                </button>
               </div>
             </div>
           )}
 
-          {/* Barra única de atalhos rápidos com vocabulário do domínio ativo */}
-          <div
-            aria-label="Atalhos rápidos"
-            className="flex flex-wrap items-center gap-2"
+          {/* Bloco de Sugestão Rápida (Próximos da fila · Curador · Sortear) recolhido por padrão */}
+          <section
+            aria-label="Sugestão rápida"
+            data-testid="home-quick-suggestions"
+            className="rounded-[12px] border border-line bg-card"
           >
             <button
               type="button"
+              data-testid="home-quick-suggestions-toggle"
+              aria-expanded={quickSuggestionsOpen}
               onClick={() => {
                 hapticTap();
-                setRouletteOpen(true);
+                setQuickSuggestionsOpen((prev) => !prev);
               }}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-app/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[12px]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-              <span>{activeVocab.rouletteButtonLabel}</span>
-            </button>
-            {lastActiveWork && (
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  onSelectItem?.(lastActiveWork);
-                }}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <Play className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                <span>{activeVocab.continueLastLabel}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Próximos da fila (1 sugestão por domínio em modo geral) */}
-          {nextInQueueEntries.length > 0 && (
-            <section aria-label="Próximos da fila" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                  <h2 className="text-sm font-semibold tracking-tight text-ink">
-                    Próximos da fila
-                  </h2>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Sparkles className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-ink">
+                    Sugestão rápida
+                  </p>
+                  <p className="truncate text-[11px] text-subtle">
+                    Próximos da fila · Curador · Sortear
+                  </p>
                 </div>
-                <span className="text-[11px] text-subtle">
-                  {homeFilterDomain === 'all' ? '1 sugestão por domínio' : activeVocab.statuses.queued}
-                </span>
               </div>
+              {quickSuggestionsOpen ? (
+                <ChevronUp className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
+              )}
+            </button>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {nextInQueueEntries.map((entry) => {
-                  const { work, domain, domainMeta, queueLabel } = entry;
-                  const titles = getDisplayTitles(work, 'bilingual');
-                  const isMusic = domain === 'music';
-                  return (
-                    <div
-                      key={entry.id}
-                      className="flex items-center gap-3 rounded-[12px] border border-line bg-card p-2.5"
+            {quickSuggestionsOpen && (
+              <div
+                data-testid="home-quick-suggestions-body"
+                className="space-y-4 border-t border-line p-3.5"
+              >
+                <div
+                  aria-label="Atalhos rápidos"
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticTap();
+                      setRouletteOpen(true);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                    <span>{activeVocab.rouletteButtonLabel}</span>
+                  </button>
+                  {lastActiveWork && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        onSelectItem?.(lastActiveWork);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
-                      <button
-                        type="button"
-                        onClick={() => onSelectItem?.(work)}
-                        aria-label={`Abrir ficha de ${work.title}`}
-                        className="w-12 shrink-0 overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                      >
-                        <CoverArt
-                          item={work}
-                          compact
-                          className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[8px] object-cover`}
-                        />
-                      </button>
+                      <Play className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>{activeVocab.continueLastLabel}</span>
+                    </button>
+                  )}
+                </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onSelectItem?.(work)}
-                        className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
-                      >
-                        <p className="text-[11px] text-subtle">
-                          {domainMeta.tabLabel || domainMeta.shortLabel} · {queueLabel}
-                        </p>
-                        <p className="font-editorial mt-0.5 truncate text-sm font-semibold text-ink hover:text-accent">
-                          {titles.primary}
-                        </p>
-                        {(work.creator || work.director || work.author || work.releaseYear) && (
-                          <p className="truncate text-[11px] tabular-nums text-muted">
-                            {[work.creator || work.director || work.author, work.releaseYear]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        )}
-                      </button>
-
-                      {onStartPickedWork && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            hapticSuccess();
-                            onStartPickedWork(work);
-                          }}
-                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          <span>Começar</span>
-                        </button>
-                      )}
+                {nextInQueueEntries.length > 0 && (
+                  <div aria-label="Próximos da fila" className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                          Próximos da fila
+                        </h2>
+                      </div>
+                      <span className="text-[11px] text-subtle">
+                        {homeFilterDomain === 'all' ? '1 por mundo' : activeVocab.statuses.queued}
+                      </span>
                     </div>
-                  );
-                })}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {nextInQueueEntries.map((entry) => {
+                        const { work, domain, domainMeta, queueLabel } = entry;
+                        const titles = getDisplayTitles(work, 'bilingual');
+                        const isMusic = domain === 'music';
+                        return (
+                          <div
+                            key={entry.id}
+                            className="flex items-center gap-3 rounded-[10px] border border-line bg-app p-2.5"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onSelectItem?.(work)}
+                              aria-label={`Abrir ficha de ${work.title}`}
+                              className="w-12 shrink-0 overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <CoverArt
+                                item={work}
+                                compact
+                                className={`${isMusic ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[8px] object-cover`}
+                              />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => onSelectItem?.(work)}
+                              className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
+                            >
+                              <p className="text-[11px] text-subtle">
+                                {domainMeta.tabLabel || domainMeta.shortLabel} · {queueLabel}
+                              </p>
+                              <p className="font-editorial mt-0.5 truncate text-sm font-semibold text-ink hover:text-accent">
+                                {titles.primary}
+                              </p>
+                              {(work.creator || work.director || work.author || work.releaseYear) && (
+                                <p className="truncate text-[11px] tabular-nums text-muted">
+                                  {[work.creator || work.director || work.author, work.releaseYear]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </button>
+
+                            {onStartPickedWork && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  hapticSuccess();
+                                  onStartPickedWork(work);
+                                }}
+                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                <span>Começar</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Curador (OracleWidget) adaptado ao domínio ativo — carregado sob demanda */}
+                <Suspense fallback={<NativeSkeleton variant="card" count={1} />}>
+                  <OracleWidget
+                    items={items}
+                    activeDomain={homeFilterDomain === 'all' ? activeDomain : homeFilterDomain}
+                    profile={profile}
+                    geminiKey={geminiKey}
+                    onSelectItem={onSelectItem}
+                    onOpenGeminiSettings={onOpenGeminiSettings}
+                  />
+                </Suspense>
               </div>
-            </section>
-          )}
+            )}
+          </section>
 
           {/* Concluídos recentemente (últimos 5 de qualquer domínio) */}
           {recentlyCompletedEntries.length > 0 && (
@@ -634,17 +710,6 @@ export function HomeScreen({
               </div>
             </section>
           )}
-          {/* Curador (OracleWidget) adaptado ao domínio ativo — v2.4.0 Fase 5 */}
-          <Suspense fallback={<NativeSkeleton variant="card" count={1} />}>
-            <OracleWidget
-              items={items}
-              activeDomain={homeFilterDomain === 'all' ? activeDomain : homeFilterDomain}
-              profile={profile}
-              geminiKey={geminiKey}
-              onSelectItem={onSelectItem}
-              onOpenGeminiSettings={onOpenGeminiSettings}
-            />
-          </Suspense>
         </>
       )}
 

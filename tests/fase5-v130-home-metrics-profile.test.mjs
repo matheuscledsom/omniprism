@@ -141,10 +141,12 @@ describe('FASE 5 (v1.3.0) — Métricas Zero-Scroll, Início Refinada & Perfil E
   it('4. ProfileScreen preserva integrações de compatibilidade e adota estética Letterboxd/Serializd', () => {
     const profileSrc = readSrc('src/screens/ProfileScreen.jsx');
 
-    // Estética Letterboxd/Serializd
+    // Estética enxuta (v2.8.0 Fase 3B): sem histograma duplicado no Perfil (vive em Métricas)
     assert.match(profileSrc, /rounded-2xl/); // avatar quadrado arredondado
     assert.match(profileSrc, /Atividade Recente/);
-    assert.match(profileSrc, /Histograma de Notas \(0–100\)/);
+    assert.equal(profileSrc.includes('Histograma de Notas (0–100)'), false);
+    assert.match(profileSrc, /data-testid="profile-library-summary-row"/);
+    assert.match(profileSrc, /data-testid="profile-achievements-section"/);
 
     // Compatibilidade com testes anteriores + v2.3.0 multi-domínio
     assert.match(profileSrc, /resolveProfileHeroBackdrop/);

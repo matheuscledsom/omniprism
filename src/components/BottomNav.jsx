@@ -1,9 +1,10 @@
-import { BarChart2, Home, Library, PlusCircle, User } from 'lucide-react';
+import { BarChart2, BookOpen, Home, Library, PlusCircle, User } from 'lucide-react';
 import { domainConfig } from '../config/domainConfig';
 
 const ICONS = {
   Home,
   BarChart2,
+  BookOpen,
   PlusCircle,
   Library,
   User,

@@ -409,6 +409,10 @@ export function normalizeItem(rawItem, spectatorDna = null) {
     isPlatinum: Boolean(rawItem.isPlatinum),
     dropReason: rawItem.dropReason || null,
     startDate,
+    startedReadingAt: rawItem.startedReadingAt || null,
+    firstCompletedAt:
+      rawItem.firstCompletedAt || (isCompleted ? completedDate : null),
+    rereads: Array.isArray(rawItem.rereads) ? rawItem.rereads : [],
     completedDate,
     dropDate:
       status === 'dropped' ? rawItem.dropDate || today : rawItem.dropDate || null,
@@ -435,6 +439,14 @@ function applyStatusTransitionDefaults(merged, nextStatus, prevItem, spectatorDn
 
   if (nextStatus === 'playing' || nextStatus === 'rewatching') {
     merged.startDate = merged.startDate || today;
+    merged.startedReadingAt =
+      merged.startedReadingAt || prevItem?.startedReadingAt || merged.startDate;
+    if (prevItem?.firstCompletedAt) {
+      merged.firstCompletedAt = prevItem.firstCompletedAt;
+      if (prevItem?.status === 'completed') {
+        merged.currentRereadStartedAt = today;
+      }
+    }
     merged.completedYear = null;
     if (nextStatus === 'rewatching' && prevItem?.status === 'completed') {
       merged.rewatchCount = (Number(prevItem.rewatchCount) || 0) + 1;
@@ -450,8 +462,29 @@ function applyStatusTransitionDefaults(merged, nextStatus, prevItem, spectatorDn
   }
 
   if (nextStatus === 'completed') {
+    const existingFirst = prevItem?.firstCompletedAt || merged.firstCompletedAt || null;
     merged.completedDate = merged.completedDate || today;
     merged.startDate = merged.startDate || prevItem?.startDate || merged.completedDate;
+    merged.startedReadingAt =
+      merged.startedReadingAt || prevItem?.startedReadingAt || merged.startDate;
+    if (!existingFirst) {
+      merged.firstCompletedAt = merged.completedDate;
+    } else {
+      merged.firstCompletedAt = existingFirst;
+      if (prevItem?.status && prevItem.status !== 'completed') {
+        const prevList = Array.isArray(merged.rereads) ? merged.rereads : [];
+        if (!prevList.some((r) => r?.completedAt === today)) {
+          merged.rereads = [
+            ...prevList,
+            {
+              id: `reread-${today}-${prevList.length + 1}`,
+              startedAt: prevItem?.currentRereadStartedAt || today,
+              completedAt: today,
+            },
+          ];
+        }
+      }
+    }
     merged.completedYear =
       Number(merged.completedDate.slice(0, 4)) || domainConfig.currentYear;
     merged.progress = 100;

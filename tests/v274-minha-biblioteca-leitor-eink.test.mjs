@@ -1030,17 +1030,21 @@ describe('OmniPrism v2.7.4 — Fase 5A: Minha Biblioteca no Perfil e Importaçã
     const libSrc = readText('src/components/MyLibrarySection.jsx');
     const importerSrc = readText('src/services/bookImporter.js');
 
-    // Montada no Perfil abaixo da Estante de Marcos e antes da gaveta de sistema
+    // Perfil exibe UMA única linha da Biblioteca (aba dedicada em 1º nível em App.jsx)
+    const libRowIdx = profileSrc.indexOf('data-testid="profile-library-summary-row"');
+    const top4Idx = profileSrc.indexOf('data-testid="collector-top4-showcase"');
     const milestonesIdx = profileSrc.indexOf('data-testid="collector-milestones-shelf"');
-    const libraryIdx = profileSrc.indexOf('<MyLibrarySection');
-    const drawerIdx = profileSrc.indexOf('data-testid="profile-system-drawer"');
-    assert.ok(milestonesIdx > 0 && libraryIdx > milestonesIdx && drawerIdx > libraryIdx);
+    assert.ok(libRowIdx > 0 && top4Idx > libRowIdx && milestonesIdx > top4Idx);
+    const appSrc = readText('src/App.jsx');
+    assert.match(appSrc, /activeTab === 'library'/);
 
-    // Barra de ferramentas da Biblioteca com "+ Importar Arquivo" e ferramentas 5C funcionais
-    assert.match(libSrc, /\+ Importar Arquivo/);
+    // Topo enxuto com botão + Adicionar + Gaveta Ferramentas com os 4 fluxos funcionais
+    assert.match(libSrc, /data-testid="library-import-button"/);
+    assert.match(libSrc, /data-testid="library-tools-sheet"/);
     assert.match(libSrc, /Converter PDF → EPUB/);
     assert.match(libSrc, /Otimizar EPUB para Xteink/);
     assert.match(libSrc, /Criar \/ Trocar Capa/);
+    assert.match(libSrc, /Importar My Clippings\.txt/);
 
     // Deixa claro que arquivos não sincronizam entre aparelhos
     assert.match(libSrc, /não sincronizam/i);
@@ -1255,7 +1259,7 @@ describe('OmniPrism v2.7.4 — Fase 5B: Leitor estilo Kindle e OLED', () => {
     const persisted = [];
     let clockMs = Date.parse('2026-11-29T20:00:00.000Z');
 
-    // Sessão curta de 14 segundos -> ignorada!
+    // Sessão curta de 6 segundos -> ignorada (< 10 s, contrato Fase 2)!
     const shortTracker = createReadingSessionTracker({
       bookId: 'book-sess-1',
       nowFn: () => clockMs,
@@ -1264,15 +1268,15 @@ describe('OmniPrism v2.7.4 — Fase 5B: Leitor estilo Kindle e OLED', () => {
         return { ok: true };
       },
     });
-    assert.equal(MIN_SESSION_DURATION_SECONDS, 20);
+    assert.equal(MIN_SESSION_DURATION_SECONDS, 10);
     shortTracker.recordProgress({ deltaPages: 2, deltaWords: 520 });
-    clockMs += 14_000;
+    clockMs += 6_000;
     const shortRes = await shortTracker.flush({ forceClose: true });
     assert.equal(shortRes.saved, false);
     assert.equal(shortRes.ignoredTooShort, true);
     assert.equal(persisted.length, 0);
 
-    // Sessão válida: 15 s ativo -> pausa 60 s em background -> +10 s ativo = 25 s ativo (>= 20 s)
+    // Sessão válida: 8 s ativo -> pausa 60 s em background -> +5 s ativo = 13 s ativo (>= 10 s)
     const validTracker = createReadingSessionTracker({
       bookId: 'book-sess-1',
       nowFn: () => clockMs,
@@ -1282,20 +1286,20 @@ describe('OmniPrism v2.7.4 — Fase 5B: Leitor estilo Kindle e OLED', () => {
       },
     });
     validTracker.recordProgress({ deltaPages: 3, deltaWords: 780 });
-    clockMs += 15_000;
+    clockMs += 8_000;
     const midRes = await validTracker.flush();
-    assert.equal(midRes.saved, false, 'Aos 15 s ainda está abaixo de 20 s');
+    assert.equal(midRes.saved, false, 'Aos 8 s ainda está abaixo de 10 s');
 
     validTracker.pause();
     clockMs += 60_000; // tempo em background não deve contar como leitura ativa
     validTracker.resume();
-    clockMs += 10_000; // total ativo = 25 s
+    clockMs += 5_000; // total ativo = 13 s
     validTracker.recordProgress({ deltaPages: 4, deltaWords: 1040 });
 
     const savedRes = await validTracker.flush({ forceClose: true });
     assert.equal(savedRes.saved, true);
     assert.equal(savedRes.ignoredTooShort, false);
-    assert.equal(Math.round(savedRes.durationSeconds), 25);
+    assert.equal(Math.round(savedRes.durationSeconds), 13);
     assert.equal(persisted.length, 1);
     assert.equal(persisted[0].id, validTracker.id);
     assert.equal(persisted[0].pagesRead, 7);
@@ -1882,16 +1886,18 @@ describe('OmniPrism v2.7.4 — Fase 5B.1: Seleção de motor de leitura EPUB (Pa
     assert.match(viteSrc, /vendor-foliate/);
     assert.match(viteSrc, /epubFoliateEngine/);
 
-    // Cards lado a lado (não select escondido) + cartão de fallback claro + sandbox sem allow-scripts
-    assert.match(readerSrc, /Motor de leitura/);
-    assert.match(readerSrc, /reader-engine-card-/);
-    assert.match(readerSrc, /Usar outro motor neste livro/);
+    // Motor global na gaveta compartilhada (LibraryReadingSettingsContent), por livro nos detalhes e linha informativa + fallback de erro no leitor
+    const sharedSettingsSrc = readText('src/components/LibraryReadingSettingsContent.jsx');
+    assert.match(readerSrc, /data-testid="reader-current-engine-line"/);
+    assert.match(readerSrc, /Motor atual/);
+    assert.equal(readerSrc.includes('reader-engine-card-'), false);
     assert.match(readerSrc, /Este livro não abriu bem\./);
     assert.match(readerSrc, /Tentar com o outro motor/);
     assert.match(readerSrc, /sandbox="allow-same-origin"/);
     assert.equal(readerSrc.includes('allow-scripts'), false);
-    assert.match(libSrc, /library-global-engine-selector/);
-    assert.match(libSrc, /library-engine-card-/);
+    assert.match(sharedSettingsSrc, /library-global-engine-selector/);
+    assert.match(sharedSettingsSrc, /library-engine-card-/);
+    assert.match(libSrc, /<LibrarySettingsSheetContent/);
   });
 
   it('19. Verificação 1 — Parser do Wikcionário PT e DictionaryAPI.dev com fixtures reais (sem wikitext/HTML e fallback Abrir no Wiktionary)', () => {

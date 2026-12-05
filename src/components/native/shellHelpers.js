@@ -10,18 +10,15 @@ export const EDGE_SWIPE_TRIGGER_PX = 72;
 
 export const NATIVE_SHELL_DESTINATIONS = Object.freeze([
   { id: 'home', label: 'Início', iconName: 'Home' },
-  { id: 'list', label: 'Catálogo', iconName: 'Library' },
-  { id: 'add', label: 'Catalogar', iconName: 'PlusCircle' },
+  { id: 'list', label: 'Estante', iconName: 'Library' },
+  { id: 'library', label: 'Biblioteca', iconName: 'BookOpen' },
   { id: 'stats', label: 'Métricas', iconName: 'BarChart2' },
   { id: 'profile', label: 'Perfil', iconName: 'User' },
 ]);
 
 export const NATIVE_SHELL_ENTRY_POINTS = Object.freeze([
   'profile',
-  'backup',
-  'diagnostics',
   'cloud',
-  'pwaUpdate',
   'domainSwitch',
 ]);
 
@@ -130,13 +127,15 @@ export function resolveNativeShellScreenMeta(activeTab = 'home', activeDomainMet
     case 'home':
       return { title: 'Início', subtitle: worldLabel };
     case 'list':
-      return { title: 'Catálogo', subtitle: worldLabel };
+      return { title: 'Estante', subtitle: worldLabel };
+    case 'library':
+      return { title: 'Biblioteca', subtitle: 'Leitor local & arquivos do aparelho' };
     case 'add':
-      return { title: 'Catalogar', subtitle: `Adicionar em ${worldLabel}` };
+      return { title: 'Adicionar', subtitle: `Catalogar em ${worldLabel}` };
     case 'stats':
       return { title: 'Métricas', subtitle: worldLabel };
     case 'profile':
-      return { title: 'Perfil', subtitle: 'Identidade, backup e diagnóstico' };
+      return { title: 'Perfil', subtitle: 'Identidade e configurações' };
     default:
       return { title: 'OmniPrism', subtitle: worldLabel };
   }

@@ -536,10 +536,10 @@ describe('OMNIPRISM v2.6.0 — FASE 4: Backup Anti-Sobrescrita + .ccodex + Atual
     assert.ok(modalSrc.includes('Restaurar snapshot'));
     assert.ok(modalSrc.includes('Backup sem checksum (versão antiga) — proteção temporal aplicada'));
 
-    const profileSrc = readText('src/screens/ProfileScreen.jsx');
-    assert.ok(profileSrc.includes('Verificar atualização'));
-    assert.ok(profileSrc.includes('Atualizar agora'));
-    assert.ok(profileSrc.includes('App atualizado'));
+    const drawerSrc = readText('src/components/ProfileSettingsDrawer.jsx');
+    assert.ok(drawerSrc.includes('Verificar atualização'));
+    assert.ok(drawerSrc.includes('Atualizar agora'));
+    assert.ok(drawerSrc.includes('App atualizado'));
 
     const bannerSrc = readText('src/components/PwaUpdateBanner.jsx');
     assert.ok(bannerSrc.includes('Atualizar agora'));

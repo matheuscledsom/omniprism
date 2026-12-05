@@ -143,9 +143,6 @@ const OnboardingFlow = lazy(() =>
     default: m.OnboardingFlow,
   }))
 );
-const ThemeModal = lazy(() =>
-  import('./components/ThemeModal').then((m) => ({ default: m.ThemeModal }))
-);
 const PerfOverlay = lazy(() =>
   import('./components/PerfOverlay').then((m) => ({ default: m.PerfOverlay }))
 );
@@ -167,11 +164,6 @@ const ImportCatalogModal = lazy(() =>
 const WrappedModal = lazy(() =>
   import('./components/WrappedModal').then((m) => ({
     default: m.WrappedModal,
-  }))
-);
-const OfflineBookPickerModal = lazy(() =>
-  import('./components/OfflineBookPickerModal').then((m) => ({
-    default: m.OfflineBookPickerModal,
   }))
 );
 const AboutCreditsModal = lazy(() =>
@@ -271,17 +263,14 @@ function initBootMigrationState() {
 
 export function App() {
   const [activeTab, setActiveTab] = useState('home');
-  const [myLibraryOpen, setMyLibraryOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [geminiModalOpen, setGeminiModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
-  const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [importCatalogOpen, setImportCatalogOpen] = useState(false);
   const [wrappedOpen, setWrappedOpen] = useState(false);
   const [wrappedScope, setWrappedScope] = useState('domain');
-  const [globalRouletteOpen, setGlobalRouletteOpen] = useState(false);
   const [aboutCreditsOpen, setAboutCreditsOpen] = useState(false);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
@@ -311,6 +300,7 @@ export function App() {
   const bootMigrationPromiseRef = useRef(null);
   const [requestedCollectionId, setRequestedCollectionId] = useState(null);
   const [requestedCreatorQuery, setRequestedCreatorQuery] = useState('');
+  const [requestedListFilter, setRequestedListFilter] = useState(null);
   const [requestedAddQuery, setRequestedAddQuery] = useState('');
   const [requestedSettingsTab, setRequestedSettingsTab] = useState(null);
   const [featureFlags, setFeatureFlags] = useState(getFeatureFlags);
@@ -420,12 +410,13 @@ export function App() {
       setSelectedItemId(null);
       return;
     }
-    if (myLibraryOpen) {
-      setMyLibraryOpen(false);
-      return;
-    }
     if (nativeGalleryOpen) {
       setNativeGalleryOpen(false);
+      return;
+    }
+    if (activeTab === 'add') {
+      previousTabRef.current = 'home';
+      setActiveTab('list');
       return;
     }
     if (activeTab !== 'home') {
@@ -436,12 +427,27 @@ export function App() {
       previousTabRef.current = 'home';
       setActiveTab(target);
     }
-  }, [selectedItemId, myLibraryOpen, nativeGalleryOpen, activeTab]);
+  }, [selectedItemId, nativeGalleryOpen, activeTab]);
 
   const handleOpenDiagnostics = useCallback(() => {
     setRequestedSettingsTab('diagnostics');
     handleChangeTabWithHistory('profile');
   }, [handleChangeTabWithHistory]);
+
+  const handleOpenAppearanceSettings = useCallback(() => {
+    setRequestedSettingsTab('appearance');
+    handleChangeTabWithHistory('profile');
+  }, [handleChangeTabWithHistory]);
+
+  const handleNavigateList = useCallback(
+    (filter = null) => {
+      if (filter && typeof filter === 'object') {
+        setRequestedListFilter(filter);
+      }
+      handleChangeTabWithHistory('list');
+    },
+    [handleChangeTabWithHistory]
+  );
 
   const handleOpenWorkDetail = useCallback((nextItemId, coverElement = null) => {
     runCoverToDetailTransition(
@@ -1485,7 +1491,7 @@ export function App() {
         return;
       }
 
-      if (paletteOpen || importCatalogOpen || themeModalOpen || backupModalOpen) {
+      if (paletteOpen || importCatalogOpen || backupModalOpen) {
         return;
       }
 
@@ -1542,7 +1548,7 @@ export function App() {
     };
     window.addEventListener('keydown', handleGlobalKeys);
     return () => window.removeEventListener('keydown', handleGlobalKeys);
-  }, [paletteOpen, importCatalogOpen, themeModalOpen, backupModalOpen, shortcutsOpen, featureFlags.commandPalette]);
+  }, [paletteOpen, importCatalogOpen, backupModalOpen, shortcutsOpen, featureFlags.commandPalette]);
 
   const handleAddItem = (newItem) => {
     const itemId = String(newItem?.id || createUuid());
@@ -2669,10 +2675,10 @@ export function App() {
             screenName={
               {
                 home: 'Início',
+                list: 'Estante',
+                library: 'Biblioteca',
                 stats: 'Métricas',
-                add: 'Catalogar',
-                list: 'Catálogo',
-                community: 'Rede',
+                add: 'Adicionar',
                 profile: 'Perfil',
               }[activeTab] || 'esta tela'
             }
@@ -2701,15 +2707,28 @@ export function App() {
                   onSelectItem={handleSelectOrAddFromRecommendation}
                   onAddToWishlist={handleCopyWorkToWishlist}
                   onCatalogFranchiseEntry={handleAddItem}
-                  onNavigateList={() => setActiveTab('list')}
+                  onNavigateList={handleNavigateList}
                   onNavigateAdd={handleNavigateAdd}
                   onOpenGeminiSettings={() => setGeminiModalOpen(true)}
-                  onOpenThemeStudio={() => setThemeModalOpen(true)}
+                />
+              )}
+              {activeTab === 'library' && (
+                <MyLibraryScreen
+                  embedded
+                  items={items}
+                  onAddItem={handleAddItem}
+                  onUpdateItem={handleUpdateItem}
+                  onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
+                  onOpenBackupModal={() => setBackupModalOpen(true)}
                 />
               )}
               {activeTab === 'stats' && (
                 <StatsScreen
                   items={items}
+                  profile={profile}
+                  onUpdateProfile={(updates) =>
+                    handleUpdateProfileWithSync(updates, 'Meta anual atualizada')
+                  }
                   activeDomain={activeDomain}
                   onSelectDomain={handleSelectDomain}
                   themeMode={mode}
@@ -2734,8 +2753,7 @@ export function App() {
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectExisting={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
-                  onOpenGeminiSettings={() => setGeminiModalOpen(true)}
-                  onOpenImportCatalog={() => setImportCatalogOpen(true)}
+                  onBack={() => handleChangeTabWithHistory('list')}
                   requestedSearchQuery={requestedAddQuery}
                   onConsumeRequestedSearchQuery={() => setRequestedAddQuery('')}
                   isCloudAuthenticated={Boolean(cloudSyncState.authenticated)}
@@ -2772,6 +2790,8 @@ export function App() {
                   onConsumeRequestedCollection={() => setRequestedCollectionId(null)}
                   requestedCreatorQuery={requestedCreatorQuery}
                   onConsumeRequestedCreatorQuery={() => setRequestedCreatorQuery('')}
+                  requestedListFilter={requestedListFilter}
+                  onConsumeRequestedListFilter={() => setRequestedListFilter(null)}
                   tmdbKey={aiConfig.tmdbKey}
                   onAddItem={handleAddItem}
                 />
@@ -2793,7 +2813,6 @@ export function App() {
                   onSaveBackupNow={handleSaveBackupCopyNow}
                   onDismissBackupReminder={() => setBackupReminderDismissed(true)}
                   onOpenGeminiSettings={() => setGeminiModalOpen(true)}
-                  onOpenThemeStudio={() => setThemeModalOpen(true)}
                   onOpenImportCatalog={() => setImportCatalogOpen(true)}
                   onOpenShortcuts={() => setShortcutsOpen(true)}
                   onSaveGeminiKey={(key) => {
@@ -2837,7 +2856,7 @@ export function App() {
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
-                  onOpenDedicatedLibrary={() => setMyLibraryOpen(true)}
+                  onOpenDedicatedLibrary={() => handleChangeTabWithHistory('library')}
                   onOpenJournalComposer={handleOpenJournalComposer}
                   onDeletePost={deletePost}
                   onAddPostComment={addPostComment}
@@ -2888,10 +2907,10 @@ export function App() {
         Tela ativa: {
           {
             home: 'Início',
+            list: 'Estante',
+            library: 'Biblioteca',
             stats: 'Métricas',
-            add: 'Catalogar',
-            list: 'Catálogo',
-            community: 'Rede',
+            add: 'Adicionar',
             profile: 'Perfil',
           }[activeTab] || activeTab
         }
@@ -2915,18 +2934,12 @@ export function App() {
             onSelectDomain={handleSelectDomain}
             cloudSyncState={cloudSyncState}
             onOpenCloudModal={() => setCloudModalOpen(true)}
-            onOpenBackupModal={() => setBackupModalOpen(true)}
-            onOpenDiagnostics={handleOpenDiagnostics}
-            onCheckPwaUpdate={handleCheckPwaUpdate}
-            onOpenThemeStudio={() => setThemeModalOpen(true)}
             onOpenCommandPalette={
               featureFlags.commandPalette ? () => setPaletteOpen(true) : null
             }
-            onOpenMyLibrary={() => setMyLibraryOpen(true)}
             showCommandPaletteButton={Boolean(featureFlags.commandPalette)}
-            canGoBack={Boolean(selectedItemId || myLibraryOpen || activeTab !== 'home')}
+            canGoBack={Boolean(selectedItemId || activeTab === 'add' || activeTab !== 'home')}
             onNavigateBack={handleNavigateBack}
-            pwaCheckState={pwaCheckState}
             headerAlerts={shellAlertsElement}
           >
             {mainContentElement}
@@ -2946,18 +2959,6 @@ export function App() {
           />
         </div>
       )}
-
-      <Suspense fallback={<SkeletonScreen variant="list" />}>
-        {myLibraryOpen && (
-          <MyLibraryScreen
-            items={items}
-            onAddItem={handleAddItem}
-            onUpdateItem={handleUpdateItem}
-            onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
-            onClose={() => setMyLibraryOpen(false)}
-          />
-        )}
-      </Suspense>
 
       <Suspense fallback={null}>
           {Boolean(selectedItem) && (
@@ -3058,31 +3059,6 @@ export function App() {
             />
           )}
 
-          {themeModalOpen && (
-            <ThemeModal
-              isOpen={themeModalOpen}
-              onClose={() => setThemeModalOpen(false)}
-              mode={mode}
-              bgTintColor={bgTintColor}
-              font={font}
-              texture={texture}
-              density={density}
-              motion={motion}
-              bgColor={bgColor}
-              accentColor={accentColor}
-              hasCustomBg={hasCustomBg}
-              onSelectMode={setMode}
-              onChangeBgTintColor={setBgTintColor}
-              onSelectFont={setFont}
-              onSelectTexture={setTexture}
-              onSelectDensity={setDensity}
-              onSelectMotion={setMotion}
-              onChangeBgColor={setCustomBgColor}
-              onChangeAccentColor={setCustomAccentColor}
-              onResetTheme={resetCustomColors}
-            />
-          )}
-
           {paletteOpen && featureFlags.commandPalette && (
             <CommandPalette
               isOpen={paletteOpen}
@@ -3097,8 +3073,7 @@ export function App() {
                 setRequestedCollectionId(colId);
                 handleChangeTabWithHistory('list');
               }}
-              onOpenThemeStudio={() => setThemeModalOpen(true)}
-              onOpenRoulette={() => setGlobalRouletteOpen(true)}
+              onOpenThemeStudio={handleOpenAppearanceSettings}
               onExportBackup={handleSaveBackupCopyNow}
               onToggleFocusTheme={() => {
                 setMode(mode === 'dark' ? 'sepia' : 'dark');
@@ -3109,20 +3084,6 @@ export function App() {
               onCheckPwaUpdate={handleCheckPwaUpdate}
               onOpenDiagnostics={handleOpenDiagnostics}
               onCycleTheme={handleCycleTheme}
-            />
-          )}
-
-          {globalRouletteOpen && (
-            <OfflineBookPickerModal
-              isOpen={globalRouletteOpen}
-              onClose={() => setGlobalRouletteOpen(false)}
-              items={items}
-              domain={activeDomain}
-              readerDna={profile?.readerDna || null}
-              onStartReading={handleStartPickedWork}
-              onSelectItem={(item) => {
-                if (item?.id) setSelectedItemId(item.id);
-              }}
             />
           )}
 

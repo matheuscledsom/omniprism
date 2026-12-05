@@ -201,22 +201,26 @@ describe('OMNIPRISM v2.4.0 — Fase 5.2: Perfil, Novidades da Versao e Configura
     assert.equal(/sendBeacon/.test(diagPanelSrc), false);
     assert.match(diagPanelSrc, /100% local no dispositivo/);
     assert.match(diagPanelSrc, /copy-error-log-button/);
-    assert.match(diagPanelSrc, /<ApiStatusPanel/);
+    // ApiStatusPanel vive uma única vez em Configurações → APIs (sem duplicar no Diagnóstico)
+    assert.equal(/<ApiStatusPanel/.test(diagPanelSrc), false);
+    const settingsDrawerSrc = readSrc('src/components/ProfileSettingsDrawer.jsx');
+    assert.match(settingsDrawerSrc, /<ApiStatusPanel/);
   });
 
-  it('expoe identidade editavel, 4 mundos, Top 4, Backup, Novidades e Configuracoes > Diagnostico no Perfil', () => {
+  it('expoe identidade editavel, Top 4, Conquistas, Biblioteca em linha unica, Backup, Novidades e Configuracoes > Avancado (Diagnostico) no Perfil', () => {
     const profileSrc = readSrc('src/screens/ProfileScreen.jsx');
     assert.match(profileSrc, /ProfileEditModal/);
-    assert.match(profileSrc, /Resumo dos 4 Mundos/);
+    assert.match(profileSrc, /data-testid="profile-library-summary-row"/);
+    assert.match(profileSrc, /data-testid="profile-achievements-section"/);
     assert.match(profileSrc, /resolveTop4Favorites/);
-    assert.match(profileSrc, /profile-backup-center-btn/);
-    assert.match(profileSrc, /profile-release-notes-btn/);
-    assert.match(profileSrc, /profile-diagnostics-btn/);
+    assert.match(profileSrc, /data-testid="profile-settings-gear-btn"/);
     assert.match(profileSrc, /ReleaseHistoryModal/);
 
     const drawerSrc = readSrc('src/components/ProfileSettingsDrawer.jsx');
-    assert.match(drawerSrc, /id:\s*'diagnostics'/);
-    assert.match(drawerSrc, /label:\s*'Diagnóstico'/);
+    assert.match(drawerSrc, /settings-backup-restore-btn/);
+    assert.match(drawerSrc, /settings-release-notes-btn/);
+    assert.match(drawerSrc, /settings-diagnostics-toggle/);
+    assert.match(drawerSrc, /SETTINGS_GROUPS/);
     assert.match(drawerSrc, /<DiagnosticsPanel/);
   });
 });

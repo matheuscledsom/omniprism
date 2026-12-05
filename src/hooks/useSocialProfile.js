@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { buildPublicProfileLink, domainConfig } from '../config/domainConfig';
+import { normalizeAnnualGoalValue } from '../lib/annualGoals';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog';
 import { normalizeViewerFocusList } from '../lib/migrations';
 import { loadEmergencyMirror } from '../services/backupEngine';
@@ -81,9 +82,9 @@ function normalizeProfileObject(rawProfile, fallback) {
         : parsed.bio ?? base.bio,
     viewerFocus,
     readerFocus: viewerFocus[0] || base.readerFocus,
-    annualGoal: Math.max(
-      1,
-      Number(parsed.annualGoal ?? parsed.annual_goal) || base.annualGoal
+    annualGoal: normalizeAnnualGoalValue(
+      parsed.annualGoal ?? parsed.annual_goal,
+      base.annualGoal
     ),
     preferredCriteria,
     preferredCriterion: preferredCriteria.join(', '),
@@ -224,7 +225,7 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
         next.linkUrl = publicLink.url;
       }
       if (updates.annualGoal !== undefined) {
-        next.annualGoal = Math.max(1, Number(updates.annualGoal) || 12);
+        next.annualGoal = normalizeAnnualGoalValue(updates.annualGoal, 12);
       }
       if (
         updates.preferredCriteria !== undefined ||

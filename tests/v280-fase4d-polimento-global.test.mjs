@@ -90,7 +90,9 @@ describe('OMNIPRISM v2.8.0 — Fase 4D: Polimento Global, Acessibilidade, Limpez
     assert.match(profileSrc, /NativeSkeleton/);
     assert.match(profileSrc, /hapticTap/);
     assert.match(profileSrc, /data-testid="collector-identity-hero"/);
-    assert.match(profileSrc, /data-testid="profile-system-drawer"/);
+    assert.match(profileSrc, /data-testid="profile-settings-gear-btn"/);
+    const drawerSrc = readText('src/components/ProfileSettingsDrawer.jsx');
+    assert.match(drawerSrc, /data-testid="central-settings-drawer"/);
   });
 
   it('4. remove CSS comprovadamente morto de src/index.css e aplica preferencias de aparencia globalmente', () => {
