@@ -48,6 +48,22 @@ export const HIGHLIGHT_STYLE_OPTIONS = Object.freeze([
   Object.freeze({ id: 'cobalt', label: 'Cobalto' }),
 ]);
 
+export const READER_GESTURE_MODES = Object.freeze([
+  Object.freeze({ id: 'tap-swipe', label: 'Toque + Swipe' }),
+  Object.freeze({ id: 'swipe-only', label: 'Somente Swipe' }),
+]);
+
+export const READER_PAGE_ANIMATIONS = Object.freeze([
+  Object.freeze({ id: 'slide', label: 'Deslizar' }),
+  Object.freeze({ id: 'fade', label: 'Esmaecer' }),
+  Object.freeze({ id: 'none', label: 'Nenhuma' }),
+]);
+
+export const READER_TEXT_ALIGNS = Object.freeze([
+  Object.freeze({ id: 'left', label: 'À esquerda' }),
+  Object.freeze({ id: 'justify', label: 'Justificado' }),
+]);
+
 export const DEFAULT_READER_PREFS = Object.freeze({
   theme: 'sepia',
   warmth: 0, // 0..60
@@ -56,7 +72,12 @@ export const DEFAULT_READER_PREFS = Object.freeze({
   lineHeight: 1.5,
   marginPreset: 'medium',
   fontFamily: 'serif',
+  textAlign: 'left', // 'left' | 'justify'
+  hyphenation: true, // true | false
   readingMode: 'swipe', // 'swipe' | 'scroll'
+  gestureMode: 'tap-swipe', // 'tap-swipe' | 'swipe-only'
+  pageAnimation: 'slide', // 'slide' | 'fade' | 'none'
+  keepScreenAwake: true, // Wake Lock API quando suportado
   mangaDirection: 'rtl', // 'rtl' | 'ltr'
   epubEngine: EPUB_ENGINE_OMNIPRISM, // 'omniprism' | 'foliate'
 });
@@ -248,7 +269,19 @@ export function normalizeReaderPreferences(raw = {}) {
     ? raw.fontFamily
     : DEFAULT_READER_PREFS.fontFamily;
 
+  const textAlign = raw?.textAlign === 'justify' ? 'justify' : 'left';
+  const hyphenation =
+    raw?.hyphenation === undefined ? DEFAULT_READER_PREFS.hyphenation : Boolean(raw.hyphenation);
   const readingMode = raw?.readingMode === 'scroll' ? 'scroll' : 'swipe';
+  const gestureMode =
+    raw?.gestureMode === 'swipe-only' ? 'swipe-only' : DEFAULT_READER_PREFS.gestureMode;
+  const pageAnimation = READER_PAGE_ANIMATIONS.some((a) => a.id === raw?.pageAnimation)
+    ? raw.pageAnimation
+    : DEFAULT_READER_PREFS.pageAnimation;
+  const keepScreenAwake =
+    raw?.keepScreenAwake === undefined
+      ? DEFAULT_READER_PREFS.keepScreenAwake
+      : Boolean(raw.keepScreenAwake);
   const mangaDirection = raw?.mangaDirection === 'ltr' ? 'ltr' : 'rtl';
   const epubEngine = normalizeEpubEngineId(raw?.epubEngine, DEFAULT_READER_PREFS.epubEngine);
 
@@ -260,7 +293,12 @@ export function normalizeReaderPreferences(raw = {}) {
     lineHeight,
     marginPreset,
     fontFamily,
+    textAlign,
+    hyphenation,
     readingMode,
+    gestureMode,
+    pageAnimation,
+    keepScreenAwake,
     mangaDirection,
     epubEngine,
   };
