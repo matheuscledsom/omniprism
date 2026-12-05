@@ -4,7 +4,9 @@ import {
   BookOpen,
   Calendar,
   Clock,
-  Sparkles,
+  Layers,
+  Share2,
+  Target,
   TrendingUp,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -14,14 +16,27 @@ import { VectorIcon } from '../components/VectorIcon';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
 import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
 import { NativeSegmentedControl } from '../components/native/NativeSegmentedControl';
+import { NativeStepper } from '../components/native/NativeStepper';
 import { getDomainMeta, normalizeDomainId } from '../config/domainConfig';
+import {
+  ANNUAL_GOAL_MAX,
+  ANNUAL_GOAL_MIN,
+  computeAnnualGoalsProgress,
+  updateDomainAnnualGoal,
+} from '../lib/annualGoals';
 import { hapticTap } from '../lib/haptics';
-import { loadReaderPreferences } from '../lib/readerThemeTokens';
+import { loadReaderPreferences, subscribeReaderPreferences } from '../lib/readerThemeTokens';
 import { computeReadingMetricsDashboard } from '../lib/readingTime';
 import {
   computeDomainStatsMetrics,
   computeGlobalOmniMetrics,
 } from '../utils/profileMetrics';
+
+const PERIOD_OPTIONS = Object.freeze([
+  { value: 'all', label: 'Tudo' },
+  { value: 'year', label: 'Este ano' },
+  { value: '30d', label: '30 dias' },
+]);
 
 const DOMAIN_STATS_COPY = {
   cinema: {
@@ -32,7 +47,6 @@ const DOMAIN_STATS_COPY = {
       'Catalogue seu primeiro filme, série ou anime para acompanhar horas, episódios e décadas.',
     distributionAria: 'Distribuição por formato e década',
     rankingAria: 'Top 5 diretores, estúdios e gêneros',
-    wrappedDescription: 'Exportar resumo visual do seu catálogo em alta definição',
   },
   reading: {
     subtitle: 'Páginas lidas, capítulos, formatos de leitura e autores mais lidos',
@@ -41,7 +55,6 @@ const DOMAIN_STATS_COPY = {
       'Catalogue seu primeiro livro, mangá, paper ou obra técnica para acompanhar seu ritmo.',
     distributionAria: 'Distribuição por tipo de leitura e formato',
     rankingAria: 'Top 5 autores e gêneros de leitura',
-    wrappedDescription: 'Exportar resumo visual das suas leituras em alta definição',
   },
   games: {
     subtitle: 'Horas jogadas, zerados/100%, plataformas, edições e notas na escala 0–11',
@@ -50,7 +63,6 @@ const DOMAIN_STATS_COPY = {
       'Catalogue seu primeiro jogo, remake ou expansão para acompanhar plataformas e campanhas.',
     distributionAria: 'Distribuição por plataforma e tipo de edição',
     rankingAria: 'Top 5 franquias e gêneros de games',
-    wrappedDescription: 'Exportar resumo visual da sua jornada gamer em alta definição',
   },
   music: {
     subtitle: 'Álbuns, faixas, escutas acumuladas, subgêneros e artistas mais ouvidos',
@@ -59,7 +71,6 @@ const DOMAIN_STATS_COPY = {
       'Catalogue seu primeiro álbum, faixa individual ou show ao vivo para ver sua discografia.',
     distributionAria: 'Distribuição por subgênero e formato musical',
     rankingAria: 'Top 5 artistas, bandas e subgêneros',
-    wrappedDescription: 'Exportar resumo visual das suas audições em alta definição',
   },
   global: {
     subtitle: 'Panorama consolidado dos 4 portais do OmniPrism (Cinema, Leitura, Games e Música)',
@@ -68,12 +79,39 @@ const DOMAIN_STATS_COPY = {
       'Catalogue obras em qualquer um dos 4 portais para visualizar sua visão global.',
     distributionAria: 'Distribuição global pelos 4 portais e status',
     rankingAria: 'Top 5 criadores e gêneros globais',
-    wrappedDescription: 'Exportar resumo visual global do OmniPrism em alta definição',
   },
 };
 
+function filterItemsByPeriod(items = [], period = 'all') {
+  if (period === 'all') return items;
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const cutoff30d = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    if (!item || item.inBacklog === false) return false;
+    const rawDate =
+      item.completedDate ||
+      item.firstCompletedAt ||
+      item.completedAt ||
+      item.updatedAt ||
+      item.createdAt;
+    if (!rawDate) return false;
+    const ts = Date.parse(rawDate);
+    if (!Number.isFinite(ts)) return false;
+    if (period === 'year') {
+      return new Date(ts).getFullYear() === currentYear;
+    }
+    if (period === '30d') {
+      return ts >= cutoff30d;
+    }
+    return true;
+  });
+}
+
 export function StatsScreen({
   items = [],
+  profile = null,
+  onUpdateProfile = null,
   activeDomain = 'cinema',
   onSelectDomain,
   themeMode = 'dark',
@@ -85,22 +123,33 @@ export function StatsScreen({
   const cleanDomain = normalizeDomainId(activeDomain);
   const domainMeta = useMemo(() => getDomainMeta(cleanDomain), [cleanDomain]);
   const [viewScope, setViewScope] = useState('domain');
+  const [periodFilter, setPeriodFilter] = useState('all');
   const [rankingMode, setRankingMode] = useState('primary');
   const [breakdownTab, setBreakdownTab] = useState('primary');
+  // Todas as 5 seções recolhidas por padrão (Leitura, Metas, Distribuição, Top 5, Mapa de Sessões)
+  const [openSections, setOpenSections] = useState({});
   const [libraryBooks, setLibraryBooks] = useState([]);
   const [bookReadingSessions, setBookReadingSessions] = useState([]);
   const [readerPrefs, setReaderPrefs] = useState(() => loadReaderPreferences());
+
+  useEffect(() => subscribeReaderPreferences(setReaderPrefs), []);
 
   useEffect(() => {
     setRankingMode('primary');
     setBreakdownTab('primary');
   }, [cleanDomain, viewScope]);
 
-  // Carrega sessões reais de leitura do IndexedDB (`reading_sessions` da Biblioteca — sem misturar com check-ins de Cinema)
+  const toggleSection = (sectionId) => {
+    hapticTap();
+    setOpenSections((prev) => ({
+      ...prev,
+      [sectionId]: !prev[sectionId],
+    }));
+  };
+
+  // Carrega sessões reais de leitura do IndexedDB (`reading_sessions` da Biblioteca)
   useEffect(() => {
-    if (cleanDomain !== 'reading' || viewScope !== 'domain') return undefined;
     let cancelled = false;
-    setReaderPrefs(loadReaderPreferences());
     import('../services/bookStorage.js')
       .then(async (mod) => {
         const [loadedBooks, loadedSessions] = await Promise.all([
@@ -118,15 +167,26 @@ export function StatsScreen({
     };
   }, [cleanDomain, viewScope]);
 
-  const readingTimeDashboard = useMemo(() => {
-    if (cleanDomain !== 'reading' || viewScope !== 'domain') return null;
-    return computeReadingMetricsDashboard({
-      books: libraryBooks,
-      works: items,
-      sessions: bookReadingSessions,
-      prefs: readerPrefs,
-    });
-  }, [cleanDomain, viewScope, libraryBooks, items, bookReadingSessions, readerPrefs]);
+  const scopedItems = useMemo(
+    () => filterItemsByPeriod(items, periodFilter),
+    [items, periodFilter]
+  );
+
+  const readingTimeDashboard = useMemo(
+    () =>
+      computeReadingMetricsDashboard({
+        books: libraryBooks,
+        works: items,
+        sessions: bookReadingSessions,
+        prefs: readerPrefs,
+      }),
+    [libraryBooks, items, bookReadingSessions, readerPrefs]
+  );
+
+  const goalsProgress = useMemo(
+    () => computeAnnualGoalsProgress(items, profile?.annualGoal),
+    [items, profile?.annualGoal]
+  );
 
   const effectiveScopeKey = viewScope === 'global' ? 'global' : cleanDomain;
   const copy = DOMAIN_STATS_COPY[effectiveScopeKey] || DOMAIN_STATS_COPY.cinema;
@@ -134,9 +194,9 @@ export function StatsScreen({
   const analytics = useMemo(
     () =>
       viewScope === 'global'
-        ? computeGlobalOmniMetrics(items)
-        : computeDomainStatsMetrics(items, cleanDomain),
-    [items, viewScope, cleanDomain]
+        ? computeGlobalOmniMetrics(scopedItems)
+        : computeDomainStatsMetrics(scopedItems, cleanDomain),
+    [scopedItems, viewScope, cleanDomain]
   );
 
   const activeDistributionRows =
@@ -165,15 +225,26 @@ export function StatsScreen({
       ? analytics.ranking.primaryTabLabel
       : analytics.ranking.secondaryTabLabel;
 
-  const handleOpenWrappedScoped = () => {
+  const handleOpenShare = () => {
     hapticTap();
     onOpenWrapped?.(viewScope === 'global' ? 'global' : 'domain');
   };
 
+  const handleGoalChange = (domainId, nextTarget) => {
+    if (typeof onUpdateProfile !== 'function') return;
+    const nextAnnualGoal = updateDomainAnnualGoal(
+      profile?.annualGoal,
+      domainId,
+      nextTarget
+    );
+    onUpdateProfile({ annualGoal: nextAnnualGoal });
+  };
+
   return (
-    <div className="space-y-3 pb-20">
+    <div className="space-y-3.5 pb-20">
+      {/* Cabeçalho enxuto com UMA ação visível: Compartilhar (abre WrappedModal; Share Studio na Fase 5) */}
       <header className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <div>
+        <div className="min-w-0 flex-1">
           <h1
             className="text-xl font-bold text-ink sm:text-2xl"
             style={{ letterSpacing: '-0.02em', lineHeight: 1.15 }}
@@ -182,25 +253,23 @@ export function StatsScreen({
           </h1>
           <p className="mt-0.5 text-xs text-subtle">{copy.subtitle}</p>
         </div>
-        <div className="flex items-center gap-2">
-          {onOpenWrapped && (
-            <button
-              type="button"
-              onClick={handleOpenWrappedScoped}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-accent bg-accent/15 px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-              <span>Omni Wrapped (PNG)</span>
-            </button>
-          )}
-          <div className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card text-accent">
-            <BarChart2 className="h-4 w-4" strokeWidth={1.5} />
-          </div>
-        </div>
+
+        {onOpenWrapped && (
+          <button
+            type="button"
+            data-testid="stats-share-btn"
+            onClick={handleOpenShare}
+            aria-label="Compartilhar resumo de métricas (Omni Wrapped)"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Compartilhar</span>
+          </button>
+        )}
       </header>
 
-      {/* Faixa única compacta e rolável de mundos (Todos · Cinema · Livros · Games · Música) */}
-      <div className="space-y-1.5">
+      {/* Seletor de mundo (1 faixa compacta rolável) + Período */}
+      <div className="space-y-2">
         <DomainSwitcherBar
           compact
           includeAll
@@ -218,12 +287,26 @@ export function StatsScreen({
           themeMode={themeMode}
         />
 
-        {analytics.openProgressCount > 0 && (
-          <p className="text-xs font-medium tabular-nums text-muted">
-            {analytics.openProgressCount}{' '}
-            {analytics.openProgressCount === 1 ? 'obra em' : 'obras em'} Progresso aberto
-          </p>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="w-full max-w-xs" data-testid="stats-period-selector">
+            <NativeSegmentedControl
+              ariaLabel="Período das métricas"
+              value={periodFilter}
+              onChange={(val) => {
+                hapticTap();
+                setPeriodFilter(val);
+              }}
+              options={PERIOD_OPTIONS}
+            />
+          </div>
+
+          {analytics.openProgressCount > 0 && (
+            <p className="text-xs font-medium tabular-nums text-muted">
+              {analytics.openProgressCount}{' '}
+              {analytics.openProgressCount === 1 ? 'obra em' : 'obras em'} Progresso aberto
+            </p>
+          )}
+        </div>
       </div>
 
       {analytics.totalCount === 0 && (
@@ -236,7 +319,7 @@ export function StatsScreen({
         </div>
       )}
 
-      {/* LINHA 1: 4 KPIs Horizontais Compactos ("Zero-Scroll") */}
+      {/* 4 KPIs principais horizontais */}
       <section
         aria-label={`Indicadores principais de ${
           viewScope === 'global' ? 'Visão Global OmniPrism' : domainMeta.label
@@ -263,296 +346,381 @@ export function StatsScreen({
         ))}
       </section>
 
-      {/* LINHA 2: Grid 2 Colunas no Desktop / Empilhado Compacto no Mobile */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* Coluna A: Distribuição Dinâmica por Domínio */}
-        <section
-          aria-label={copy.distributionAria}
-          className="rounded-[16px] border border-line bg-card p-4 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                {activeDistributionTitle}
-              </h2>
-              {effectiveScopeKey === 'cinema' && (
-                <span className="sr-only">
-                  Distribuição por Formato (Horas &amp; Títulos) · Linha do Tempo por Década
-                </span>
-              )}
-            </div>
-
-            <div className="inline-flex rounded-[10px] border border-line bg-app p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  setBreakdownTab('primary');
-                }}
-                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  breakdownTab === 'primary'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {analytics.distribution.primaryTabLabel}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  hapticTap();
-                  setBreakdownTab('secondary');
-                }}
-                className={`min-h-[44px] rounded-[8px] px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  breakdownTab === 'secondary'
-                    ? 'bg-accent text-accent-ink'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {analytics.distribution.secondaryTabLabel}
-              </button>
-            </div>
-          </div>
-
-          {activeDistributionRows.length === 0 ? (
-            <p className="py-4 text-center text-xs text-subtle">
-              {activeDistributionEmpty}
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {activeDistributionRows.map((row) => (
-                <div
-                  key={row.key}
-                  className="rounded-[10px] border border-line bg-app px-3 py-2 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
-                      <VectorIcon
-                        name={row.icon || 'Layers'}
-                        className="h-3.5 w-3.5 shrink-0 text-accent"
-                      />
-                      <span className="truncate">{row.label}</span>
-                    </span>
-                    <span className="shrink-0 text-muted">
-                      <strong className="text-accent">{row.primaryMetric}</strong> ·{' '}
-                      <span className="text-ink">{row.secondaryMetric}</span>
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full rounded-full bg-accent transition-all duration-300"
-                      style={{ width: `${row.barPct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Coluna B: Top 5 Dinâmico (Diretores / Estúdios / Autores / Franquias / Artistas & Gêneros) */}
-        <section
-          aria-label={copy.rankingAria}
-          className="rounded-[16px] border border-line bg-card p-4 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Award className="h-4 w-4 text-accent" strokeWidth={1.5} />
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
-                Top 5 · {activeRankingHeading}
-              </h2>
-            </div>
-
-            <div className="w-full sm:w-auto sm:min-w-[220px]">
-              <NativeSegmentedControl
-                ariaLabel="Alternar ranking Top 5"
-                value={rankingMode}
-                onChange={setRankingMode}
-                options={[
-                  { value: 'primary', label: analytics.ranking.primaryTabLabel },
-                  { value: 'secondary', label: analytics.ranking.secondaryTabLabel },
-                ]}
-              />
-            </div>
-          </div>
-
-          {activeRankingRows.length === 0 ? (
-            <p className="py-6 text-center text-xs text-subtle">
-              Sem dados suficientes ainda.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {activeRankingRows.map((entry, index) => (
-                <div key={entry.label} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-ink">
-                      <span className="w-5 shrink-0 text-[11px] font-semibold text-accent">
-                        #{index + 1}
-                      </span>
-                      <span className="truncate">{entry.label}</span>
-                    </span>
-                    <span className="shrink-0 text-muted">
-                      <strong className="font-semibold text-accent">
-                        {entry.metricText}
-                      </strong>{' '}
-                      ·{' '}
-                      <strong className="font-semibold text-ink">
-                        {entry.count}
-                      </strong>{' '}
-                      {entry.countLabel}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full rounded-full bg-accent transition-all duration-300"
-                      style={{ width: `${entry.pct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* MÉTRICAS → LEITURA: Tempo de leitura real (IndexedDB reading_sessions, em NativeGroupedList) */}
-      {readingTimeDashboard && (
-        <div
-          data-testid="metrics-reading-time-section"
-          className="space-y-3"
-        >
-          <NativeGroupedList
-            header="Leitura · Tempo ativo"
-            footer={
-              readingTimeDashboard.hasEstimatedLegacy
-                ? 'Inclui histórico antigo sem tempo ativo (limitado a 30 min por sessão, marcado como estimado).'
-                : undefined
-            }
-          >
+      {/* 5 SEÇÕES RECOLHIDAS POR PADRÃO EM NativeGroupedList: Leitura · Metas · Distribuição · Top 5 · Mapa de Sessões */}
+      <div data-testid="stats-collapsible-sections" className="space-y-3">
+        <NativeGroupedList header="Análises detalhadas">
+          {/* 1. LEITURA */}
+          <div data-testid="stats-section-reading">
             <NativeRow
-              icon={Clock}
-              title="Horas totais"
-              accessory={
-                <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
-                  <span>{readingTimeDashboard.totalLabel}</span>
-                  {readingTimeDashboard.hasEstimatedLegacy && (
-                    <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                      estimado
-                    </span>
-                  )}
-                </span>
-              }
+              icon={BookOpen}
+              title="Leitura"
+              detail={`${readingTimeDashboard.totalLabel} · mês ${readingTimeDashboard.monthLabel}`}
+              accessory={openSections.reading ? 'Ocultar' : 'Abrir'}
+              chevron
+              onClick={() => toggleSection('reading')}
             />
+            {openSections.reading && (
+              <div
+                data-testid="metrics-reading-time-section"
+                className="space-y-3 border-t border-line bg-app/50 p-3.5"
+              >
+                <NativeGroupedList
+                  header="Tempo ativo de leitura"
+                  footer={
+                    readingTimeDashboard.hasEstimatedLegacy
+                      ? 'Inclui histórico antigo sem tempo ativo (limitado a 30 min por sessão, marcado como estimado).'
+                      : undefined
+                  }
+                >
+                  <NativeRow
+                    icon={Clock}
+                    title="Horas totais"
+                    accessory={
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
+                        <span>{readingTimeDashboard.totalLabel}</span>
+                        {readingTimeDashboard.hasEstimatedLegacy && (
+                          <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                            estimado
+                          </span>
+                        )}
+                      </span>
+                    }
+                  />
+                  <NativeRow
+                    icon={Calendar}
+                    iconTone="muted"
+                    title="Horas no mês"
+                    detail={`Mês local ${readingTimeDashboard.currentMonth}`}
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {readingTimeDashboard.monthLabel}
+                      </span>
+                    }
+                  />
+                  <NativeRow
+                    icon={TrendingUp}
+                    iconTone="muted"
+                    title="Ritmo por dia"
+                    detail={
+                      readingTimeDashboard.activeDaysInMonth > 0
+                        ? `${readingTimeDashboard.activeDaysInMonth} ${
+                            readingTimeDashboard.activeDaysInMonth === 1 ? 'dia ativo' : 'dias ativos'
+                          } no mês`
+                        : 'Sem dias registrados neste mês'
+                    }
+                    accessory={
+                      <span className="font-medium text-ink tabular-nums">
+                        {readingTimeDashboard.dailyPaceLabel}
+                      </span>
+                    }
+                  />
+                  <NativeRow
+                    icon={BookOpen}
+                    iconTone="muted"
+                    title="Livros lidos no mês"
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {readingTimeDashboard.booksInMonthCount}
+                      </span>
+                    }
+                  />
+                </NativeGroupedList>
+
+                {readingTimeDashboard.booksInMonth.length > 0 && (
+                  <NativeGroupedList header="Livros do mês">
+                    {readingTimeDashboard.booksInMonth.slice(0, 6).map((entry) => (
+                      <NativeRow
+                        key={`month-${entry.bookId}`}
+                        title={entry.title}
+                        detail={entry.author || undefined}
+                        accessory={
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
+                            <span>{entry.durationLabel}</span>
+                            {entry.hasEstimated && (
+                              <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                                estimado
+                              </span>
+                            )}
+                          </span>
+                        }
+                      />
+                    ))}
+                  </NativeGroupedList>
+                )}
+
+                {readingTimeDashboard.topBooksByHours.length > 0 && (
+                  <NativeGroupedList header="Livros mais lidos (em horas)">
+                    {readingTimeDashboard.topBooksByHours.slice(0, 5).map((entry, idx) => (
+                      <NativeRow
+                        key={`top-${entry.bookId}`}
+                        title={`#${idx + 1} · ${entry.title}`}
+                        detail={entry.author || undefined}
+                        accessory={
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-accent tabular-nums">
+                            <span>{entry.durationLabel}</span>
+                            {entry.hasEstimated && (
+                              <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                                estimado
+                              </span>
+                            )}
+                          </span>
+                        }
+                      />
+                    ))}
+                  </NativeGroupedList>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. METAS ANUAIS (Editor por mundo persistido em profile.annualGoal) */}
+          <div data-testid="stats-section-goals">
+            <NativeRow
+              icon={Target}
+              title="Metas"
+              detail={`${goalsProgress.year} · ${goalsProgress.totalCompleted}/${goalsProgress.totalTarget} concluídas (${goalsProgress.totalPct}%)`}
+              accessory={openSections.goals ? 'Ocultar' : 'Abrir'}
+              chevron
+              onClick={() => toggleSection('goals')}
+            />
+            {openSections.goals && (
+              <div
+                data-testid="annual-goals-editor"
+                className="space-y-3 border-t border-line bg-app/50 p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <span className="font-semibold text-ink">
+                    Metas anuais ({goalsProgress.year})
+                  </span>
+                  <span className="text-muted">
+                    {goalsProgress.totalCompleted}/{goalsProgress.totalTarget} ·{' '}
+                    <strong className="text-accent">{goalsProgress.totalPct}%</strong>
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {goalsProgress.domains.map((row) => (
+                    <div
+                      key={row.domainId}
+                      data-testid={`annual-goal-row-${row.domainId}`}
+                      className="rounded-[12px] border border-line bg-card p-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-ink">{row.label}</p>
+                          <p className="text-[11px] tabular-nums text-muted">
+                            {row.completed} de {row.target} concluídas · {row.pct}%
+                          </p>
+                        </div>
+                        <NativeStepper
+                          value={row.target}
+                          min={ANNUAL_GOAL_MIN}
+                          max={ANNUAL_GOAL_MAX}
+                          step={1}
+                          label={`Meta anual de ${row.label}`}
+                          disabled={typeof onUpdateProfile !== 'function'}
+                          onChange={(nextVal) => handleGoalChange(row.domainId, nextVal)}
+                        />
+                      </div>
+
+                      <div
+                        role="progressbar"
+                        aria-label={`Progresso da meta anual de ${row.label}`}
+                        aria-valuemin={0}
+                        aria-valuemax={Math.max(1, row.target)}
+                        aria-valuenow={Math.min(row.completed, row.target)}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-line"
+                      >
+                        <div
+                          className="h-full rounded-full bg-accent transition-all duration-300"
+                          style={{ width: `${row.pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. DISTRIBUIÇÃO */}
+          <div data-testid="stats-section-distribution">
+            <NativeRow
+              icon={Layers}
+              iconTone="muted"
+              title="Distribuição"
+              detail={analytics.distribution.primaryTitle}
+              accessory={openSections.distribution ? 'Ocultar' : 'Abrir'}
+              chevron
+              onClick={() => toggleSection('distribution')}
+            />
+            {openSections.distribution && (
+              <section
+                aria-label={copy.distributionAria}
+                className="space-y-3 border-t border-line bg-app/50 p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                      {activeDistributionTitle}
+                    </h2>
+                    {effectiveScopeKey === 'cinema' && (
+                      <span className="sr-only">
+                        Distribuição por Formato (Horas &amp; Títulos) · Linha do Tempo por Década
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="w-full sm:w-auto sm:min-w-[200px]">
+                    <NativeSegmentedControl
+                      ariaLabel="Alternar distribuição"
+                      value={breakdownTab}
+                      onChange={setBreakdownTab}
+                      options={[
+                        { value: 'primary', label: analytics.distribution.primaryTabLabel },
+                        { value: 'secondary', label: analytics.distribution.secondaryTabLabel },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {activeDistributionRows.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-subtle">
+                    {activeDistributionEmpty}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {activeDistributionRows.map((row) => (
+                      <div
+                        key={row.key}
+                        className="rounded-[10px] border border-line bg-card px-3 py-2 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+                            <VectorIcon
+                              name={row.icon || 'Layers'}
+                              className="h-3.5 w-3.5 shrink-0 text-accent"
+                            />
+                            <span className="truncate">{row.label}</span>
+                          </span>
+                          <span className="shrink-0 text-muted">
+                            <strong className="text-accent">{row.primaryMetric}</strong> ·{' '}
+                            <span className="text-ink">{row.secondaryMetric}</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all duration-300"
+                            style={{ width: `${row.barPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+
+          {/* 4. TOP 5 (Diretores / Estúdios / Autores / Franquias / Artistas & Gêneros) */}
+          <div data-testid="stats-section-top5">
+            <NativeRow
+              icon={Award}
+              iconTone="muted"
+              title="Top 5"
+              detail={`${analytics.ranking.primaryTabLabel} & ${analytics.ranking.secondaryTabLabel}`}
+              accessory={openSections.top5 ? 'Ocultar' : 'Abrir'}
+              chevron
+              onClick={() => toggleSection('top5')}
+            />
+            {openSections.top5 && (
+              <section
+                aria-label={copy.rankingAria}
+                className="space-y-3 border-t border-line bg-app/50 p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Award className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                      Top 5 · {activeRankingHeading}
+                    </h2>
+                  </div>
+
+                  <div className="w-full sm:w-auto sm:min-w-[220px]">
+                    <NativeSegmentedControl
+                      ariaLabel="Alternar ranking Top 5"
+                      value={rankingMode}
+                      onChange={setRankingMode}
+                      options={[
+                        { value: 'primary', label: analytics.ranking.primaryTabLabel },
+                        { value: 'secondary', label: analytics.ranking.secondaryTabLabel },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {activeRankingRows.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-subtle">
+                    Sem dados suficientes ainda.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeRankingRows.map((entry, index) => (
+                      <div key={entry.label} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                          <span className="flex min-w-0 items-center gap-1.5 font-medium text-ink">
+                            <span className="w-5 shrink-0 text-[11px] font-semibold text-accent">
+                              #{index + 1}
+                            </span>
+                            <span className="truncate">{entry.label}</span>
+                          </span>
+                          <span className="shrink-0 text-muted">
+                            <strong className="font-semibold text-accent">
+                              {entry.metricText}
+                            </strong>{' '}
+                            ·{' '}
+                            <strong className="font-semibold text-ink">
+                              {entry.count}
+                            </strong>{' '}
+                            {entry.countLabel}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                          <div
+                            className="h-full rounded-full bg-accent transition-all duration-300"
+                            style={{ width: `${entry.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+
+          {/* 5. MAPA DE SESSÕES */}
+          <div data-testid="stats-section-heatmap">
             <NativeRow
               icon={Calendar}
               iconTone="muted"
-              title="Horas no mês"
-              detail={`Mês local ${readingTimeDashboard.currentMonth}`}
-              accessory={
-                <span className="font-semibold text-ink tabular-nums">
-                  {readingTimeDashboard.monthLabel}
-                </span>
-              }
+              title="Mapa de Sessões"
+              detail="Histórico diário de atividade"
+              accessory={openSections.heatmap ? 'Ocultar' : 'Abrir'}
+              chevron
+              onClick={() => toggleSection('heatmap')}
             />
-            <NativeRow
-              icon={TrendingUp}
-              iconTone="muted"
-              title="Ritmo por dia"
-              detail={
-                readingTimeDashboard.activeDaysInMonth > 0
-                  ? `${readingTimeDashboard.activeDaysInMonth} ${
-                      readingTimeDashboard.activeDaysInMonth === 1 ? 'dia ativo' : 'dias ativos'
-                    } no mês`
-                  : 'Sem dias registrados neste mês'
-              }
-              accessory={
-                <span className="font-medium text-ink tabular-nums">
-                  {readingTimeDashboard.dailyPaceLabel}
-                </span>
-              }
-            />
-            <NativeRow
-              icon={BookOpen}
-              iconTone="muted"
-              title="Livros lidos no mês"
-              accessory={
-                <span className="font-semibold text-ink tabular-nums">
-                  {readingTimeDashboard.booksInMonthCount}
-                </span>
-              }
-            />
-          </NativeGroupedList>
-
-          {readingTimeDashboard.booksInMonth.length > 0 && (
-            <NativeGroupedList header="Livros do mês">
-              {readingTimeDashboard.booksInMonth.slice(0, 6).map((entry) => (
-                <NativeRow
-                  key={`month-${entry.bookId}`}
-                  title={entry.title}
-                  detail={entry.author || undefined}
-                  accessory={
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
-                      <span>{entry.durationLabel}</span>
-                      {entry.hasEstimated && (
-                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                          estimado
-                        </span>
-                      )}
-                    </span>
-                  }
+            {openSections.heatmap && (
+              <div className="border-t border-line bg-app/50 p-3.5">
+                <ReadingHeatmapWidget
+                  readingSessions={readingSessions}
+                  streakHistory={streakHistory}
+                  dailyLogs={dailyLogs}
                 />
-              ))}
-            </NativeGroupedList>
-          )}
-
-          {readingTimeDashboard.topBooksByHours.length > 0 && (
-            <NativeGroupedList header="Livros mais lidos (em horas)">
-              {readingTimeDashboard.topBooksByHours.slice(0, 5).map((entry, idx) => (
-                <NativeRow
-                  key={`top-${entry.bookId}`}
-                  title={`#${idx + 1} · ${entry.title}`}
-                  detail={entry.author || undefined}
-                  accessory={
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-accent tabular-nums">
-                      <span>{entry.durationLabel}</span>
-                      {entry.hasEstimated && (
-                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                          estimado
-                        </span>
-                      )}
-                    </span>
-                  }
-                />
-              ))}
-            </NativeGroupedList>
-          )}
-        </div>
-      )}
-
-      {/* LINHA 3: Mapa de Sessões Horizontal Compacto + Omni Wrapped (PNG) */}
-      <div className="space-y-2.5">
-        <ReadingHeatmapWidget
-          readingSessions={readingSessions}
-          streakHistory={streakHistory}
-          dailyLogs={dailyLogs}
-        />
-
-        {onOpenWrapped && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] border border-line bg-card px-4 py-2.5">
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <Sparkles className="h-4 w-4 text-accent" strokeWidth={1.5} />
-              <span>{copy.wrappedDescription}</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenWrappedScoped}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-4 py-2 text-xs font-semibold text-accent-ink hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Gerar Omni Wrapped (PNG)</span>
-            </button>
+              </div>
+            )}
           </div>
-        )}
+        </NativeGroupedList>
       </div>
     </div>
   );

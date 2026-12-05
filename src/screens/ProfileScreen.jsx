@@ -35,6 +35,7 @@ import {
   ProfileEditModal,
 } from '../components/ProfileEditModal';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
 import { NativeSkeleton } from '../components/native/NativeSkeleton';
 
 const AiProvidersPanel = lazy(() =>
@@ -42,9 +43,6 @@ const AiProvidersPanel = lazy(() =>
 );
 const BadgesGallery = lazy(() =>
   import('../components/BadgesGallery').then((m) => ({ default: m.BadgesGallery }))
-);
-const MyLibrarySection = lazy(() =>
-  import('../components/MyLibrarySection').then((m) => ({ default: m.MyLibrarySection }))
 );
 const PostDetailModal = lazy(() =>
   import('../components/PostDetailModal').then((m) => ({ default: m.PostDetailModal }))
@@ -100,7 +98,7 @@ import { buildDomainPortalPalette } from '../utils/themeTokens';
 
 const PROFILE_TAB_SESSION_KEY = 'codice_profile_active_tab_v1';
 const PAGE_SIZE = 20;
-const PROFILE_TABS_IDS = ['journal', 'shelf', 'badges'];
+const PROFILE_TABS_IDS = ['journal', 'shelf'];
 
 function loadSessionActiveTab() {
   try {
@@ -193,6 +191,33 @@ export function ProfileScreen({
   const [selectedPostId, setSelectedPostId] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [recentActivityOpen, setRecentActivityOpen] = useState(false);
+  const [librarySummary, setLibrarySummary] = useState({
+    totalBooks: Number(storedReaderBooksCount) || 0,
+    avgReadPct: 0,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      import('../services/bookStorage.js'),
+      import('../lib/libraryMetrics.js'),
+    ])
+      .then(async ([storageMod, metricsMod]) => {
+        const loadedBooks = await storageMod.listBookFiles({ includeBlob: false });
+        if (cancelled) return;
+        const computed = metricsMod.computeLibraryMetrics(loadedBooks, []);
+        setLibrarySummary({
+          totalBooks: loadedBooks.length,
+          avgReadPct: computed.averageProgressPct || 0,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [storedReaderBooksCount]);
 
   useEffect(() => {
     if (!requestedSettingsTab) return;
@@ -491,9 +516,8 @@ export function ProfileScreen({
     () => [
       { id: 'journal', label: 'Notas & Avaliações' },
       { id: 'shelf', label: 'Meu Catálogo' },
-      { id: 'badges', label: calmMode ? 'Passaporte' : 'Insígnias' },
     ],
-    [calmMode]
+    []
   );
 
   const resolvedActiveTab = PROFILE_TABS_IDS.includes(activeTab)
@@ -626,6 +650,21 @@ export function ProfileScreen({
             </button>
 
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              {onOpenJournalComposer && (
+                <button
+                  type="button"
+                  data-testid="profile-quick-post-btn"
+                  onClick={() => {
+                    hapticTap();
+                    onOpenJournalComposer(null);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>Registrar Nota</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 data-testid="inline-identity-edit-btn"
@@ -633,7 +672,7 @@ export function ProfileScreen({
                   inlineEditing ? setInlineEditing(false) : handleOpenInlineEdit()
                 }
                 aria-expanded={inlineEditing}
-                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border px-3 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   inlineEditing
                     ? 'border-accent bg-accent text-accent-ink'
                     : 'border-line bg-card text-ink hover:border-muted'
@@ -654,7 +693,7 @@ export function ProfileScreen({
                 aria-label="Configurações"
                 aria-expanded={settingsOpen}
                 title="Configurações"
-                className={`relative flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] border transition-colors ${
+                className={`relative flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
                   hasAnyAiConfigured
                     ? 'border-line bg-card text-accent hover:border-muted'
                     : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
@@ -875,101 +914,22 @@ export function ProfileScreen({
             </div>
           </div>
 
-          {/* 2. PAINEL DE PROGRESSO NOS 4 MUNDOS */}
-          <section
-            aria-label="Resumo dos 4 Mundos"
-            data-testid="four-worlds-progress-panel"
-            className="space-y-3"
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Resumo dos 4 Mundos · Progresso
-              </h2>
-              <span className="text-xs tabular-nums text-subtle">
-                {profileMetrics.totalWorks} catalogadas
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {domainBreakdown.map((dom) => {
-                const portalPalette = buildDomainPortalPalette(dom.tintHex, resolvedThemeMode);
-                const isActive = normalizedActiveDomain === dom.domainId;
-                const DomIcon = getDomainIcon(dom.domainId);
-
-                return (
-                  <button
-                    key={dom.domainId}
-                    type="button"
-                    data-testid={`world-progress-card-${dom.domainId}`}
-                    onClick={() => {
-                      hapticTap();
-                      onSelectDomain?.(dom.domainId);
-                      setFavoritesDomain(dom.domainId);
-                    }}
-                    className={`flex min-h-[44px] flex-col justify-between gap-2.5 rounded-[12px] border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      isActive
-                        ? 'border-ink/40 bg-elevated'
-                        : 'border-line bg-card hover:border-muted'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                        <DomIcon
-                          className="h-4 w-4 shrink-0"
-                          strokeWidth={1.5}
-                          style={{ color: portalPalette.accent }}
-                        />
-                        <span className="truncate">{dom.tabLabel || dom.shortLabel}</span>
-                      </span>
-                      <span className="text-base font-bold tabular-nums text-ink">
-                        {dom.totalWorks}
-                      </span>
-                    </div>
-
-                    <div className="h-[3px] w-full overflow-hidden rounded-full bg-line">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${dom.totalWorks > 0 ? Math.max(4, dom.completionRatePct) : 0}%`,
-                          backgroundColor: portalPalette.accent,
-                        }}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
-                      <div>
-                        <span className="block text-[10px] text-subtle">Concluídos</span>
-                        <span className="font-semibold text-ink">{dom.completedWorks}</span>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-subtle">Média</span>
-                        <span className="font-semibold text-ink">
-                          {dom.averageRatingLabel}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-subtle">Obras da Vida</span>
-                        <span className="inline-flex items-center gap-0.5 font-semibold text-ink">
-                          {dom.lifeWorksCount > 0 && (
-                            <Award
-                              className="h-3 w-3 shrink-0"
-                              strokeWidth={1.5}
-                              style={{ color: portalPalette.accent }}
-                            />
-                          )}
-                          <span>{dom.lifeWorksCount}</span>
-                        </span>
-                      </div>
-                    </div>
-
-                    <p className="border-t border-line pt-2 text-[11px] tabular-nums text-muted">
-                      {dom.progressSummary}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          {/* 2. MINHA BIBLIOTECA — UMA ÚNICA LINHA EM NativeGroupedList */}
+          <div data-testid="profile-library-summary-row">
+            <NativeGroupedList>
+              <NativeRow
+                icon={BookOpen}
+                title="Minha Biblioteca"
+                detail={`${librarySummary.totalBooks} ${librarySummary.totalBooks === 1 ? 'livro' : 'livros'} · ${librarySummary.avgReadPct}% lidos`}
+                accessory="Abrir"
+                chevron
+                onClick={() => {
+                  hapticTap();
+                  onOpenDedicatedLibrary?.();
+                }}
+              />
+            </NativeGroupedList>
+          </div>
 
           {/* 3. VITRINE TOP 4 INTERATIVA POR DOMÍNIO (COM TROCA DIRETA SEM SUBMENUS) */}
           <section
@@ -1199,342 +1159,291 @@ export function ProfileScreen({
             )}
           </section>
 
-          {/* 4. ESTANTE DE MARCOS & CONQUISTAS DO CATÁLOGO */}
+          {/* 4. CONQUISTAS UNIFICADAS (MARCOS + INSÍGNIAS & PASSAPORTE) + BLOCOS SECUNDÁRIOS EM NativeGroupedList */}
           <section
-            aria-label="Estante de Marcos e Conquistas do Catálogo"
-            data-testid="collector-milestones-shelf"
-            className="border-t border-line pt-5 space-y-3"
+            aria-label="Conquistas"
+            data-testid="profile-achievements-section"
+            className="border-t border-line pt-4 space-y-3"
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Estante de Marcos &amp; Conquistas
-              </h2>
-              <span className="text-xs tabular-nums text-subtle">
-                {collectorMilestones.totalMilestones} marcos no catálogo
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {/* Platinas / 100% em Games */}
-              <div
-                data-testid="milestone-platinums"
-                className="flex flex-col justify-between gap-2.5 rounded-[6px] border border-line bg-card p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Trophy className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                    <span>Platinas / 100%</span>
-                  </span>
-                  <span className="text-base font-bold tabular-nums text-ink">
-                    {collectorMilestones.platinums.count}
-                  </span>
-                </div>
-                {collectorMilestones.platinums.works.length > 0 ? (
-                  <div className="divide-y divide-line border-t border-line pt-1">
-                    {collectorMilestones.platinums.works.slice(0, 3).map((game) => (
-                      <button
-                        key={game.id}
-                        type="button"
-                        onClick={() => onSelectItem?.(game)}
-                        className="flex min-h-[36px] w-full items-center justify-between gap-2 py-1 text-left text-xs text-ink hover:text-accent"
-                      >
-                        <span className="font-editorial truncate">{game.title}</span>
-                        {game.platform && (
-                          <span className="shrink-0 text-[10px] text-subtle">
-                            {game.platform}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] leading-snug text-muted">
-                    Conclua um jogo em 100% / Platina para destacar aqui.
-                  </p>
-                )}
-              </div>
-
-              {/* Sagas Concluídas */}
-              <div
-                data-testid="milestone-sagas"
-                className="flex flex-col justify-between gap-2.5 rounded-[6px] border border-line bg-card p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Layers className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                    <span>Sagas Concluídas</span>
-                  </span>
-                  <span className="text-base font-bold tabular-nums text-ink">
-                    {collectorMilestones.completedSagas.count}
-                  </span>
-                </div>
-                {collectorMilestones.completedSagas.sagas.length > 0 ? (
-                  <div className="divide-y divide-line border-t border-line pt-1">
-                    {collectorMilestones.completedSagas.sagas.slice(0, 3).map((saga) => (
-                      <button
-                        key={saga.id}
-                        type="button"
-                        onClick={() => saga.coverWork && onSelectItem?.(saga.coverWork)}
-                        className="flex min-h-[36px] w-full items-center justify-between gap-2 py-1 text-left text-xs text-ink hover:text-accent"
-                      >
-                        <span className="font-editorial truncate">{saga.name}</span>
-                        <span className="shrink-0 text-[10px] tabular-nums text-subtle">
-                          {saga.completedCount}/{saga.totalCount}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] leading-snug text-muted">
-                    Finalize todos os títulos principais de uma franquia.
-                  </p>
-                )}
-              </div>
-
-              {/* Discografias Completas */}
-              <div
-                data-testid="milestone-discographies"
-                className="flex flex-col justify-between gap-2.5 rounded-[6px] border border-line bg-card p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Disc3 className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
-                    <span>Discografias Completas</span>
-                  </span>
-                  <span className="text-base font-bold tabular-nums text-ink">
-                    {collectorMilestones.completedDiscographies.count}
-                  </span>
-                </div>
-                {collectorMilestones.completedDiscographies.artists.length > 0 ? (
-                  <div className="divide-y divide-line border-t border-line pt-1">
-                    {collectorMilestones.completedDiscographies.artists.slice(0, 3).map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => entry.coverWork && onSelectItem?.(entry.coverWork)}
-                        className="flex min-h-[36px] w-full items-center justify-between gap-2 py-1 text-left text-xs text-ink hover:text-accent"
-                      >
-                        <span className="font-editorial truncate">{entry.artist}</span>
-                        <span className="shrink-0 text-[10px] tabular-nums text-subtle">
-                          {entry.completedCount}{' '}
-                          {entry.completedCount === 1 ? 'álbum' : 'álbuns'}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] leading-snug text-muted">
-                    Complete os álbuns de estúdio de um artista ou banda.
-                  </p>
-                )}
-              </div>
-
-              {/* Obras da Vida */}
-              <div
-                data-testid="milestone-lifeworks"
-                className="flex flex-col justify-between gap-2.5 rounded-[6px] border border-line bg-card p-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <Award className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
-                    <span>Obras da Vida</span>
-                  </span>
-                  <span className="text-base font-bold tabular-nums text-ink">
-                    {collectorMilestones.lifeWorks.count}
-                  </span>
-                </div>
-                {collectorMilestones.lifeWorks.works.length > 0 ? (
-                  <div className="flex items-center gap-1.5 border-t border-line pt-2">
-                    {collectorMilestones.lifeWorks.works.slice(0, 4).map((lw) => {
-                      const lwDom = inferDomainFromWork(lw);
-                      return (
-                        <button
-                          key={lw.id}
-                          type="button"
-                          onClick={() => onSelectItem?.(lw)}
-                          title={lw.title}
-                          className="w-10 shrink-0 overflow-hidden rounded-[6px] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          <CoverArt
-                            item={lw}
-                            compact
-                            className={`${lwDom === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] object-cover`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-[11px] leading-snug text-muted">
-                    Marque “Obra da vida” nas avaliações que definem seu gosto.
-                  </p>
-                )}
-              </div>
-            </div>
-          </section>
-
-          {/* 4B. MINHA BIBLIOTECA LOCAL (EPUB / PDF / CBZ + MY CLIPPINGS) */}
-          <Suspense
-            fallback={
-              <div className="border-t border-line pt-5">
-                <NativeSkeleton variant="row" count={2} />
-              </div>
-            }
-          >
-            <MyLibrarySection
-              mode="compact"
-              items={items}
-              onAddItem={onAddItem}
-              onUpdateItem={onUpdateItem}
-              onSelectItem={onSelectItem}
-              onOpenDedicatedLibrary={onOpenDedicatedLibrary}
-            />
-          </Suspense>
-
-          {/* 5. ATIVIDADE RECENTE */}
-          {recentActivityWorks.length > 0 && (
-            <section
-              aria-label="Atividade Recente"
-              className="border-t border-line pt-5 space-y-3"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Atividade Recente
-                </h2>
-                <span className="text-xs tabular-nums text-subtle">
-                  Últimas {recentActivityWorks.length} obras
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
-                {recentActivityWorks.map(({ id, work, rating, critiqueBadge, hasNotes, hasScene }) => {
-                  const isMusicWork = inferDomainFromWork(work) === 'music';
-                  return (
-                    <button
-                      key={`recent-${id}`}
-                      type="button"
-                      onClick={() => onSelectItem?.(work)}
-                      className="group flex flex-col text-left rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      <div
-                        className={`relative ${isMusicWork ? 'aspect-square' : 'aspect-[2/3]'} w-full overflow-hidden rounded-[6px] bg-app`}
-                      >
-                        <CoverArt
-                          item={work}
-                          compact
-                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                        />
-                      </div>
-
-                      <p className="font-editorial mt-1.5 truncate text-xs font-semibold text-ink group-hover:text-accent">
-                        {work.title}
-                      </p>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-muted">
-                        {rating !== null && (
-                          <span className="inline-flex items-center gap-0.5 font-semibold text-ink">
-                            <Star
-                              className="h-3 w-3 text-accent"
-                              strokeWidth={1.5}
-                              fill="currentColor"
-                            />
-                            <span>{rating}</span>
-                          </span>
-                        )}
-                        {hasScene && (
-                          <Quote
-                            className="h-3 w-3 text-subtle"
-                            strokeWidth={1.5}
-                            aria-label="Possui cena favorita"
-                          />
-                        )}
-                        {hasNotes && (
-                          <PenLine
-                            className="h-3 w-3 text-subtle"
-                            strokeWidth={1.5}
-                            aria-label="Possui anotação pessoal"
-                          />
-                        )}
-                      </div>
-                      {critiqueBadge && (
-                        <span className="truncate text-[10px] text-subtle">
-                          {critiqueBadge.label}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 6. HISTOGRAMA DE NOTAS (0–100) */}
-          <section
-            aria-label="Histograma de Distribuição de Notas"
-            className="border-t border-line pt-5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <BarChart2 className="h-4 w-4 text-muted" strokeWidth={1.5} />
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Histograma de Notas (0–100)
-                </h2>
-              </div>
-              <span className="text-xs tabular-nums text-subtle">
-                {ratingHistogram.totalRated > 0
-                  ? `${ratingHistogram.totalRated} notas registradas`
-                  : 'Nenhuma nota registrada'}
-              </span>
-            </div>
-
-            {ratingHistogram.totalRated > 0 ? (
-              <div className="space-y-2 pt-1">
-                <div className="flex h-20 items-end gap-1 sm:gap-2">
-                  {ratingHistogram.buckets.map((b) => (
-                    <div
-                      key={`hist-${b.key}`}
-                      className="group relative flex h-full flex-1 flex-col items-center justify-end"
-                    >
-                      <span className="pointer-events-none absolute -top-6 z-10 hidden whitespace-nowrap rounded-[6px] bg-black/90 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white group-hover:block">
-                        {b.count} {b.count === 1 ? 'obra' : 'obras'} ({b.key})
+            <div data-testid="collector-milestones-shelf">
+              <NativeGroupedList header="Conquistas">
+                <div data-testid="milestone-platinums">
+                  <NativeRow
+                    icon={Trophy}
+                    title="Platinas / 100%"
+                    detail={
+                      collectorMilestones.platinums.works.length > 0
+                        ? collectorMilestones.platinums.works
+                            .slice(0, 2)
+                            .map((g) => g.title)
+                            .join(' · ')
+                        : 'Conclua um jogo em 100% / Platina'
+                    }
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {collectorMilestones.platinums.count}
                       </span>
+                    }
+                    onClick={
+                      collectorMilestones.platinums.works[0]
+                        ? () => onSelectItem?.(collectorMilestones.platinums.works[0])
+                        : undefined
+                    }
+                  />
+                </div>
+                <div data-testid="milestone-sagas">
+                  <NativeRow
+                    icon={Layers}
+                    iconTone="muted"
+                    title="Sagas Concluídas"
+                    detail={
+                      collectorMilestones.completedSagas.sagas.length > 0
+                        ? collectorMilestones.completedSagas.sagas
+                            .slice(0, 2)
+                            .map((s) => `${s.name} (${s.completedCount}/${s.totalCount})`)
+                            .join(' · ')
+                        : 'Finalize uma franquia principal'
+                    }
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {collectorMilestones.completedSagas.count}
+                      </span>
+                    }
+                    onClick={
+                      collectorMilestones.completedSagas.sagas[0]?.coverWork
+                        ? () => onSelectItem?.(collectorMilestones.completedSagas.sagas[0].coverWork)
+                        : undefined
+                    }
+                  />
+                </div>
+                <div data-testid="milestone-discographies">
+                  <NativeRow
+                    icon={Disc3}
+                    iconTone="muted"
+                    title="Discografias Completas"
+                    detail={
+                      collectorMilestones.completedDiscographies.artists.length > 0
+                        ? collectorMilestones.completedDiscographies.artists
+                            .slice(0, 2)
+                            .map((a) => `${a.artist} (${a.completedCount})`)
+                            .join(' · ')
+                        : 'Complete álbuns de estúdio de um artista'
+                    }
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {collectorMilestones.completedDiscographies.count}
+                      </span>
+                    }
+                    onClick={
+                      collectorMilestones.completedDiscographies.artists[0]?.coverWork
+                        ? () =>
+                            onSelectItem?.(
+                              collectorMilestones.completedDiscographies.artists[0].coverWork
+                            )
+                        : undefined
+                    }
+                  />
+                </div>
+                <div data-testid="milestone-lifeworks">
+                  <NativeRow
+                    icon={Award}
+                    title="Obras da Vida"
+                    detail={
+                      collectorMilestones.lifeWorks.works.length > 0
+                        ? collectorMilestones.lifeWorks.works
+                            .slice(0, 2)
+                            .map((w) => w.title)
+                            .join(' · ')
+                        : 'Marque obras que definem seu gosto'
+                    }
+                    accessory={
+                      <span className="font-semibold text-ink tabular-nums">
+                        {collectorMilestones.lifeWorks.count}
+                      </span>
+                    }
+                    onClick={
+                      collectorMilestones.lifeWorks.works[0]
+                        ? () => onSelectItem?.(collectorMilestones.lifeWorks.works[0])
+                        : undefined
+                    }
+                  />
+                </div>
+                <NativeRow
+                  icon={Zap}
+                  title={calmMode ? 'Passaporte do Colecionador' : 'Insígnias & Passaporte'}
+                  detail={
+                    gamificationEnabled
+                      ? `${profileCfg.levelPrefix} ${statsData.level} · ${titleEvaluation.unlockedCount}/${titleEvaluation.totalCount} insígnias`
+                      : calmMode
+                        ? 'Modo Calmo ativo'
+                        : 'Gamificação desativada'
+                  }
+                  accessory={achievementsOpen ? 'Ocultar' : 'Ver'}
+                  chevron
+                  onClick={() => {
+                    hapticTap();
+                    setAchievementsOpen((prev) => !prev);
+                  }}
+                />
+              </NativeGroupedList>
+            </div>
 
-                      <div
-                        className="w-full rounded-t-[3px] transition-all duration-300"
-                        style={{
-                          height: `${Math.max(4, b.percentage)}%`,
-                          backgroundColor:
-                            b.count > 0
-                              ? 'var(--accent-color)'
-                              : 'color-mix(in srgb, var(--border-color) 45%, transparent)',
-                        }}
+            {achievementsOpen && (
+              <Suspense
+                fallback={
+                  <div className="pt-1">
+                    <NativeSkeleton variant="row" count={2} />
+                  </div>
+                }
+              >
+                <div className="space-y-3 pt-1">
+                  <ReaderPassportWidget
+                    items={items}
+                    posts={posts}
+                    streakCount={streakCount}
+                  />
+
+                  {!gamificationEnabled ? (
+                    <p className="border-y border-line py-4 text-xs text-muted">
+                      {calmMode
+                        ? 'Modo Calmo ativo: XP e contadores numéricos permanecem ocultos.'
+                        : 'Gamificação desativada nas configurações do perfil.'}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="rounded-[12px] border border-line bg-card p-3.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                            <span className="inline-flex items-center gap-1 rounded-[6px] bg-accent px-2 py-0.5 text-[11px] font-bold tabular-nums text-accent-ink">
+                              <Zap className="h-3 w-3" strokeWidth={1.5} />
+                              {profileCfg.levelPrefix} {statsData.level}
+                            </span>
+                            <span className="font-medium tabular-nums text-muted">
+                              {titleEvaluation.unlockedCount}/{titleEvaluation.totalCount} insígnias
+                            </span>
+                          </span>
+                          <span className="text-[11px] tabular-nums text-subtle">
+                            {statsData.currentLevelXp}/{statsData.xpPerLevel} XP
+                          </span>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label="Progresso de XP do espectador"
+                          aria-valuemin={0}
+                          aria-valuemax={statsData.xpPerLevel}
+                          aria-valuenow={statsData.currentLevelXp}
+                          className="h-1 w-full overflow-hidden rounded-full bg-line"
+                        >
+                          <div
+                            className="h-full bg-accent transition-all duration-300"
+                            style={{ width: `${Math.max(4, statsData.xpPct)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <BadgesGallery
+                        evaluation={titleEvaluation}
+                        onSelectAutoMode={() =>
+                          onUpdateProfile?.({ activeTitleBadge: 'auto' })
+                        }
+                        onPinTitleBadge={handlePinTitleBadge}
                       />
-                    </div>
-                  ))}
+                    </>
+                  )}
                 </div>
-
-                <div className="flex items-center justify-between border-t border-line pt-1.5 text-[10px] font-medium tabular-nums text-muted">
-                  {ratingHistogram.buckets.map((b) => (
-                    <span key={`lbl-${b.key}`} className="flex-1 text-center">
-                      {b.label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <p className="py-3 text-xs text-muted">
-                Avalie obras no catálogo para visualizar a distribuição das suas notas.
-              </p>
+              </Suspense>
             )}
           </section>
+
+          {/* 5. ATIVIDADE RECENTE (bloco secundário em NativeGroupedList) */}
+          {recentActivityWorks.length > 0 && (
+            <section aria-label="Atividade Recente" className="space-y-3">
+              <NativeGroupedList>
+                <NativeRow
+                  icon={Star}
+                  iconTone="muted"
+                  title="Atividade Recente"
+                  detail={`Últimas ${recentActivityWorks.length} obras`}
+                  accessory={recentActivityOpen ? 'Ocultar' : 'Ver'}
+                  chevron
+                  onClick={() => {
+                    hapticTap();
+                    setRecentActivityOpen((prev) => !prev);
+                  }}
+                />
+              </NativeGroupedList>
+
+              {recentActivityOpen && (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
+                  {recentActivityWorks.map(({ id, work, rating, critiqueBadge, hasNotes, hasScene }) => {
+                    const isMusicWork = inferDomainFromWork(work) === 'music';
+                    return (
+                      <button
+                        key={`recent-${id}`}
+                        type="button"
+                        onClick={() => onSelectItem?.(work)}
+                        className="group flex flex-col text-left rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <div
+                          className={`relative ${isMusicWork ? 'aspect-square' : 'aspect-[2/3]'} w-full overflow-hidden rounded-[6px] bg-app`}
+                        >
+                          <CoverArt
+                            item={work}
+                            compact
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                          />
+                        </div>
+
+                        <p className="font-editorial mt-1.5 truncate text-xs font-semibold text-ink group-hover:text-accent">
+                          {work.title}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-muted">
+                          {rating !== null && (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-ink">
+                              <Star
+                                className="h-3 w-3 text-accent"
+                                strokeWidth={1.5}
+                                fill="currentColor"
+                              />
+                              <span>{rating}</span>
+                            </span>
+                          )}
+                          {hasScene && (
+                            <Quote
+                              className="h-3 w-3 text-subtle"
+                              strokeWidth={1.5}
+                              aria-label="Possui cena favorita"
+                            />
+                          )}
+                          {hasNotes && (
+                            <PenLine
+                              className="h-3 w-3 text-subtle"
+                              strokeWidth={1.5}
+                              aria-label="Possui anotação pessoal"
+                            />
+                          )}
+                        </div>
+                        {critiqueBadge && (
+                          <span className="truncate text-[10px] text-subtle">
+                            {critiqueBadge.label}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </header>
 
-      {/* 7. ABAS EDITORIAIS: NOTAS & AVALIAÇÕES | MEU CATÁLOGO | INSÍGNIAS */}
+      {/* 6. ABAS EDITORIAIS: NOTAS & AVALIAÇÕES | MEU CATÁLOGO */}
       <section className="-mx-4 sm:-mx-6 pt-1">
         <div
           role="tablist"
           aria-label="Seções do perfil"
-          className="grid grid-cols-3 border-y border-line"
+          className="grid grid-cols-2 border-y border-line"
         >
           {tabs.map((tab, idx) => {
             const isActive = resolvedActiveTab === tab.id;
@@ -1566,25 +1475,13 @@ export function ProfileScreen({
         {/* ABA 1: NOTAS & AVALIAÇÕES */}
         {resolvedActiveTab === 'journal' && (
           <div className="px-4 sm:px-6 pt-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Memória Recente
-                </h2>
-                <p className="text-[11px] text-subtle">
-                  Suas citações marcantes, notas confirmadas e registros recentes
-                </p>
-              </div>
-              {onOpenJournalComposer && (
-                <button
-                  type="button"
-                  onClick={() => onOpenJournalComposer(null)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-muted"
-                >
-                  <Plus className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-                  <span>Registrar Nota</span>
-                </button>
-              )}
+            <div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Memória Recente
+              </h2>
+              <p className="text-[11px] text-subtle">
+                Suas citações marcantes, notas confirmadas e registros recentes
+              </p>
             </div>
 
             {personalFeed.length === 0 ? (
@@ -1733,73 +1630,6 @@ export function ProfileScreen({
               </div>
             )}
           </div>
-        )}
-
-        {/* ABA 3: INSÍGNIAS & PASSAPORTE */}
-        {resolvedActiveTab === 'badges' && (
-          <Suspense
-            fallback={
-              <div className="px-4 sm:px-6 pt-4">
-                <NativeSkeleton variant="row" count={3} />
-              </div>
-            }
-          >
-            <div className="px-4 sm:px-6 pt-4 space-y-4">
-              <ReaderPassportWidget
-                items={items}
-                posts={posts}
-                streakCount={streakCount}
-              />
-
-              {!gamificationEnabled ? (
-                <p className="border-y border-line py-6 text-xs text-muted">
-                  {calmMode
-                    ? 'Modo Calmo ativo: XP e contadores numéricos permanecem ocultos.'
-                    : 'Gamificação desativada nas configurações do perfil.'}
-                </p>
-              ) : (
-                <>
-                  <div className="rounded-[6px] border border-line bg-card p-3.5 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-                        <span className="inline-flex items-center gap-1 rounded-[6px] bg-accent px-2 py-0.5 text-[11px] font-bold tabular-nums text-accent-ink">
-                          <Zap className="h-3 w-3" strokeWidth={1.5} />
-                          {profileCfg.levelPrefix} {statsData.level}
-                        </span>
-                        <span className="font-medium tabular-nums text-muted">
-                          {titleEvaluation.unlockedCount}/{titleEvaluation.totalCount} insígnias
-                        </span>
-                      </span>
-                      <span className="text-[11px] tabular-nums text-subtle">
-                        {statsData.currentLevelXp}/{statsData.xpPerLevel} XP
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-label="Progresso de XP do espectador"
-                      aria-valuemin={0}
-                      aria-valuemax={statsData.xpPerLevel}
-                      aria-valuenow={statsData.currentLevelXp}
-                      className="h-1 w-full overflow-hidden rounded-full bg-line"
-                    >
-                      <div
-                        className="h-full bg-accent transition-all duration-300"
-                        style={{ width: `${Math.max(4, statsData.xpPct)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <BadgesGallery
-                    evaluation={titleEvaluation}
-                    onSelectAutoMode={() =>
-                      onUpdateProfile?.({ activeTitleBadge: 'auto' })
-                    }
-                    onPinTitleBadge={handlePinTitleBadge}
-                  />
-                </>
-              )}
-            </div>
-          </Suspense>
         )}
       </section>
 

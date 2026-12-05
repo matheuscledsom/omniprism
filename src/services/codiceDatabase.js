@@ -7,6 +7,7 @@ import {
   normalizeWorkTypeForDomain,
 } from '../config/domainConfig.js';
 import { extractAkashicWorkFields } from '../lib/akashicFields.js';
+import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
@@ -116,9 +117,9 @@ function buildDefaultUserProfile(profileData) {
     age: profileData?.age || '',
     viewerFocus,
     readerFocus: viewerFocus[0] || 'Cinéfilo Curador',
-    annualGoal: Math.max(
-      1,
-      Number(profileData?.annualGoal ?? profileData?.annual_goal) || 24
+    annualGoal: normalizeAnnualGoalValue(
+      profileData?.annualGoal ?? profileData?.annual_goal,
+      24
     ),
     preferredFormat: profileData?.preferredFormat || 'Streaming',
     preferredCriteria,

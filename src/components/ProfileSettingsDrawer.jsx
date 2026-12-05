@@ -87,6 +87,11 @@ import {
 } from '../utils/readerPreferences';
 import { ApiStatusPanel } from './ApiStatusPanel';
 import { InstallAppBanner } from './InstallAppBanner';
+import {
+  ReaderEngineAndNavigationSettings,
+  useSharedReaderPreferences,
+} from './LibraryReadingSettingsContent';
+import { ReadingTimeSettingsList } from './ReadingTimeSettingsList';
 
 const DiagnosticsPanel = lazy(() =>
   import('./DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
@@ -224,6 +229,7 @@ export function ProfileSettingsDrawer({
   const [exclusionInput, setExclusionInput] = useState('');
   const [featureFlags, setFeatureFlags] = useState(getFeatureFlags);
   const [localDeviceAppearance, setLocalDeviceAppearance] = useState(loadDeviceAppearance);
+  const [readerPrefs, updateReaderPrefs] = useSharedReaderPreferences();
 
   useEffect(() => subscribeFeatureFlags(setFeatureFlags), []);
 
@@ -622,9 +628,16 @@ export function ProfileSettingsDrawer({
                   </div>
                 )}
 
-                <p className="rounded-[8px] border border-line bg-app px-3 py-2 text-[11px] leading-relaxed text-muted">
-                  Motor de leitura, páginas e interruptores de tempo de leitura ficam centralizados na aba Biblioteca.
-                </p>
+              </section>
+
+              <section className="space-y-2.5 p-4" data-testid="settings-reading-time-section">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                  Tempo de Leitura
+                </h3>
+                <ReadingTimeSettingsList
+                  prefs={readerPrefs}
+                  onUpdatePrefs={updateReaderPrefs}
+                />
               </section>
 
               <section className="space-y-3 p-4">
@@ -974,7 +987,7 @@ export function ProfileSettingsDrawer({
             </div>
           )}
 
-          {/* GRUPO 2: BIBLIOTECA (Armazenamento Local & Importação CSV — 1 único lugar) */}
+          {/* GRUPO 2: BIBLIOTECA (Motor Padrão + Navegação do Leitor + Armazenamento Local + Importação CSV) */}
           {activeTab === 'library' && (
             <div
               role="tabpanel"
@@ -982,6 +995,13 @@ export function ProfileSettingsDrawer({
               aria-labelledby="settings-tab-library"
               className="divide-y divide-line"
             >
+              <section className="space-y-3 p-4" data-testid="settings-library-reader-section">
+                <ReaderEngineAndNavigationSettings
+                  prefs={readerPrefs}
+                  onUpdatePrefs={updateReaderPrefs}
+                />
+              </section>
+
               <section className="space-y-3 p-4">
                 <div className="flex items-center gap-2">
                   <BookOpen className="h-4 w-4 text-accent" strokeWidth={1.5} />
@@ -990,7 +1010,7 @@ export function ProfileSettingsDrawer({
                   </h3>
                 </div>
                 <p className="text-[11px] leading-relaxed text-muted">
-                  Seus arquivos EPUB, PDF e CBZ ficam gravados no IndexedDB deste aparelho (nunca enviados à nuvem). O motor de leitura, gestos e os interruptores de tempo de leitura vivem dentro da aba Biblioteca.
+                  Seus arquivos EPUB, PDF e CBZ ficam gravados no IndexedDB deste aparelho (nunca enviados à nuvem).
                 </p>
                 {typeof onOpenDedicatedLibrary === 'function' && (
                   <button

@@ -2719,11 +2719,16 @@ export function App() {
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
+                  onOpenBackupModal={() => setBackupModalOpen(true)}
                 />
               )}
               {activeTab === 'stats' && (
                 <StatsScreen
                   items={items}
+                  profile={profile}
+                  onUpdateProfile={(updates) =>
+                    handleUpdateProfileWithSync(updates, 'Meta anual atualizada')
+                  }
                   activeDomain={activeDomain}
                   onSelectDomain={handleSelectDomain}
                   themeMode={mode}

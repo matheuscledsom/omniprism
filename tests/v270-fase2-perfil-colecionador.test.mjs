@@ -302,10 +302,11 @@ describe('OMNIPRISM v2.7.0 — Fase 2: Novo Perfil de Colecionador (Agregacoes &
     assert.match(profileSrc, /data-testid="collector-handle"/);
     assert.match(profileSrc, /data-testid="collector-title-badge"/);
 
-    // Painel de Progresso nos 4 Mundos
-    assert.match(profileSrc, /data-testid="four-worlds-progress-panel"/);
-    assert.match(profileSrc, /world-progress-card-/);
-    assert.match(profileSrc, /lifeWorksCount/);
+    // 4 Mundos duplicados removidos do Perfil (vivem em Métricas); Biblioteca em linha única
+    assert.equal(profileSrc.includes('data-testid="four-worlds-progress-panel"'), false);
+    assert.match(profileSrc, /data-testid="profile-library-summary-row"/);
+    assert.match(profileSrc, /data-testid="profile-quick-post-btn"/);
+    assert.match(profileSrc, /data-testid="profile-achievements-section"/);
 
     // Vitrine Top 4 com troca direta inline (2:3 e 1:1)
     assert.match(profileSrc, /data-testid="collector-top4-showcase"/);

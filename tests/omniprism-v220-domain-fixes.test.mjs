@@ -706,7 +706,9 @@ describe('OmniPrism v2.2.0 — Correções de Música, Games, Leitura PT-BR e M�
     const statsSrc = fs.readFileSync(path.resolve('src/screens/StatsScreen.jsx'), 'utf8');
     const appSrc = fs.readFileSync(path.resolve('src/App.jsx'), 'utf8');
     assert.match(statsSrc, /Visão Global OmniPrism/);
-    assert.match(statsSrc, /Omni Wrapped \(PNG\)/);
+    assert.match(statsSrc, /data-testid="stats-share-btn"/);
+    assert.match(statsSrc, /Compartilhar/);
+    assert.match(statsSrc, /Omni Wrapped/);
     assert.match(statsSrc, /computeDomainStatsMetrics/);
     assert.match(appSrc, /<StatsScreen[\s\S]*activeDomain=\{activeDomain\}/);
   });

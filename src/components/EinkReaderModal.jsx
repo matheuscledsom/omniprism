@@ -112,7 +112,6 @@ import {
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
-import { ReadingTimeSettingsList } from './ReadingTimeSettingsList.jsx';
 
 const THEME_OPTIONS = Object.freeze([
   { value: 'white', label: 'White' },
@@ -422,6 +421,7 @@ function EinkReaderModalInner({
   onClose,
   onSyncLinkedWork = null,
   onBookUpdated = null,
+  onOpenLibrarySettings = null,
 }) {
   const { showToast } = useToast();
 
@@ -3929,75 +3929,20 @@ function EinkReaderModalInner({
             )}
           </div>
 
-          {/* Motor de leitura EPUB (cards lado a lado, sem select escondido) */}
+          {/* Linha informativa enxuta do motor atual (escolha por livro nos detalhes; padrão global em Configurações da Biblioteca) */}
           {book?.format === 'epub' && (
             <div
-              data-testid="reader-engine-selector"
-              className="space-y-2.5 border-t border-line pt-4"
+              data-testid="reader-current-engine-line"
+              className="flex items-center justify-between gap-2 border-t border-line pt-3 text-xs"
             >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Motor de leitura
-                </p>
-                <span className="text-[11px] text-subtle">
-                  {engineSource === 'book' ? 'Escolha deste livro' : 'Padrão global'}
+              <span className="text-muted">Motor atual</span>
+              <span className="font-medium text-ink">
+                {getEpubEngineMeta(activeEpubEngine).name}
+                {' · '}
+                <span className="text-subtle">
+                  {engineSource === 'book' ? 'este livro' : 'padrão'}
                 </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {EPUB_ENGINE_OPTIONS.map((opt) => {
-                  const isActive = activeEpubEngine === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`reader-engine-card-${opt.id}`}
-                      aria-pressed={isActive}
-                      onClick={() => handleSwitchEpubEngine(opt.id)}
-                      className={`flex min-h-[88px] flex-col justify-between gap-1.5 rounded-[12px] border p-3 text-left transition-colors ${
-                        isActive
-                          ? 'border-accent bg-elevated'
-                          : 'border-line bg-card hover:border-muted'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs font-semibold text-ink">{opt.name}</span>
-                        {isActive && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
-                            <Check className="h-3 w-3" strokeWidth={2} />
-                            <span>Ativo</span>
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] leading-snug text-muted">{opt.description}</p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSwitchEpubEngine(getAlternateEpubEngineId(activeEpubEngine))
-                  }
-                  className="min-h-[44px] flex-1 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted"
-                >
-                  Usar outro motor neste livro
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSwitchEpubEngine(activeEpubEngine, {
-                      saveAsGlobal: true,
-                      clearPerBook: true,
-                    })
-                  }
-                  className="min-h-[44px] rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
-                >
-                  Definir como padrão
-                </button>
-              </div>
+              </span>
             </div>
           )}
 
@@ -4140,18 +4085,30 @@ function EinkReaderModalInner({
             </div>
           </div>
 
-          {/* Interruptores de tempo de leitura (divulgação progressiva) */}
-          <details className="border-t border-line pt-4">
-            <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted">
-              <span>Tempo de leitura e histórico</span>
-              <span className="text-[11px] font-medium normal-case text-subtle">
-                {prefs.trackReadingTime !== false ? 'Ativo' : 'Pausado'}
-              </span>
-            </summary>
-            <div className="pt-3">
-              <ReadingTimeSettingsList prefs={prefs} onUpdatePrefs={updatePrefs} />
-            </div>
-          </details>
+          {/* Link enxuto para demais ajustes (tempo de leitura e motor padrão vivem em Configurações da Biblioteca) */}
+          <div className="border-t border-line pt-3">
+            {typeof onOpenLibrarySettings === 'function' ? (
+              <button
+                type="button"
+                data-testid="reader-more-library-settings-link"
+                onClick={() => {
+                  setActiveSheet(null);
+                  onOpenLibrarySettings();
+                }}
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[8px] border border-line bg-app px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+              >
+                <span>Mais em Configurações da Biblioteca</span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted" strokeWidth={1.5} />
+              </button>
+            ) : (
+              <p
+                data-testid="reader-more-library-settings-link"
+                className="text-center text-[11px] text-subtle"
+              >
+                Mais em Configurações da Biblioteca
+              </p>
+            )}
+          </div>
         </div>
       </NativeSheet>
 

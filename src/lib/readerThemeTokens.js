@@ -15,6 +15,7 @@ import {
 } from './readerEngineRegistry.js';
 
 export const READER_PREFS_STORAGE_KEY = 'omniprism_reader_prefs_v1';
+export const READER_PREFS_EVENT = 'omniprism:reader-prefs-changed';
 
 export const READER_THEMES = Object.freeze(['white', 'sepia', 'dark', 'oled']);
 export const READER_FONT_SIZE_STEPS = Object.freeze([14, 16, 18, 20, 22, 24, 26, 28]);
@@ -367,5 +368,32 @@ export function saveReaderPreferences(
       // Silencioso em modo privado/cota
     }
   }
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    (typeof localStorage === 'undefined' || storage === localStorage)
+  ) {
+    window.dispatchEvent(new CustomEvent(READER_PREFS_EVENT, { detail: normalized }));
+  }
   return normalized;
+}
+
+export function subscribeReaderPreferences(listener) {
+  if (typeof window === 'undefined' || typeof listener !== 'function') {
+    return () => {};
+  }
+  const handleCustom = (e) => {
+    listener(e?.detail ? normalizeReaderPreferences(e.detail) : loadReaderPreferences());
+  };
+  const handleStorage = (e) => {
+    if (!e || e.key === READER_PREFS_STORAGE_KEY) {
+      listener(loadReaderPreferences());
+    }
+  };
+  window.addEventListener(READER_PREFS_EVENT, handleCustom);
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    window.removeEventListener(READER_PREFS_EVENT, handleCustom);
+    window.removeEventListener('storage', handleStorage);
+  };
 }

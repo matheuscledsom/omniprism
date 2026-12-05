@@ -504,7 +504,10 @@ describe('OmniPrism v2.1.0 — 4 Portais de Domínio (Cinema, Leitura, Games e M
       assert.equal(fs.existsSync(path.resolve(rel)), true);
     }
     const profileSrc = fs.readFileSync(path.resolve('src/screens/ProfileScreen.jsx'), 'utf8');
-    assert.match(profileSrc, /Resumo dos 4 Mundos/);
+    assert.match(profileSrc, /OMNIPRISM_DOMAINS/);
+    assert.match(profileSrc, /data-testid="collector-top4-showcase"/);
+    const statsSrc = fs.readFileSync(path.resolve('src/screens/StatsScreen.jsx'), 'utf8');
+    assert.match(statsSrc, /computeGlobalOmniMetrics/);
     const detailSrc = fs.readFileSync(path.resolve('src/components/WorkDetailPage.jsx'), 'utf8');
     assert.match(detailSrc, /WorkDetailModal/);
   });

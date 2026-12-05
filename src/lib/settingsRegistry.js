@@ -1,7 +1,8 @@
 /**
- * Registro canônico de grupos de Configurações e localização única de funções (v2.8.0 — Fase 3A).
- * Garante que nenhuma função de configuração apareça em dois grupos distintos
- * e documenta a profundidade de toques a partir da barra inferior.
+ * Registro canônico de grupos de Configurações e localização única de funções (v2.8.0 — Fase 3A/3B).
+ * Garante que nenhuma função de configuração apareça duplicada em dois grupos distintos,
+ * aceitando aliases explícitos (ex.: gaveta Configurações da Biblioteca espelhando a mesma
+ * fonte de estado/componentes de Leitura e Biblioteca) e continuando a reprovar duplicatas reais.
  */
 
 export const SETTINGS_GROUPS = Object.freeze([
@@ -9,13 +10,13 @@ export const SETTINGS_GROUPS = Object.freeze([
     id: 'reading',
     hash: '#settings-reading',
     label: 'Leitura',
-    description: 'DNA de curadoria, preferências de sessão e Modo Calmo.',
+    description: 'Tempo de leitura, DNA de curadoria, preferências de sessão e Modo Calmo.',
   },
   {
     id: 'library',
     hash: '#settings-library',
     label: 'Biblioteca',
-    description: 'Arquivos locais no aparelho e importação de catálogo CSV.',
+    description: 'Motor padrão de leitura, gestos, arquivos locais e importação CSV.',
   },
   {
     id: 'apis',
@@ -53,6 +54,13 @@ export const LEGACY_SETTINGS_TAB_ALIASES = Object.freeze({
 export const APP_FUNCTION_LOCATIONS = Object.freeze([
   // Grupo 1: Leitura
   {
+    id: 'settings.reading_time_switches',
+    label: 'Interruptores de Tempo de Leitura (6 interruptores)',
+    area: 'settings',
+    groupId: 'reading',
+    tapsFromBar: 3,
+  },
+  {
     id: 'settings.viewer_dna',
     label: 'DNA do Espectador e Preferências de Sessão',
     area: 'settings',
@@ -75,6 +83,13 @@ export const APP_FUNCTION_LOCATIONS = Object.freeze([
   },
 
   // Grupo 2: Biblioteca
+  {
+    id: 'settings.reader_engine_and_navigation',
+    label: 'Motor de Leitura Padrão (EPUB), Modo de Toque, Modo e Animação de Página',
+    area: 'settings',
+    groupId: 'library',
+    tapsFromBar: 3,
+  },
   {
     id: 'settings.local_library_info',
     label: 'Armazenamento Local da Biblioteca',
@@ -175,6 +190,35 @@ export const APP_FUNCTION_LOCATIONS = Object.freeze([
     tapsFromBar: 3,
   },
 
+  // Aliases explícitos da gaveta "Configurações da Biblioteca" (mesmo componente e estado; SEM Importar CSV)
+  {
+    id: 'alias.library_sheet.reader_engine_and_navigation',
+    label: 'Gaveta Configurações da Biblioteca → Motor e Navegação (alias)',
+    area: 'alias',
+    aliasOf: 'settings.reader_engine_and_navigation',
+    surface: 'library-settings-sheet',
+    groupId: null,
+    tapsFromBar: 2,
+  },
+  {
+    id: 'alias.library_sheet.reading_time_switches',
+    label: 'Gaveta Configurações da Biblioteca → Tempo de Leitura (alias)',
+    area: 'alias',
+    aliasOf: 'settings.reading_time_switches',
+    surface: 'library-settings-sheet',
+    groupId: null,
+    tapsFromBar: 2,
+  },
+  {
+    id: 'alias.library_sheet.backup_restore',
+    label: 'Gaveta Configurações da Biblioteca → Backup (alias)',
+    area: 'alias',
+    aliasOf: 'settings.backup_restore',
+    surface: 'library-settings-sheet',
+    groupId: null,
+    tapsFromBar: 2,
+  },
+
   // Navegação principal (barra inferior)
   {
     id: 'nav.home',
@@ -199,7 +243,7 @@ export const APP_FUNCTION_LOCATIONS = Object.freeze([
   },
   {
     id: 'nav.stats',
-    label: 'Métricas',
+    label: 'Métricas (KPIs, Compartilhar e seções recolhidas com Metas Anuais)',
     area: 'tab',
     groupId: null,
     tapsFromBar: 1,
@@ -234,30 +278,55 @@ export function getSettingsFunctionsByGroup(groupId) {
   );
 }
 
+export function getAliasesForFunction(canonicalId) {
+  return APP_FUNCTION_LOCATIONS.filter(
+    (entry) => entry.area === 'alias' && entry.aliasOf === canonicalId
+  );
+}
+
 /**
  * Valida o registro de configurações:
- * - Nenhum id de função pode aparecer mais de uma vez;
- * - Toda função de área 'settings' deve apontar para um grupo válido de SETTINGS_GROUPS.
+ * - Nenhum `id` pode aparecer mais de uma vez (duplicata real reprovada);
+ * - Nenhuma função canônica (`area: 'settings'`) pode existir em dois grupos distintos;
+ * - Aliases explícitos (`area: 'alias'`) são aceitos SOMENTE quando `aliasOf` aponta para uma
+ *   função canônica existente em `area: 'settings'` e nunca têm `groupId` de configurações;
+ * - Toda função de `area: 'settings'` deve apontar para um grupo válido de SETTINGS_GROUPS.
  */
 export function validateSettingsRegistry(entries = APP_FUNCTION_LOCATIONS) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
   const validGroups = new Set(SETTINGS_GROUPS.map((g) => g.id));
+  const canonicalIds = new Set(
+    safeEntries
+      .filter((e) => e && e.area === 'settings' && e.id)
+      .map((e) => e.id)
+  );
   const seenIds = new Map();
   const duplicateIds = [];
   const invalidGroupIds = [];
+  const invalidAliases = [];
   const groupsCovered = new Set();
 
-  for (const entry of Array.isArray(entries) ? entries : []) {
+  for (const entry of safeEntries) {
     if (!entry || !entry.id) continue;
     if (seenIds.has(entry.id)) {
       duplicateIds.push(entry.id);
     } else {
       seenIds.set(entry.id, entry.groupId || null);
     }
+
     if (entry.area === 'settings') {
       if (!validGroups.has(entry.groupId)) {
         invalidGroupIds.push({ id: entry.id, groupId: entry.groupId });
       } else {
         groupsCovered.add(entry.groupId);
+      }
+    } else if (entry.area === 'alias') {
+      if (!entry.aliasOf || !canonicalIds.has(entry.aliasOf)) {
+        invalidAliases.push({ id: entry.id, aliasOf: entry.aliasOf || null });
+      }
+      if (entry.groupId && validGroups.has(entry.groupId)) {
+        // Alias explícito não pode ocupar um segundo grupo de Configurações (seria duplicata real)
+        duplicateIds.push(entry.aliasOf || entry.id);
       }
     }
   }
@@ -270,9 +339,11 @@ export function validateSettingsRegistry(entries = APP_FUNCTION_LOCATIONS) {
     ok:
       duplicateIds.length === 0 &&
       invalidGroupIds.length === 0 &&
+      invalidAliases.length === 0 &&
       emptyGroups.length === 0,
     duplicateIds,
     invalidGroupIds,
+    invalidAliases,
     emptyGroups,
   };
 }
