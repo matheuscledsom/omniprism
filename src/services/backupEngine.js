@@ -780,6 +780,14 @@ export function smartMergeBackup({
         currentWorkspace.bookReadingSessions,
         incomingSnapshot.bookReadingSessions
       ),
+      libraryCollections: forceReplace
+        ? Array.isArray(incomingSnapshot.libraryCollections)
+          ? incomingSnapshot.libraryCollections
+          : []
+        : mergeById(
+            currentWorkspace.libraryCollections,
+            incomingSnapshot.libraryCollections
+          ),
       profile: mergedProfile,
       streak: mergedStreak,
     },

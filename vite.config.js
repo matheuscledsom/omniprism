@@ -105,6 +105,9 @@ export default defineConfig({
           '**/bookCoverLayout-*.js',
           '**/BookCoverStudioModal-*.js',
           '**/LibraryToolsSheets-*.js',
+          '**/MyLibraryScreen-*.js',
+          '**/WorkShareCardModal-*.js',
+          '**/workShareCard-*.js',
         ],
         runtimeCaching: [
           {

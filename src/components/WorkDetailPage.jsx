@@ -14,6 +14,7 @@ import {
   Plus,
   Quote,
   RotateCcw,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -125,6 +126,11 @@ const WorkReexperienceSheet = lazy(() =>
     default: m.WorkReexperienceSheet,
   }))
 );
+const WorkShareCardModal = lazy(() =>
+  import('./work/WorkShareCardModal').then((m) => ({
+    default: m.WorkShareCardModal,
+  }))
+);
 
 export function computeNextTop4Patch(item, allItems = []) {
   const currentRank = Number(item?.favoriteRank);
@@ -203,6 +209,7 @@ export function WorkDetailPage({
   const [achSyncFeedback, setAchSyncFeedback] = useState({ type: 'idle', message: '' });
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
   const [reexperienceSheetOpen, setReexperienceSheetOpen] = useState(false);
+  const [shareCardModalOpen, setShareCardModalOpen] = useState(false);
   const [achManualUnlockedDraft, setAchManualUnlockedDraft] = useState('');
   const [achManualTotalDraft, setAchManualTotalDraft] = useState('');
   const [steamIdDraft, setSteamIdDraft] = useState(
@@ -489,6 +496,10 @@ export function WorkDetailPage({
       if (e.key === 'Escape') {
         if (activeEntity) {
           setActiveEntity(null);
+        } else if (shareCardModalOpen) {
+          setShareCardModalOpen(false);
+        } else if (reexperienceSheetOpen) {
+          setReexperienceSheetOpen(false);
         } else if (achievementsModalOpen) {
           setAchievementsModalOpen(false);
         } else if (linkSourceModalOpen) {
@@ -505,6 +516,8 @@ export function WorkDetailPage({
   }, [
     item,
     activeEntity,
+    shareCardModalOpen,
+    reexperienceSheetOpen,
     achievementsModalOpen,
     linkSourceModalOpen,
     isEditDrawerOpen,
@@ -516,6 +529,8 @@ export function WorkDetailPage({
     ({ expandMoreDetails = false, focusSection = null } = {}) => {
       setAchievementsModalOpen(false);
       setLinkSourceModalOpen(false);
+      setReexperienceSheetOpen(false);
+      setShareCardModalOpen(false);
       setActiveEntity(null);
       if (expandMoreDetails) setEditMoreDetailsOpen(true);
       setEditFocusSection(focusSection);
@@ -523,6 +538,16 @@ export function WorkDetailPage({
     },
     []
   );
+
+  const openShareCardModal = useCallback(() => {
+    setIsEditDrawerOpen(false);
+    setAchievementsModalOpen(false);
+    setLinkSourceModalOpen(false);
+    setReexperienceSheetOpen(false);
+    setActiveEntity(null);
+    hapticTap();
+    setShareCardModalOpen(true);
+  }, []);
 
   const openAchievementsSheet = useCallback(
     (mode = achSourceTab) => {
@@ -1167,6 +1192,12 @@ export function WorkDetailPage({
           },
         ]
       : []),
+    {
+      id: 'ctx-share-card',
+      label: 'Compartilhar nota',
+      icon: Share2,
+      onSelect: () => openShareCardModal(),
+    },
     {
       id: 'ctx-export',
       label: 'Exportar ficha (.md)',
@@ -1838,6 +1869,13 @@ export function WorkDetailPage({
             {/* Ações Secundárias em Linhas Agrupadas (NativeGroupedList) */}
             <NativeGroupedList header="Ações da obra">
               <NativeRow
+                icon={Share2}
+                title="Compartilhar nota"
+                detail="Gerar cartão editorial (Story ou Post) em PNG"
+                showChevron
+                onClick={openShareCardModal}
+              />
+              <NativeRow
                 icon={Award}
                 title={
                   currentFavRank
@@ -2046,6 +2084,19 @@ export function WorkDetailPage({
             item={item}
             workDomain={workDomain}
             onUpdateItem={onUpdateItem}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha sob demanda: Cartão editorial de compartilhamento (Canvas 2D local, lazy-load) */}
+      {shareCardModalOpen && (
+        <Suspense fallback={null}>
+          <WorkShareCardModal
+            isOpen={shareCardModalOpen}
+            onClose={() => setShareCardModalOpen(false)}
+            item={item}
+            workDomain={workDomain}
             showToast={showToast}
           />
         </Suspense>

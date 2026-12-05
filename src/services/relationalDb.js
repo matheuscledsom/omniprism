@@ -58,6 +58,7 @@ function createEmptyMemoryDb() {
     [RELATIONAL_STORES.bookFiles]: new Map(),
     [RELATIONAL_STORES.readingSessions]: new Map(),
     [RELATIONAL_STORES.dictionaryCache]: new Map(),
+    [RELATIONAL_STORES.libraryCollections]: new Map(),
   };
 }
 
@@ -172,6 +173,15 @@ export function openRelationalDb(idbFactory = null) {
                 keyPath: 'cacheKey',
               });
               dcStore.createIndex('by_cachedAt', 'cachedAt', { unique: false });
+            }
+          }
+          // v4 -> v5 adiciona apenas `library_collections` para coleções locais da Minha Biblioteca.
+          if (oldVersion < 5) {
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.libraryCollections)) {
+              const lcStore = db.createObjectStore(RELATIONAL_STORES.libraryCollections, {
+                keyPath: 'id',
+              });
+              lcStore.createIndex('by_updatedAt', 'updatedAt', { unique: false });
             }
           }
         } catch {
@@ -1023,6 +1033,15 @@ export const RELATIONAL_ADDITIVE_MIGRATIONS = Object.freeze([
     id: 'v4-dictionary-cache-store',
     description:
       'Adiciona store dictionary_cache para definições offline do leitor preservando todas as stores anteriores.',
+    migrateWork(work = {}) {
+      return work;
+    },
+  }),
+  Object.freeze({
+    version: 5,
+    id: 'v5-library-collections-store',
+    description:
+      'Adiciona store library_collections para coleções personalizadas da Minha Biblioteca preservando todas as stores e livros existentes.',
     migrateWork(work = {}) {
       return work;
     },

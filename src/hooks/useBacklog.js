@@ -1060,14 +1060,21 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
       let bookReadingSessions = Array.isArray(extra.bookReadingSessions)
         ? extra.bookReadingSessions
         : [];
+      let libraryCollections = Array.isArray(extra.libraryCollections)
+        ? extra.libraryCollections
+        : [];
       if (!Array.isArray(extra.bookFiles)) {
         try {
           const storageMod = await import('../services/bookStorage.js');
           bookFiles = await storageMod.listBookFilesForBackup();
           bookReadingSessions = await storageMod.listBookReadingSessions();
+          if (!Array.isArray(extra.libraryCollections)) {
+            libraryCollections = await storageMod.listLibraryCollections();
+          }
         } catch {
           bookFiles = [];
           bookReadingSessions = [];
+          libraryCollections = [];
         }
       }
       const db = buildCodiceDatabase({
@@ -1083,6 +1090,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         directMessages: extra.directMessages || [],
         bookFiles,
         bookReadingSessions,
+        libraryCollections,
       });
       const signed = await exportSignedBackupPayload(db);
       const stamp = getTodayLocalISO();
@@ -1147,7 +1155,8 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         }
         if (
           (Array.isArray(result.bookFiles) && result.bookFiles.length > 0) ||
-          (Array.isArray(result.bookReadingSessions) && result.bookReadingSessions.length > 0)
+          (Array.isArray(result.bookReadingSessions) && result.bookReadingSessions.length > 0) ||
+          (Array.isArray(result.libraryCollections) && result.libraryCollections.length > 0)
         ) {
           try {
             const storageMod = await import('../services/bookStorage.js');
@@ -1158,6 +1167,11 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
               for (const s of result.bookReadingSessions) {
                 await storageMod.saveBookReadingSession(s);
               }
+            }
+            if (Array.isArray(result.libraryCollections) && result.libraryCollections.length > 0) {
+              await storageMod.restoreLibraryCollectionsFromBackup(result.libraryCollections, {
+                mode: 'merge',
+              });
             }
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('omniprism:library-updated'));

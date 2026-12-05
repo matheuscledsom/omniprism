@@ -24,11 +24,13 @@ export const ACTIVE_READING_STATUSES = Object.freeze(['reading', 'playing', 'rew
 
 const memoryBookFiles = new Map();
 const memoryBookSessions = new Map();
+const memoryLibraryCollections = new Map();
 let persistentStorageRequested = false;
 
 export function clearBookStorageMemoryForTests() {
   memoryBookFiles.clear();
   memoryBookSessions.clear();
+  memoryLibraryCollections.clear();
   persistentStorageRequested = false;
 }
 
@@ -296,6 +298,10 @@ export function stripBookFileForBackup(book = {}) {
     contentHash: normalized.contentHash,
     hasLocalFile: Boolean(book.blob != null || book.hasLocalFile === true),
     preferredEngine: normalized.preferredEngine,
+    drmStatus: normalized.drmStatus,
+    drmType: normalized.drmType,
+    epubInspectedAt: normalized.epubInspectedAt,
+    epubDiagnostics: normalized.epubDiagnostics,
     locator: normalized.locator,
     currentPage: normalized.currentPage,
     totalPages: normalized.totalPages,
@@ -1065,4 +1071,235 @@ export async function unlinkBookFromCatalogWork(bookId, { idbFactory = null } = 
     { workId: null, updatedAt: new Date().toISOString() },
     { idbFactory }
   );
+}
+
+// =============================================================================
+// Coleções da Minha Biblioteca (`library_collections` no IndexedDB v5)
+// Metadados puros sem binários; alterar coleções nunca altera o arquivo original.
+// =============================================================================
+
+export function normalizeLibraryCollection(
+  raw = {},
+  { nowIso = new Date().toISOString() } = {}
+) {
+  const name = String(raw.name || '').trim().slice(0, 80);
+  const rawBookIds = Array.isArray(raw.bookIds) ? raw.bookIds : [];
+  const bookIds = Array.from(
+    new Set(rawBookIds.map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  const createdAt = raw.createdAt || nowIso;
+  const updatedAt = raw.updatedAt || createdAt;
+  return {
+    id: String(raw.id || createUuid()),
+    name,
+    bookIds,
+    createdAt,
+    updatedAt,
+  };
+}
+
+async function putLibraryCollectionRaw(record, { idbFactory = null } = {}) {
+  const normalized = normalizeLibraryCollection(record);
+  memoryLibraryCollections.set(normalized.id, normalized);
+  const db = await openLibraryDb(idbFactory);
+  if (db) {
+    try {
+      await idbPutRecord(db, RELATIONAL_STORES.libraryCollections, normalized);
+      return { ok: true, persisted: true, collection: normalized };
+    } catch {
+      // Fallback em memória já atualizado
+    } finally {
+      db.close?.();
+    }
+  }
+  return { ok: true, persisted: false, collection: normalized };
+}
+
+export async function listLibraryCollections({ idbFactory = null } = {}) {
+  const db = await openLibraryDb(idbFactory);
+  let records = [];
+  if (db) {
+    try {
+      records = await idbGetAllRecords(db, RELATIONAL_STORES.libraryCollections);
+    } catch {
+      records = Array.from(memoryLibraryCollections.values());
+    } finally {
+      db.close?.();
+    }
+  } else {
+    records = Array.from(memoryLibraryCollections.values());
+  }
+
+  return records
+    .map((r) => normalizeLibraryCollection(r))
+    .filter((c) => Boolean(c.name))
+    .sort((a, b) => {
+      const tDiff = (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0);
+      if (tDiff !== 0) return tDiff;
+      return a.name.localeCompare(b.name, 'pt-BR');
+    });
+}
+
+export async function createLibraryCollection(
+  name,
+  { bookIds = [], idbFactory = null, nowIso = new Date().toISOString() } = {}
+) {
+  const cleanName = String(name || '').trim().slice(0, 80);
+  if (!cleanName) {
+    return { ok: false, error: 'Informe um nome para a coleção.' };
+  }
+  const existing = await listLibraryCollections({ idbFactory });
+  const dup = existing.find(
+    (c) => normalizeBookTitleForMatch(c.name) === normalizeBookTitleForMatch(cleanName)
+  );
+  if (dup) {
+    return { ok: false, duplicate: true, collection: dup, error: 'Já existe uma coleção com esse nome.' };
+  }
+
+  const record = normalizeLibraryCollection(
+    {
+      id: createUuid(),
+      name: cleanName,
+      bookIds,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    { nowIso }
+  );
+  return putLibraryCollectionRaw(record, { idbFactory });
+}
+
+export async function renameLibraryCollection(
+  collectionId,
+  nextName,
+  { idbFactory = null, nowIso = new Date().toISOString() } = {}
+) {
+  const cleanName = String(nextName || '').trim().slice(0, 80);
+  if (!cleanName) {
+    return { ok: false, error: 'Informe um nome válido para a coleção.' };
+  }
+  const all = await listLibraryCollections({ idbFactory });
+  const target = all.find((c) => c.id === String(collectionId));
+  if (!target) {
+    return { ok: false, error: 'Coleção não encontrada.' };
+  }
+  return putLibraryCollectionRaw(
+    {
+      ...target,
+      name: cleanName,
+      updatedAt: nowIso,
+    },
+    { idbFactory }
+  );
+}
+
+export async function deleteLibraryCollection(collectionId, { idbFactory = null } = {}) {
+  const cleanId = String(collectionId || '').trim();
+  if (!cleanId) return { ok: false, error: 'ID da coleção inválido.' };
+  memoryLibraryCollections.delete(cleanId);
+  const db = await openLibraryDb(idbFactory);
+  if (db) {
+    try {
+      await idbDeleteRecord(db, RELATIONAL_STORES.libraryCollections, cleanId);
+      return { ok: true, persisted: true };
+    } catch {
+      // Fallback em memória já removido
+    } finally {
+      db.close?.();
+    }
+  }
+  return { ok: true, persisted: false };
+}
+
+export async function addBookToLibraryCollection(
+  collectionId,
+  bookId,
+  { idbFactory = null, nowIso = new Date().toISOString() } = {}
+) {
+  const cleanBookId = String(bookId || '').trim();
+  if (!cleanBookId) return { ok: false, error: 'Livro inválido.' };
+  const all = await listLibraryCollections({ idbFactory });
+  const target = all.find((c) => c.id === String(collectionId));
+  if (!target) return { ok: false, error: 'Coleção não encontrada.' };
+  const nextIds = Array.from(new Set([...target.bookIds, cleanBookId]));
+  return putLibraryCollectionRaw(
+    { ...target, bookIds: nextIds, updatedAt: nowIso },
+    { idbFactory }
+  );
+}
+
+export async function removeBookFromLibraryCollection(
+  collectionId,
+  bookId,
+  { idbFactory = null, nowIso = new Date().toISOString() } = {}
+) {
+  const cleanBookId = String(bookId || '').trim();
+  const all = await listLibraryCollections({ idbFactory });
+  const target = all.find((c) => c.id === String(collectionId));
+  if (!target) return { ok: false, error: 'Coleção não encontrada.' };
+  const nextIds = target.bookIds.filter((id) => id !== cleanBookId);
+  return putLibraryCollectionRaw(
+    { ...target, bookIds: nextIds, updatedAt: nowIso },
+    { idbFactory }
+  );
+}
+
+export async function toggleBookInLibraryCollection(
+  collectionId,
+  bookId,
+  { idbFactory = null, nowIso = new Date().toISOString() } = {}
+) {
+  const cleanBookId = String(bookId || '').trim();
+  if (!cleanBookId) return { ok: false, error: 'Livro inválido.' };
+  const all = await listLibraryCollections({ idbFactory });
+  const target = all.find((c) => c.id === String(collectionId));
+  if (!target) return { ok: false, error: 'Coleção não encontrada.' };
+  const alreadyIn = target.bookIds.includes(cleanBookId);
+  const nextIds = alreadyIn
+    ? target.bookIds.filter((id) => id !== cleanBookId)
+    : [...target.bookIds, cleanBookId];
+  const saved = await putLibraryCollectionRaw(
+    { ...target, bookIds: nextIds, updatedAt: nowIso },
+    { idbFactory }
+  );
+  return { ...saved, included: !alreadyIn };
+}
+
+export async function restoreLibraryCollectionsFromBackup(
+  incomingCollections = [],
+  { idbFactory = null, mode = 'merge' } = {}
+) {
+  const incoming = Array.isArray(incomingCollections) ? incomingCollections.filter(Boolean) : [];
+  if (incoming.length === 0) {
+    return { ok: true, restored: 0 };
+  }
+
+  const existing = await listLibraryCollections({ idbFactory });
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  const byNormName = new Map(
+    existing.map((c) => [normalizeBookTitleForMatch(c.name), c])
+  );
+
+  let restored = 0;
+  for (const raw of incoming) {
+    const clean = normalizeLibraryCollection(raw);
+    if (!clean.name) continue;
+    const match = byId.get(clean.id) || byNormName.get(normalizeBookTitleForMatch(clean.name));
+    const merged =
+      match && mode !== 'replace'
+        ? normalizeLibraryCollection({
+            ...match,
+            name: clean.name || match.name,
+            bookIds: Array.from(new Set([...match.bookIds, ...clean.bookIds])),
+            updatedAt:
+              (Date.parse(clean.updatedAt || '') || 0) > (Date.parse(match.updatedAt || '') || 0)
+                ? clean.updatedAt
+                : match.updatedAt,
+          })
+        : clean;
+    const res = await putLibraryCollectionRaw(merged, { idbFactory });
+    if (res.ok) restored += 1;
+  }
+
+  return { ok: true, restored };
 }
