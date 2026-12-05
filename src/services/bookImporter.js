@@ -414,69 +414,78 @@ export async function inspectEpubBuffer(
 ) {
   throwIfAborted(signal);
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  if (!hasZipMagicBytes(u8)) {
-    throw new Error('Arquivo EPUB inválido ou corrompido (assinatura ZIP ausente).');
-  }
 
-  onStage?.('Abrindo pacote EPUB...', 25);
-  const JSZip = await loadJsZip();
+  onStage?.('Inspecionando pacote EPUB...', 25);
+  const { findZipEntryRobust, inspectEpub } = await import('./epubInspector.js');
   throwIfAborted(signal);
 
-  let zip;
-  try {
-    zip = await JSZip.loadAsync(u8);
-  } catch {
-    throw new Error('Não foi possível abrir este EPUB. O arquivo parece estar corrompido.');
-  }
-
+  const preflight = await inspectEpub(u8, { fileName });
   throwIfAborted(signal);
-  const containerEntry =
-    zip.file('META-INF/container.xml') ||
-    zip.file(/^META-INF\/container\.xml$/i)?.[0] ||
-    null;
 
-  if (!containerEntry) {
-    throw new Error('EPUB inválido: arquivo META-INF/container.xml não encontrado.');
+  if (preflight.status === 'unsupported') {
+    throw new Error(
+      preflight.reasons?.[0] ||
+        'Formato de livro não suportado. Use arquivos .epub sem DRM, .pdf ou .cbz.'
+    );
   }
 
-  onStage?.('Lendo metadados OPF...', 50);
-  const containerXml = await containerEntry.async('string');
-  const opfPath = parseContainerOpfPath(containerXml);
-  if (!opfPath) {
-    throw new Error('EPUB inválido: caminho do documento OPF ausente em container.xml.');
+  if (preflight.status === 'corrupt') {
+    throw new Error(
+      preflight.reasons?.[0] ||
+        'Não foi possível abrir este EPUB. O arquivo parece estar corrompido.'
+    );
   }
 
-  const opfEntry =
-    zip.file(opfPath) ||
-    zip.file(new RegExp(`^${opfPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'))?.[0] ||
-    null;
-
-  if (!opfEntry) {
-    throw new Error('EPUB inválido: documento OPF referenciado não existe no pacote.');
-  }
-
-  const opfXml = await opfEntry.async('string');
-  const meta = parseOpfMetadata(opfXml, opfPath);
-
-  throwIfAborted(signal);
+  onStage?.('Lendo metadados OPF...', 55);
+  const meta = preflight.meta || {};
   let coverDataUrl = '';
+
   if (meta.coverZipPath) {
-    const coverEntry =
-      zip.file(meta.coverZipPath) ||
-      zip.file(
-        new RegExp(`^${meta.coverZipPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
-      )?.[0] ||
-      null;
-    if (coverEntry) {
-      onStage?.('Gerando miniatura da capa...', 75);
-      try {
+    try {
+      const JSZip = await loadJsZip();
+      throwIfAborted(signal);
+      const zip = await JSZip.loadAsync(u8);
+      const coverEntry = findZipEntryRobust(zip, meta.coverZipPath);
+      if (coverEntry) {
+        onStage?.('Gerando miniatura da capa...', 75);
         const imgBytes = await coverEntry.async('uint8array');
-        coverDataUrl = await generateCoverThumbnailDataUrl(imgBytes, {
-          mimeType: meta.coverMediaType || guessImageMime(meta.coverZipPath),
-        });
-      } catch {
-        coverDataUrl = '';
+        const mime = meta.coverMediaType || guessImageMime(meta.coverZipPath);
+        if (mime === 'image/svg+xml' || /\.svg$/i.test(meta.coverZipPath)) {
+          // Extrai imagem raster embutida em capa SVG, se existir, sem executar scripts SVG
+          const svgText = new TextDecoder('utf-8', { fatal: false }).decode(imgBytes);
+          const hrefMatch = svgText.match(
+            /<image\b[^>]*(?:xlink:href|href)\s*=\s*(?:"([^"]+)"|'([^']+)')/i
+          );
+          const embeddedHref = hrefMatch ? hrefMatch[1] || hrefMatch[2] : '';
+          const svgDir = meta.coverZipPath.includes('/')
+            ? meta.coverZipPath.slice(0, meta.coverZipPath.lastIndexOf('/'))
+            : '';
+          const embeddedPath = embeddedHref ? resolveSafeZipPath(svgDir, embeddedHref) : '';
+          const embeddedEntry = embeddedPath ? findZipEntryRobust(zip, embeddedPath) : null;
+          if (embeddedEntry) {
+            const embBytes = await embeddedEntry.async('uint8array');
+            coverDataUrl = await generateCoverThumbnailDataUrl(embBytes, {
+              mimeType: guessImageMime(embeddedPath),
+            });
+          } else {
+            // Renderiza SVG sanitizado (sem scripts/foreignObject) em canvas se no navegador
+            const safeSvg = svgText
+              .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+              .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
+              .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+            coverDataUrl = await generateCoverThumbnailDataUrl(
+              new TextEncoder().encode(safeSvg),
+              { mimeType: 'image/svg+xml' }
+            );
+          }
+        } else {
+          coverDataUrl = await generateCoverThumbnailDataUrl(imgBytes, {
+            mimeType: mime,
+          });
+        }
       }
+    } catch {
+      coverDataUrl = '';
     }
   }
 
@@ -489,6 +498,15 @@ export async function inspectEpubBuffer(
     totalPages: null,
     coverDataUrl,
     locator: null,
+    drmStatus: preflight.status,
+    drmType: preflight.drmType || null,
+    epubInspectedAt: preflight.inspectedAt,
+    epubDiagnostics: {
+      status: preflight.status,
+      drmType: preflight.drmType || null,
+      reasons: preflight.reasons || [],
+      warnings: preflight.warnings || [],
+    },
   };
 }
 
@@ -687,6 +705,12 @@ export async function inspectBookFileInput(
   if (ext === 'cbr') {
     throw new Error(
       'Arquivos .cbr (formato RAR) não são suportados diretamente. Se ele já for um ZIP, renomeie para .cbz; caso contrário, extraia as imagens, compacte em .zip e renomeie a extensão para .cbz.'
+    );
+  }
+
+  if (['azw', 'azw3', 'kfx', 'mobi', 'prc'].includes(ext)) {
+    throw new Error(
+      `Formato Kindle (.${ext}) não é suportado pelo OmniPrism. Use arquivos .epub sem DRM, .pdf ou .cbz.`
     );
   }
 

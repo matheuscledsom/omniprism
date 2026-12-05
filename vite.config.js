@@ -101,6 +101,7 @@ export default defineConfig({
           '**/pdfToEpubConverter-*.js',
           '**/xteinkOptimizer-*.js',
           '**/epubValidator-*.js',
+          '**/epubInspector-*.js',
           '**/bookCoverLayout-*.js',
           '**/BookCoverStudioModal-*.js',
           '**/LibraryToolsSheets-*.js',

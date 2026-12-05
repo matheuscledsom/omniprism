@@ -175,6 +175,22 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     hasLocalFile,
     coverDataUrl: typeof raw.coverDataUrl === 'string' ? raw.coverDataUrl : '',
     preferredEngine: normalizeBookPreferredEngine(raw.preferredEngine),
+    drmStatus: raw.drmStatus ? String(raw.drmStatus).trim().toLowerCase() : null,
+    drmType: raw.drmType ? String(raw.drmType).trim() : null,
+    epubInspectedAt: raw.epubInspectedAt || null,
+    epubDiagnostics:
+      raw.epubDiagnostics && typeof raw.epubDiagnostics === 'object'
+        ? {
+            status: String(raw.epubDiagnostics.status || ''),
+            drmType: raw.epubDiagnostics.drmType || null,
+            reasons: Array.isArray(raw.epubDiagnostics.reasons)
+              ? raw.epubDiagnostics.reasons.map(String).slice(0, 8)
+              : [],
+            warnings: Array.isArray(raw.epubDiagnostics.warnings)
+              ? raw.epubDiagnostics.warnings.map(String).slice(0, 12)
+              : [],
+          }
+        : null,
     locator: raw.locator ?? null,
     currentPage,
     totalPages,

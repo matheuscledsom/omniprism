@@ -7,6 +7,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Link2,
+  Lock,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -1055,9 +1056,20 @@ export function MyLibrarySection({
                   {/* Metadados + progresso */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-muted">
-                        {formatLabel}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-muted">
+                          {formatLabel}
+                        </span>
+                        {book.drmStatus === 'drm' && (
+                          <span
+                            data-testid={`library-drm-badge-${book.id}`}
+                            className="inline-flex items-center gap-1 rounded-[6px] border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+                          >
+                            <Lock className="h-2.5 w-2.5" strokeWidth={1.8} />
+                            <span>Protegido (DRM)</span>
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[11px] font-semibold tabular-nums text-ink">
                         {pct}%
                       </span>
@@ -1116,6 +1128,28 @@ export function MyLibrarySection({
                         {relinkingId === book.id ? 'Religando...' : 'Reimportar arquivo'}
                       </span>
                     </button>
+                  </div>
+                ) : book.drmStatus === 'drm' ? (
+                  <div
+                    data-testid={`library-drm-card-${book.id}`}
+                    className="space-y-2 border-t border-line pt-2.5"
+                  >
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      Este EPUB é protegido por DRM ({book.drmType || 'proteção da loja'}). O
+                      OmniPrism não abre arquivos protegidos. Abra no app da loja onde comprou ou
+                      use uma cópia sem DRM, se a loja oferecer.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled
+                        data-testid={`library-read-btn-${book.id}`}
+                        className="inline-flex min-h-[44px] flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-subtle opacity-60"
+                      >
+                        <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                        <span>Ler indisponível (DRM)</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center justify-end gap-2 border-t border-line pt-2.5">
@@ -1195,34 +1229,143 @@ export function MyLibrarySection({
             </div>
 
             {selectedBook.hasLocalFile !== false && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = selectedBook.id;
-                    hapticTap();
-                    setSelectedBookId(null);
-                    setReadingBookId(targetId);
-                  }}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[6px] bg-accent px-4 text-xs font-semibold text-accent-ink hover:opacity-90"
-                >
-                  <BookOpen className="h-4 w-4" strokeWidth={1.6} />
-                  <span>Ler agora</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetId = selectedBook.id;
-                    hapticTap();
-                    setSelectedBookId(null);
-                    setCoverStudioBookId(targetId);
-                    setActiveToolSheet('coverStudio');
-                  }}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3.5 text-xs font-semibold text-ink hover:border-muted"
-                >
-                  <ImageIcon className="h-4 w-4 text-accent" strokeWidth={1.6} />
-                  <span>Trocar capa</span>
-                </button>
+              <div className="space-y-2.5">
+                {selectedBook.drmStatus === 'drm' && (
+                  <div
+                    data-testid="library-detail-drm-notice"
+                    className="rounded-[12px] border border-amber-500/40 bg-card p-3.5 space-y-2"
+                  >
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400">
+                      <Lock className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Protegido (DRM · {selectedBook.drmType || 'proteção da loja'})</span>
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted">
+                      Este EPUB é protegido por DRM ({selectedBook.drmType || 'proteção da loja'}).
+                      O OmniPrism não abre arquivos protegidos. Abra no app da loja onde comprou ou
+                      use uma cópia sem DRM, se a loja oferecer. Você ainda pode catalogar e
+                      atualizar páginas manualmente.
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedBook.drmStatus === 'drm'}
+                    onClick={() => {
+                      if (selectedBook.drmStatus === 'drm') return;
+                      const targetId = selectedBook.id;
+                      hapticTap();
+                      setSelectedBookId(null);
+                      setReadingBookId(targetId);
+                    }}
+                    className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[6px] px-4 text-xs font-semibold ${
+                      selectedBook.drmStatus === 'drm'
+                        ? 'cursor-not-allowed border border-line bg-app text-subtle opacity-60'
+                        : 'bg-accent text-accent-ink hover:opacity-90'
+                    }`}
+                  >
+                    {selectedBook.drmStatus === 'drm' ? (
+                      <Lock className="h-4 w-4" strokeWidth={1.6} />
+                    ) : (
+                      <BookOpen className="h-4 w-4" strokeWidth={1.6} />
+                    )}
+                    <span>{selectedBook.drmStatus === 'drm' ? 'Ler indisponível (DRM)' : 'Ler agora'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = selectedBook.id;
+                      hapticTap();
+                      setSelectedBookId(null);
+                      setCoverStudioBookId(targetId);
+                      setActiveToolSheet('coverStudio');
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-card px-3.5 text-xs font-semibold text-ink hover:border-muted"
+                  >
+                    <ImageIcon className="h-4 w-4 text-accent" strokeWidth={1.6} />
+                    <span>Trocar capa</span>
+                  </button>
+                </div>
+
+                {selectedBook.format === 'epub' && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="library-reinspect-epub-btn"
+                      disabled={busyDetailAction}
+                      onClick={async () => {
+                        setBusyDetailAction(true);
+                        hapticTap();
+                        try {
+                          const { getBookFileById } = await import('../services/bookStorage.js');
+                          const fullBook = await getBookFileById(selectedBook.id, { includeBlob: true });
+                          if (!fullBook?.blob) {
+                            showToast({ message: 'Arquivo binário ausente neste aparelho.', type: 'info' });
+                            return;
+                          }
+                          const { inspectEpub } = await import('../services/epubInspector.js');
+                          const res = await inspectEpub(fullBook.blob, {
+                            fileName: `${fullBook.title || 'livro'}.epub`,
+                          });
+                          await updateBookFileMetadata(selectedBook.id, {
+                            drmStatus: res.status,
+                            drmType: res.drmType || null,
+                            epubInspectedAt: res.inspectedAt,
+                            epubDiagnostics: {
+                              status: res.status,
+                              drmType: res.drmType || null,
+                              reasons: res.reasons || [],
+                              warnings: res.warnings || [],
+                            },
+                          });
+                          await loadLibrary();
+                          showToast({
+                            message:
+                              res.status === 'drm'
+                                ? `Reinspeção concluída: DRM detectado (${res.drmType}).`
+                                : `Reinspeção concluída: EPUB válido (${res.status}).`,
+                            type: res.status === 'drm' ? 'info' : 'success',
+                          });
+                        } catch {
+                          showToast({ message: 'Falha ao reinspecionar o EPUB.', type: 'error' });
+                        } finally {
+                          setBusyDetailAction(false);
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent disabled:opacity-60"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Reinspecionar EPUB</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="library-copy-epub-diagnostics-btn"
+                      onClick={async () => {
+                        hapticTap();
+                        const { formatEpubDiagnosticsReport } = await import('../services/epubInspector.js');
+                        const report = formatEpubDiagnosticsReport(
+                          selectedBook.epubDiagnostics || {
+                            status: selectedBook.drmStatus || 'não inspecionado',
+                            drmType: selectedBook.drmType || null,
+                            reasons: [],
+                            warnings: [],
+                          },
+                          { book: selectedBook }
+                        );
+                        await navigator?.clipboard?.writeText?.(report).catch(() => {});
+                        showToast({
+                          message: 'Diagnóstico copiado (sem conteúdo do livro).',
+                          type: 'success',
+                        });
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                      <span>Copiar diagnóstico</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

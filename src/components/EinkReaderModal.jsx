@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   Bookmark,
   BookOpen,
@@ -10,12 +11,14 @@ import {
   FileText,
   Highlighter,
   List,
+  Lock,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap } from '../lib/haptics.js';
 import {
@@ -73,6 +76,7 @@ import {
 import {
   buildSandboxedChapterSrcDoc,
   openEpubDocument,
+  validateEpubHasReadableText,
 } from '../services/epubEngine.js';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
@@ -126,7 +130,80 @@ function isSingleWordSelection(rawText = '') {
   return clean.split(/\s+/).length === 1;
 }
 
-export function EinkReaderModal({
+class ReaderErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: String(error?.message || 'Erro inesperado ao renderizar o leitor.'),
+    };
+  }
+
+  componentDidCatch() {
+    // Isola falhas do leitor sem derrubar o app nem recarregar a pagina
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Erro isolado no leitor"
+          data-testid="reader-error-boundary-fallback"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-app p-6 text-ink"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-[16px] border border-line bg-card p-5">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-accent" strokeWidth={1.6} />
+              <h2 className="text-sm font-semibold text-ink">
+                O leitor encontrou um problema neste livro
+              </h2>
+            </div>
+            <p className="text-xs leading-relaxed text-muted">
+              O erro foi isolado para proteger seu catálogo. Você pode tentar novamente, copiar o
+              diagnóstico ou voltar à Biblioteca.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+                className="min-h-[44px] flex-1 rounded-[10px] bg-accent px-4 text-xs font-semibold text-accent-ink"
+              >
+                Tentar novamente
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const report = `OmniPrism — Diagnóstico de erro no leitor\nData: ${new Date().toISOString()}\nErro: ${this.state.errorMessage}`;
+                  navigator?.clipboard?.writeText?.(report).catch(() => {});
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3.5 text-xs font-semibold text-ink"
+              >
+                <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <span>Copiar diagnóstico</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => this.props.onClose?.()}
+                className="min-h-[44px] rounded-[10px] border border-line bg-app px-3.5 text-xs font-medium text-muted"
+              >
+                Voltar
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function EinkReaderModalInner({
   bookId,
   catalogWork = null,
   onClose,
@@ -158,6 +235,8 @@ export function EinkReaderModal({
   const [book, setBook] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [drmBlocked, setDrmBlocked] = useState(null); // { drmType, message }
+  const [epubInspection, setEpubInspection] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeEpubEngine, setActiveEpubEngine] = useState(() => prefs.epubEngine || EPUB_ENGINE_OMNIPRISM);
   const [engineSource, setEngineSource] = useState('global'); // 'global' | 'book'
@@ -336,28 +415,123 @@ export function EinkReaderModal({
         setWpmInfo(computeReadingSpeedWpm(allSessions));
 
         if (loadedBook.format === 'epub') {
+          setDrmBlocked(null);
           const effective = resolveEffectiveEpubEngine(loadedBook, loadReaderPreferences());
-          const chosenEngine = pendingEngineOverrideRef.current || effective.engineId;
+          const initialChosenEngine = pendingEngineOverrideRef.current || effective.engineId;
           const chosenSource = pendingEngineOverrideRef.current ? 'book' : effective.source;
           pendingEngineOverrideRef.current = null;
 
-          setActiveEpubEngine(chosenEngine);
-          setEngineSource(chosenSource);
-          setEngineWarning(null);
-          setApproximateNotice('');
+          // Pre-voo obrigatorio (deteccao de DRM vs ofuscacao de fonte, zip bomb e integridade)
+          const inspectorMod = await import('../services/epubInspector.js');
+          if (cancelled) return;
+          const preflight = await inspectorMod.inspectEpub(loadedBook.blob, {
+            fileName: `${loadedBook.title || 'livro'}.epub`,
+          });
+          if (cancelled) return;
+          setEpubInspection(preflight);
 
-          let epubDoc;
-          if (chosenEngine === EPUB_ENGINE_FOLIATE) {
-            const foliateMod = await import('../services/epubFoliateEngine.js');
-            if (cancelled) return;
-            epubDoc = await foliateMod.openFoliateEpubDocument(loadedBook.blob);
-          } else {
-            epubDoc = await openEpubDocument(loadedBook.blob);
+          // Persiste cache aditivo de inspecao (apenas metadados pequenos)
+          const inspectionMetaPatch = {
+            drmStatus: preflight.status,
+            drmType: preflight.drmType || null,
+            epubInspectedAt: preflight.inspectedAt,
+            epubDiagnostics: {
+              status: preflight.status,
+              drmType: preflight.drmType || null,
+              reasons: preflight.reasons || [],
+              warnings: preflight.warnings || [],
+            },
+          };
+          updateBookFileMetadata(loadedBook.id, inspectionMetaPatch)
+            .then((res) => {
+              const updatedBook = res?.book || (res?.id ? res : null);
+              if (!cancelled && updatedBook) {
+                setBook((prev) => (prev ? { ...prev, ...inspectionMetaPatch } : prev));
+                onBookUpdated?.(updatedBook);
+              }
+            })
+            .catch(() => {});
+
+          if (preflight.status === 'drm') {
+            setDrmBlocked({
+              drmType: preflight.drmType || 'EPUB DRM',
+              message:
+                preflight.reasons?.[0] ||
+                inspectorMod.buildDrmExplanationMessage(preflight.drmType),
+            });
+            setLoading(false);
+            return;
           }
+
+          if (preflight.status === 'corrupt' || preflight.status === 'unsupported') {
+            setLoadError(
+              preflight.reasons?.[0] ||
+                'Não foi possível abrir este EPUB. O arquivo está corrompido ou em formato incompatível.'
+            );
+            setLoading(false);
+            return;
+          }
+
+          const openWithEngine = async (engineId) => {
+            if (engineId === EPUB_ENGINE_FOLIATE) {
+              const foliateMod = await import('../services/epubFoliateEngine.js');
+              return foliateMod.openFoliateEpubDocument(loadedBook.blob);
+            }
+            return openEpubDocument(loadedBook.blob);
+          };
+
+          let chosenEngine = initialChosenEngine;
+          let epubDoc = null;
+          let fallbackReason = '';
+          let primaryError = null;
+
+          try {
+            const candidateDoc = await openWithEngine(chosenEngine);
+            const readability = await validateEpubHasReadableText(candidateDoc, {
+              startChapterIndex: loadedBook.locator?.chapterIndex || 0,
+            });
+            if (!readability.hasContent) {
+              candidateDoc?.destroy?.();
+              throw new Error(
+                'Nenhum capítulo do livro renderizou texto legível neste motor.'
+              );
+            }
+            epubDoc = candidateDoc;
+          } catch (err) {
+            primaryError = err;
+            const alternateEngine = getAlternateEpubEngineId(chosenEngine);
+            try {
+              const altDoc = await openWithEngine(alternateEngine);
+              const altReadability = await validateEpubHasReadableText(altDoc, {
+                startChapterIndex: loadedBook.locator?.chapterIndex || 0,
+              });
+              if (!altReadability.hasContent) {
+                altDoc?.destroy?.();
+                throw new Error('O motor alternativo também não encontrou texto legível.');
+              }
+              epubDoc = altDoc;
+              chosenEngine = alternateEngine;
+              fallbackReason = `Alternado automaticamente para ${getEpubEngineMeta(alternateEngine).shortLabel} (${String(err?.message || 'falha no motor principal')}).`;
+            } catch (altErr) {
+              const primaryMsg = String(primaryError?.message || 'falha no motor principal');
+              const altMsg = String(altErr?.message || 'falha no motor alternativo');
+              throw new Error(
+                `Não foi possível renderizar texto legível em nenhum dos dois motores. Principal: ${primaryMsg} · Alternativo: ${altMsg}`
+              );
+            }
+          }
+
           if (cancelled) {
             epubDoc?.destroy?.();
             return;
           }
+
+          setActiveEpubEngine(chosenEngine);
+          setEngineSource(fallbackReason ? 'fallback' : chosenSource);
+          setEngineWarning(
+            fallbackReason ? { kind: 'auto_fallback', message: fallbackReason } : null
+          );
+          setApproximateNotice('');
 
           epubDocRef.current = epubDoc;
           setToc(epubDoc.toc);
@@ -420,12 +594,12 @@ export function EinkReaderModal({
           const isChapterEmpty =
             (!chData?.plainText || chData.plainText.trim().length === 0) &&
             !/<img\b/i.test(chData?.sanitizedHtml || '');
-          if (isChapterEmpty) {
+          if (!fallbackReason && isChapterEmpty) {
             setEngineWarning({
               kind: 'empty_chapter',
               message: 'Este capítulo abriu sem texto visível neste motor.',
             });
-          } else if (epubDoc.hasNativeToc === false) {
+          } else if (!fallbackReason && epubDoc.hasNativeToc === false) {
             setEngineWarning({
               kind: 'missing_toc',
               message: 'Sumário original ausente neste motor.',
@@ -1745,6 +1919,72 @@ export function EinkReaderModal({
               <span>Cancelar</span>
             </button>
           </div>
+        ) : drmBlocked ? (
+          <div className="mx-auto flex h-full max-w-md flex-col items-start justify-center gap-4 px-6">
+            <div
+              data-testid="reader-drm-blocked-card"
+              className="w-full rounded-[12px] border p-4 space-y-3"
+              style={{
+                backgroundColor: themeTokens.surface,
+                borderColor: themeTokens.border,
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <Lock className="h-5 w-5 shrink-0" strokeWidth={1.6} style={{ color: themeTokens.accent }} />
+                <p className="text-sm font-semibold">
+                  Protegido (DRM · {drmBlocked.drmType})
+                </p>
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: themeTokens.muted }}>
+                {drmBlocked.message}
+              </p>
+              <p className="text-[11px] leading-relaxed" style={{ color: themeTokens.muted }}>
+                O livro continua na sua Biblioteca: você ainda pode catalogar no Catálogo e atualizar páginas manualmente.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="reader-copy-diagnostics-btn"
+                  onClick={async () => {
+                    hapticTap();
+                    const { formatEpubDiagnosticsReport } = await import('../services/epubInspector.js');
+                    const report = formatEpubDiagnosticsReport(epubInspection, {
+                      book,
+                      engineId: activeEpubEngine,
+                      errorMessage: drmBlocked.message,
+                    });
+                    await navigator?.clipboard?.writeText?.(report).catch(() => {});
+                    showToast({ message: 'Diagnóstico copiado (sem conteúdo do livro).', type: 'success' });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border px-3.5 text-xs font-semibold"
+                  style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+                >
+                  <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Copiar diagnóstico</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border px-3.5 text-xs font-semibold"
+                  style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Reinspecionar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onClose?.()}
+                  className="min-h-[44px] rounded-[6px] px-4 text-xs font-semibold"
+                  style={{
+                    backgroundColor: themeTokens.accent,
+                    color: themeTokens.background,
+                  }}
+                >
+                  Voltar à Biblioteca
+                </button>
+              </div>
+            </div>
+          </div>
         ) : loadError ? (
           <div className="mx-auto flex h-full max-w-md flex-col items-start justify-center gap-4 px-6">
             <div
@@ -1781,6 +2021,28 @@ export function EinkReaderModal({
                     }}
                   >
                     Tentar com o outro motor ({getEpubEngineMeta(getAlternateEpubEngineId(activeEpubEngine)).shortLabel})
+                  </button>
+                )}
+                {book?.format === 'epub' && (
+                  <button
+                    type="button"
+                    data-testid="reader-copy-diagnostics-btn"
+                    onClick={async () => {
+                      hapticTap();
+                      const { formatEpubDiagnosticsReport } = await import('../services/epubInspector.js');
+                      const report = formatEpubDiagnosticsReport(epubInspection, {
+                        book,
+                        engineId: activeEpubEngine,
+                        errorMessage: loadError,
+                      });
+                      await navigator?.clipboard?.writeText?.(report).catch(() => {});
+                      showToast({ message: 'Diagnóstico copiado (sem conteúdo do livro).', type: 'success' });
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border px-3.5 text-xs font-semibold"
+                    style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Copiar diagnóstico</span>
                   </button>
                 )}
                 <button
@@ -2737,5 +2999,13 @@ export function EinkReaderModal({
         </div>
       </NativeSheet>
     </div>
+  );
+}
+
+export function EinkReaderModal(props) {
+  return (
+    <ReaderErrorBoundary onClose={props?.onClose}>
+      <EinkReaderModalInner {...props} />
+    </ReaderErrorBoundary>
   );
 }

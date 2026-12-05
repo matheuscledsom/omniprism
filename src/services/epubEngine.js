@@ -10,6 +10,11 @@
  */
 
 import { parseOpfMetadata, resolveSafeZipPath } from './bookImporter.js';
+import {
+  decodeBytesWithDeclaredEncoding,
+  findZipEntryRobust,
+  validateZipSafety,
+} from './epubInspector.js';
 
 let cachedJsZip = null;
 
@@ -88,16 +93,44 @@ function guessMimeFromPath(filePath = '') {
 export function sanitizeEpubXhtml(rawXhtml = '') {
   let html = String(rawXhtml || '');
 
-  // Extrai somente o miolo de <body> se existir documento completo
+  // Extrai somente o miolo de <body> se existir documento completo (tolerante a XHTML malformado sem </body>)
   const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
   if (bodyMatch) {
     html = bodyMatch[1];
   } else {
-    html = html
-      .replace(/<\?xml[\s\S]*?\?>/gi, '')
-      .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
-      .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, '')
-      .replace(/<\/?(?:html|body)\b[^>]*>/gi, '');
+    const openBodyMatch = html.match(/<body\b[^>]*>([\s\S]*)$/i);
+    if (openBodyMatch) {
+      html = openBodyMatch[1];
+    } else {
+      html = html
+        .replace(/<\?xml[\s\S]*?\?>/gi, '')
+        .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+        .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, '')
+        .replace(/<\/?(?:html|body)\b[^>]*>/gi, '');
+    }
+  }
+
+  // Fallback tolerante via parser HTML do navegador para XHTML malformado (sem executar scripts)
+  if (
+    typeof DOMParser !== 'undefined' &&
+    typeof XMLSerializer !== 'undefined' &&
+    /<[a-z]/i.test(html)
+  ) {
+    try {
+      const parsedDoc = new DOMParser().parseFromString(
+        `<!DOCTYPE html><html><body>${html}</body></html>`,
+        'text/html'
+      );
+      if (parsedDoc?.body) {
+        const serialized = new XMLSerializer().serializeToString(parsedDoc.body);
+        const unwrapped = serialized.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+        if (unwrapped?.[1]) {
+          html = unwrapped[1];
+        }
+      }
+    } catch {
+      // Segue com a sanitização regex abaixo
+    }
   }
 
   // Remove comentários HTML (incluindo condicionais)
@@ -207,8 +240,23 @@ export function sanitizeEpubXhtml(rawXhtml = '') {
       : '';
   });
 
-  // Remove SVG potencialmente malicioso com script/foreignObject
-  html = html.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '');
+  // Preserva imagem raster referenciada dentro de capa SVG (<svg><image href="..."/></svg>) antes de remover <svg>
+  html = html.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg>/gi, (_full, inner) => {
+    const imgMatch = String(inner || '').match(
+      /<image\b[^>]*(?:xlink:href|href)\s*=\s*(?:"([^"]+)"|'([^']+)')/i
+    );
+    const rawHref = String(imgMatch?.[1] || imgMatch?.[2] || '').trim();
+    const compact = rawHref.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (
+      rawHref &&
+      !compact.startsWith('javascript:') &&
+      !compact.startsWith('data:text/') &&
+      !/^(?:https?:|ftp:|file:|\/\/)/i.test(compact)
+    ) {
+      return `<img src="${escapeHtmlAttr(rawHref)}" alt="Capa" />`;
+    }
+    return '';
+  });
 
   return html.trim();
 }
@@ -258,21 +306,34 @@ function parseOpfStructure(opfXml = '', opfPath = '') {
   const ncxId = spineAttrs.toc || '';
 
   const spine = [];
+  const nonLinearSpine = [];
+  let missingManifestRefs = 0;
   const itemrefRe = /<(?:[a-z0-9_-]+:)?itemref\b([^>]*)\/?>/gi;
   let refMatch;
   while ((refMatch = itemrefRe.exec(opfXml)) !== null) {
     const attrs = parseTagAttrs(refMatch[1]);
-    if (!attrs.idref || attrs.linear === 'no') continue;
+    if (!attrs.idref) continue;
     const manifestEntry = manifestById.get(attrs.idref);
-    if (!manifestEntry || !manifestEntry.path) continue;
-    spine.push({
-      index: spine.length,
+    if (!manifestEntry || !manifestEntry.path) {
+      missingManifestRefs += 1;
+      continue;
+    }
+    const targetList = attrs.linear === 'no' ? nonLinearSpine : spine;
+    targetList.push({
+      index: targetList.length,
       id: manifestEntry.id,
       path: manifestEntry.path,
       href: manifestEntry.href,
       mediaType: manifestEntry.mediaType,
+      linear: attrs.linear !== 'no',
     });
   }
+
+  // Se todos os itens estavam marcados linear="no", utiliza-os em vez de falhar
+  const resolvedSpine = spine.length > 0 ? spine : nonLinearSpine;
+  resolvedSpine.forEach((entry, idx) => {
+    entry.index = idx;
+  });
 
   const navItem = manifestItems.find((it) => /\bnav\b/.test(it.properties)) || null;
   const ncxItem =
@@ -284,7 +345,8 @@ function parseOpfStructure(opfXml = '', opfPath = '') {
     opfDir,
     manifestById,
     manifestItems,
-    spine,
+    spine: resolvedSpine,
+    missingManifestRefs,
     navPath: navItem?.path || '',
     ncxPath: ncxItem?.path || '',
   };
@@ -349,18 +411,59 @@ function parseNcxToc(ncxXml = '', ncxPath = '', spineByPath = new Map()) {
 }
 
 function getZipEntryInsensitive(zip, targetPath) {
-  if (!targetPath) return null;
-  const direct = zip.file(targetPath);
-  if (direct) return direct;
-  const escaped = targetPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return zip.file(new RegExp(`^${escaped}$`, 'i'))?.[0] || null;
+  return findZipEntryRobust(zip, targetPath);
+}
+
+async function readZipEntryTextDecoded(entry) {
+  if (!entry) return '';
+  const bytes = await entry.async('uint8array');
+  return decodeBytesWithDeclaredEncoding(bytes);
+}
+
+/**
+ * Valida que ao menos um capitulo do spine renderiza texto nao vazio (ou imagem),
+ * evitando abrir o livro em "tela em branco" silenciosa.
+ */
+export async function validateEpubHasReadableText(
+  epubDoc,
+  { startChapterIndex = 0, maxChecks = 6 } = {}
+) {
+  if (!epubDoc || !epubDoc.chapterCount || typeof epubDoc.loadChapter !== 'function') {
+    return { hasContent: false, firstReadableChapterIndex: -1, checkedCount: 0 };
+  }
+  const total = epubDoc.chapterCount;
+  const order = [];
+  const safeStart = Math.max(0, Math.min(total - 1, Math.round(Number(startChapterIndex) || 0)));
+  order.push(safeStart);
+  for (let i = 0; i < total && order.length < Math.min(total, maxChecks); i += 1) {
+    if (!order.includes(i)) order.push(i);
+  }
+
+  let checkedCount = 0;
+  for (const chIdx of order) {
+    checkedCount += 1;
+    try {
+      const ch = await epubDoc.loadChapter(chIdx);
+      if (ch && !ch.chapterError) {
+        const hasText = Boolean(ch.plainText && ch.plainText.trim().length > 0);
+        const hasImage = /<img\b/i.test(ch.sanitizedHtml || '');
+        if (hasText || hasImage) {
+          return { hasContent: true, firstReadableChapterIndex: chIdx, checkedCount };
+        }
+      }
+    } catch {
+      // Continua testando os proximos capitulos
+    }
+  }
+
+  return { hasContent: false, firstReadableChapterIndex: -1, checkedCount };
 }
 
 /**
  * Abre um EPUB local (Blob/Uint8Array/ArrayBuffer) via `jszip` sob demanda,
  * fornecendo capítulos sanitizados, sumário (TOC), pré-carga ociosa e busca interna.
  */
-export async function openEpubDocument(blobOrBytes) {
+export async function openEpubDocument(blobOrBytes, options = {}) {
   let bytes;
   if (blobOrBytes instanceof Uint8Array) {
     bytes = blobOrBytes;
@@ -380,20 +483,40 @@ export async function openEpubDocument(blobOrBytes) {
     throw new Error('Não foi possível abrir o arquivo EPUB (ZIP corrompido).');
   }
 
+  const safety = validateZipSafety(zip, options.securityLimits);
+  if (!safety.ok) {
+    throw new Error(safety.reasons[0] || 'Arquivo EPUB rejeitado por proteção de segurança.');
+  }
+
   const containerEntry = getZipEntryInsensitive(zip, 'META-INF/container.xml');
   if (!containerEntry) {
     throw new Error('EPUB inválido: META-INF/container.xml não encontrado.');
   }
 
-  const containerXml = await containerEntry.async('string');
-  const rootfileMatch = containerXml.match(/full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
-  const opfPath = resolveSafeZipPath('', rootfileMatch ? rootfileMatch[1] || rootfileMatch[2] : '');
-  const opfEntry = getZipEntryInsensitive(zip, opfPath);
+  const containerXml = await readZipEntryTextDecoded(containerEntry);
+  const rootfileRe = /<(?:[a-z0-9_-]+:)?rootfile\b[^>]*full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+  let opfPath = '';
+  let opfEntry = null;
+  let rfMatch;
+  while ((rfMatch = rootfileRe.exec(containerXml)) !== null) {
+    const candidate = resolveSafeZipPath('', rfMatch[1] || rfMatch[2] || '');
+    const found = candidate ? getZipEntryInsensitive(zip, candidate) : null;
+    if (found) {
+      opfPath = candidate;
+      opfEntry = found;
+      break;
+    }
+  }
+  if (!opfEntry) {
+    const fallbackMatch = containerXml.match(/full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    opfPath = resolveSafeZipPath('', fallbackMatch ? fallbackMatch[1] || fallbackMatch[2] : '');
+    opfEntry = getZipEntryInsensitive(zip, opfPath);
+  }
   if (!opfEntry) {
     throw new Error('EPUB inválido: arquivo OPF não encontrado no pacote.');
   }
 
-  const opfXml = await opfEntry.async('string');
+  const opfXml = await readZipEntryTextDecoded(opfEntry);
   const meta = parseOpfMetadata(opfXml, opfPath);
   const structure = parseOpfStructure(opfXml, opfPath);
 
@@ -405,6 +528,7 @@ export async function openEpubDocument(blobOrBytes) {
   structure.spine.forEach((ch) => {
     spineByPath.set(ch.path, ch.index);
     spineByPath.set(ch.path.toLowerCase(), ch.index);
+    spineByPath.set(ch.path.normalize('NFC').toLowerCase(), ch.index);
   });
 
   // Extrai TOC (EPUB 3 nav -> EPUB 2 ncx -> fallback spine)
@@ -412,15 +536,23 @@ export async function openEpubDocument(blobOrBytes) {
   if (structure.navPath) {
     const navEntry = getZipEntryInsensitive(zip, structure.navPath);
     if (navEntry) {
-      const navXml = await navEntry.async('string');
-      toc = parseNavXhtmlToc(navXml, structure.navPath, spineByPath);
+      try {
+        const navXml = await readZipEntryTextDecoded(navEntry);
+        toc = parseNavXhtmlToc(navXml, structure.navPath, spineByPath);
+      } catch {
+        toc = [];
+      }
     }
   }
   if (toc.length === 0 && structure.ncxPath) {
     const ncxEntry = getZipEntryInsensitive(zip, structure.ncxPath);
     if (ncxEntry) {
-      const ncxXml = await ncxEntry.async('string');
-      toc = parseNcxToc(ncxXml, structure.ncxPath, spineByPath);
+      try {
+        const ncxXml = await readZipEntryTextDecoded(ncxEntry);
+        toc = parseNcxToc(ncxXml, structure.ncxPath, spineByPath);
+      } catch {
+        toc = [];
+      }
     }
   }
   const hasNativeToc = toc.length > 0;
@@ -492,6 +624,8 @@ export async function openEpubDocument(blobOrBytes) {
     });
   }
 
+  const createdBlobUrls = new Set();
+
   async function loadChapter(chapterIndex) {
     const idx = Math.max(0, Math.min(structure.spine.length - 1, Math.round(Number(chapterIndex) || 0)));
     if (chapterCache.has(idx)) {
@@ -499,28 +633,65 @@ export async function openEpubDocument(blobOrBytes) {
     }
 
     const spineItem = structure.spine[idx];
-    const entry = getZipEntryInsensitive(zip, spineItem.path);
-    const rawXhtml = entry ? await entry.async('string') : '';
-    const sanitized = sanitizeEpubXhtml(rawXhtml);
-    const htmlWithLocalImages = await resolveInlineZipImages(sanitized, spineItem.path);
-    const plainText = extractPlainTextFromHtml(htmlWithLocalImages);
-    const charLength = Math.max(1, plainText.length);
-    const wordCount = countWordsInText(plainText);
+    const title = chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`;
+    try {
+      const entry = getZipEntryInsensitive(zip, spineItem.path);
+      if (!entry) {
+        const placeholder = {
+          chapterIndex: idx,
+          path: spineItem.path,
+          title,
+          chapterError: true,
+          chapterErrorMessage: 'Arquivo deste capítulo não foi encontrado no pacote EPUB.',
+          sanitizedHtml:
+            '<p>Não foi possível carregar este capítulo (arquivo ausente no pacote). Você pode avançar para o próximo capítulo normalmente.</p>',
+          plainText: '',
+          charLength: 1,
+          wordCount: 0,
+        };
+        chapterCache.set(idx, placeholder);
+        return placeholder;
+      }
 
-    chapterCharLengths[idx] = charLength;
-    chapterWordCounts[idx] = wordCount;
+      const rawXhtml = await readZipEntryTextDecoded(entry);
+      const sanitized = sanitizeEpubXhtml(rawXhtml);
+      const htmlWithLocalImages = await resolveInlineZipImages(sanitized, spineItem.path);
+      const plainText = extractPlainTextFromHtml(htmlWithLocalImages);
+      const charLength = Math.max(1, plainText.length);
+      const wordCount = countWordsInText(plainText);
 
-    const chapterObj = {
-      chapterIndex: idx,
-      path: spineItem.path,
-      title: chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`,
-      sanitizedHtml: htmlWithLocalImages,
-      plainText,
-      charLength,
-      wordCount,
-    };
-    chapterCache.set(idx, chapterObj);
-    return chapterObj;
+      chapterCharLengths[idx] = charLength;
+      chapterWordCounts[idx] = wordCount;
+
+      const chapterObj = {
+        chapterIndex: idx,
+        path: spineItem.path,
+        title,
+        chapterError: false,
+        sanitizedHtml: htmlWithLocalImages,
+        plainText,
+        charLength,
+        wordCount,
+      };
+      chapterCache.set(idx, chapterObj);
+      return chapterObj;
+    } catch {
+      // Falha isolada: um capitulo quebrado nunca derruba o resto do livro
+      const placeholder = {
+        chapterIndex: idx,
+        path: spineItem.path,
+        title,
+        chapterError: true,
+        chapterErrorMessage: 'Erro ao interpretar o conteúdo deste capítulo.',
+        sanitizedHtml:
+          '<p>Não foi possível exibir este capítulo devido a um erro de formatação interna. Continue lendo pelos demais capítulos pelo Sumário ou avançando a página.</p>',
+        plainText: '',
+        charLength: 1,
+        wordCount: 0,
+      };
+      chapterCache.set(idx, placeholder);
+      return placeholder;
+    }
   }
 
   function preloadNextChapterIdle(currentChapterIndex) {
@@ -610,10 +781,21 @@ export async function openEpubDocument(blobOrBytes) {
     getChapterTitle: (idx) => chapterTitleByIndex.get(idx) || `Capítulo ${idx + 1}`,
     getChapterCharLengths: () => chapterCharLengths.slice(),
     getChapterWordCounts: () => chapterWordCounts.slice(),
+    missingManifestRefs: structure.missingManifestRefs || 0,
     loadChapter,
     preloadNextChapterIdle,
     searchBook,
-    destroy() {},
+    destroy() {
+      for (const url of createdBlobUrls) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Silencioso
+        }
+      }
+      createdBlobUrls.clear();
+      chapterCache.clear();
+    },
   };
 }
 
