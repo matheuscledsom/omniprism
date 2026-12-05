@@ -1,16 +1,23 @@
 import {
   Award,
   BarChart2,
+  BookOpen,
+  Calendar,
+  Clock,
   Sparkles,
+  TrendingUp,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { ReadingHeatmapWidget } from '../components/ReadingHeatmapWidget';
 import { VectorIcon } from '../components/VectorIcon';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
+import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
 import { NativeSegmentedControl } from '../components/native/NativeSegmentedControl';
 import { getDomainMeta, normalizeDomainId } from '../config/domainConfig';
 import { hapticTap } from '../lib/haptics';
+import { loadReaderPreferences } from '../lib/readerThemeTokens';
+import { computeReadingMetricsDashboard } from '../lib/readingTime';
 import {
   computeDomainStatsMetrics,
   computeGlobalOmniMetrics,
@@ -80,11 +87,46 @@ export function StatsScreen({
   const [viewScope, setViewScope] = useState('domain');
   const [rankingMode, setRankingMode] = useState('primary');
   const [breakdownTab, setBreakdownTab] = useState('primary');
+  const [libraryBooks, setLibraryBooks] = useState([]);
+  const [bookReadingSessions, setBookReadingSessions] = useState([]);
+  const [readerPrefs, setReaderPrefs] = useState(() => loadReaderPreferences());
 
   useEffect(() => {
     setRankingMode('primary');
     setBreakdownTab('primary');
   }, [cleanDomain, viewScope]);
+
+  // Carrega sessões reais de leitura do IndexedDB (`reading_sessions` da Biblioteca — sem misturar com check-ins de Cinema)
+  useEffect(() => {
+    if (cleanDomain !== 'reading' || viewScope !== 'domain') return undefined;
+    let cancelled = false;
+    setReaderPrefs(loadReaderPreferences());
+    import('../services/bookStorage.js')
+      .then(async (mod) => {
+        const [loadedBooks, loadedSessions] = await Promise.all([
+          mod.listBookFiles({ includeBlob: false }),
+          mod.listBookReadingSessions(),
+        ]);
+        if (!cancelled) {
+          setLibraryBooks(loadedBooks);
+          setBookReadingSessions(loadedSessions);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanDomain, viewScope]);
+
+  const readingTimeDashboard = useMemo(() => {
+    if (cleanDomain !== 'reading' || viewScope !== 'domain') return null;
+    return computeReadingMetricsDashboard({
+      books: libraryBooks,
+      works: items,
+      sessions: bookReadingSessions,
+      prefs: readerPrefs,
+    });
+  }, [cleanDomain, viewScope, libraryBooks, items, bookReadingSessions, readerPrefs]);
 
   const effectiveScopeKey = viewScope === 'global' ? 'global' : cleanDomain;
   const copy = DOMAIN_STATS_COPY[effectiveScopeKey] || DOMAIN_STATS_COPY.cinema;
@@ -402,6 +444,120 @@ export function StatsScreen({
           )}
         </section>
       </div>
+
+      {/* MÉTRICAS → LEITURA: Tempo de leitura real (IndexedDB reading_sessions, em NativeGroupedList) */}
+      {readingTimeDashboard && (
+        <div
+          data-testid="metrics-reading-time-section"
+          className="space-y-3"
+        >
+          <NativeGroupedList
+            header="Leitura · Tempo ativo"
+            footer={
+              readingTimeDashboard.hasEstimatedLegacy
+                ? 'Inclui histórico antigo sem tempo ativo (limitado a 30 min por sessão, marcado como estimado).'
+                : undefined
+            }
+          >
+            <NativeRow
+              icon={Clock}
+              title="Horas totais"
+              accessory={
+                <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
+                  <span>{readingTimeDashboard.totalLabel}</span>
+                  {readingTimeDashboard.hasEstimatedLegacy && (
+                    <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                      estimado
+                    </span>
+                  )}
+                </span>
+              }
+            />
+            <NativeRow
+              icon={Calendar}
+              iconTone="muted"
+              title="Horas no mês"
+              detail={`Mês local ${readingTimeDashboard.currentMonth}`}
+              accessory={
+                <span className="font-semibold text-ink tabular-nums">
+                  {readingTimeDashboard.monthLabel}
+                </span>
+              }
+            />
+            <NativeRow
+              icon={TrendingUp}
+              iconTone="muted"
+              title="Ritmo por dia"
+              detail={
+                readingTimeDashboard.activeDaysInMonth > 0
+                  ? `${readingTimeDashboard.activeDaysInMonth} ${
+                      readingTimeDashboard.activeDaysInMonth === 1 ? 'dia ativo' : 'dias ativos'
+                    } no mês`
+                  : 'Sem dias registrados neste mês'
+              }
+              accessory={
+                <span className="font-medium text-ink tabular-nums">
+                  {readingTimeDashboard.dailyPaceLabel}
+                </span>
+              }
+            />
+            <NativeRow
+              icon={BookOpen}
+              iconTone="muted"
+              title="Livros lidos no mês"
+              accessory={
+                <span className="font-semibold text-ink tabular-nums">
+                  {readingTimeDashboard.booksInMonthCount}
+                </span>
+              }
+            />
+          </NativeGroupedList>
+
+          {readingTimeDashboard.booksInMonth.length > 0 && (
+            <NativeGroupedList header="Livros do mês">
+              {readingTimeDashboard.booksInMonth.slice(0, 6).map((entry) => (
+                <NativeRow
+                  key={`month-${entry.bookId}`}
+                  title={entry.title}
+                  detail={entry.author || undefined}
+                  accessory={
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-ink tabular-nums">
+                      <span>{entry.durationLabel}</span>
+                      {entry.hasEstimated && (
+                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                          estimado
+                        </span>
+                      )}
+                    </span>
+                  }
+                />
+              ))}
+            </NativeGroupedList>
+          )}
+
+          {readingTimeDashboard.topBooksByHours.length > 0 && (
+            <NativeGroupedList header="Livros mais lidos (em horas)">
+              {readingTimeDashboard.topBooksByHours.slice(0, 5).map((entry, idx) => (
+                <NativeRow
+                  key={`top-${entry.bookId}`}
+                  title={`#${idx + 1} · ${entry.title}`}
+                  detail={entry.author || undefined}
+                  accessory={
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-accent tabular-nums">
+                      <span>{entry.durationLabel}</span>
+                      {entry.hasEstimated && (
+                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                          estimado
+                        </span>
+                      )}
+                    </span>
+                  }
+                />
+              ))}
+            </NativeGroupedList>
+          )}
+        </div>
+      )}
 
       {/* LINHA 3: Mapa de Sessões Horizontal Compacto + Omni Wrapped (PNG) */}
       <div className="space-y-2.5">

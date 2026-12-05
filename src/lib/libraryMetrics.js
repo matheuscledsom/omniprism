@@ -246,6 +246,14 @@ export function normalizeLibraryStatusFilter(raw) {
 
 export function computeSessionDurationSeconds(session) {
   if (!session || typeof session !== 'object') return 0;
+  if (
+    session.activeMs !== undefined &&
+    session.activeMs !== null &&
+    session.activeMs !== '' &&
+    Number.isFinite(Number(session.activeMs))
+  ) {
+    return Math.min(24 * 3600, Math.max(0, Math.round(Number(session.activeMs) / 1000)));
+  }
   const explicitSeconds = Number(session.durationSeconds);
   if (Number.isFinite(explicitSeconds) && explicitSeconds > 0) {
     return Math.min(24 * 3600, Math.round(explicitSeconds));

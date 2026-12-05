@@ -69,6 +69,10 @@ import {
   SESSION_AUTOSAVE_INTERVAL_MS,
 } from '../lib/readerSessionTracker.js';
 import {
+  computeReadingDatesPatch,
+  SESSION_IDLE_TIMEOUT_MS,
+} from '../lib/readingTime.js';
+import {
   buildReaderThemeTokens,
   HIGHLIGHT_STYLE_OPTIONS,
   loadReaderPreferences,
@@ -108,6 +112,7 @@ import {
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
+import { ReadingTimeSettingsList } from './ReadingTimeSettingsList.jsx';
 
 const THEME_OPTIONS = Object.freeze([
   { value: 'white', label: 'White' },
@@ -572,6 +577,9 @@ function EinkReaderModalInner({
   themeTokensRef.current = themeTokens;
   const bookHighlightsRef = useRef(book?.highlights || []);
   bookHighlightsRef.current = book?.highlights || [];
+  const bookRef = useRef(book);
+  bookRef.current = book;
+  const latestPositionRef = useRef(null);
   const currentCharOffsetRef = useRef(currentCharOffset);
   currentCharOffsetRef.current = currentCharOffset;
   const currentChapterIndexRef = useRef(currentChapterIndex);
@@ -1141,17 +1149,39 @@ function EinkReaderModalInner({
     };
   }, [bookId, reloadNonce, cleanupFormatResources]);
 
-  // Gravador de sessões (salva a cada ~15 s, visibilitychange, pagehide e ao fechar; ignora < 20 s)
+  // Gravador de sessões ativas (salva a cada ~15 s, pausa em visibilitychange/blur/idle 60 s,
+  // ignora < 10 s, divide na meia-noite local e unifica < 2 min)
   useEffect(() => {
     if (!book?.id || loading || loadError) return undefined;
 
+    const trackingEnabled = prefs.trackReadingTime !== false;
     const tracker = createReadingSessionTracker({
       bookId: book.id,
-      persistSession: (record) => saveBookReadingSession(record),
+      enabled: trackingEnabled,
+      idleTimeoutMs: SESSION_IDLE_TIMEOUT_MS,
+      initialPosition: latestPositionRef.current,
+      persistSession: async (record) => {
+        const res = await saveBookReadingSession(record);
+        if (res?.ok && bookRef.current && !bookRef.current.startedReadingAt && record?.localDate) {
+          updateBookFileMetadata(book.id, { startedReadingAt: record.localDate })
+            .then((upd) => {
+              if (upd?.ok) {
+                setBook((prev) =>
+                  prev && !prev.startedReadingAt
+                    ? { ...prev, startedReadingAt: record.localDate }
+                    : prev
+                );
+              }
+            })
+            .catch(() => {});
+        }
+        return res;
+      },
     });
     sessionTrackerRef.current = tracker;
 
     const interval = setInterval(() => {
+      tracker.checkIdle();
       tracker.flush().catch(() => {});
     }, SESSION_AUTOSAVE_INTERVAL_MS);
 
@@ -1165,23 +1195,46 @@ function EinkReaderModalInner({
       }
     };
 
+    const handleBlur = () => {
+      tracker.pause();
+      tracker.flush().catch(() => {});
+    };
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        tracker.resume();
+      }
+    };
+
+    const handleUserActivity = () => {
+      tracker.recordInteraction({ position: latestPositionRef.current });
+    };
+
     const handlePageHide = () => {
       tracker.flush({ forceClose: true }).catch(() => {});
       flushProgressNow();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pointerdown', handleUserActivity, { passive: true });
+    window.addEventListener('keydown', handleUserActivity, { passive: true });
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pointerdown', handleUserActivity);
+      window.removeEventListener('keydown', handleUserActivity);
       window.removeEventListener('pagehide', handlePageHide);
       tracker.flush({ forceClose: true }).catch(() => {});
       sessionTrackerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book?.id, loading, loadError]);
+  }, [book?.id, loading, loadError, prefs.trackReadingTime]);
 
   // Helpers de rolagem contínua real entre capítulos (EPUB OmniPrism e foliate-js)
   const scrollIframeToContinuousPosition = useCallback((doc, win, chIndex, charOffset, charLength) => {
@@ -1658,15 +1711,26 @@ function EinkReaderModalInner({
           ? 'reading'
           : 'unread';
 
+    const datesPatch = computeReadingDatesPatch(bookRef.current || {}, {
+      nextStatus,
+      progressPct: payload.progressPct,
+      hasReadingSession: true,
+    });
+
     const saved = await updateBookFileMetadata(payload.bookId, {
       locator: payload.locator,
       currentPage: payload.currentPage,
       totalPages: payload.totalPages,
       progressPct: payload.progressPct,
       status: nextStatus,
+      ...datesPatch,
       lastReadAt: nowIso,
       updatedAt: nowIso,
     });
+
+    if (saved.ok && saved.book) {
+      bookRef.current = { ...(bookRef.current || {}), ...datesPatch, status: nextStatus };
+    }
 
     if (saved.ok && payload.workId && typeof onSyncLinkedWork === 'function') {
       onSyncLinkedWork(payload.workId, {
@@ -1674,15 +1738,40 @@ function EinkReaderModalInner({
         currentPage: payload.currentPage,
         totalPages: catalogWork?.totalPages || payload.totalPages,
         status: bookStatusToCatalogStatus(nextStatus),
+        ...(datesPatch.startedReadingAt
+          ? {
+              startedReadingAt: datesPatch.startedReadingAt,
+              startDate: catalogWork?.startDate || datesPatch.startedReadingAt,
+            }
+          : {}),
+        ...(datesPatch.firstCompletedAt
+          ? { firstCompletedAt: datesPatch.firstCompletedAt }
+          : {}),
+        ...(datesPatch.rereads ? { rereads: datesPatch.rereads } : {}),
         updatedAt: nowIso,
         updated_at: nowIso,
       });
     }
     onBookUpdated?.();
-  }, [catalogWork?.totalPages, onSyncLinkedWork, onBookUpdated]);
+  }, [catalogWork?.totalPages, catalogWork?.startDate, onSyncLinkedWork, onBookUpdated]);
 
   useEffect(() => {
     if (!book?.id || loading || loadError) return;
+    const positionSnapshot =
+      book.format === 'epub'
+        ? {
+            chapterIndex: currentChapterIndex,
+            charOffset: currentCharOffset,
+            page: progressSnapshot.currentPage,
+            progressPct: progressSnapshot.progressPct,
+          }
+        : {
+            pageIndex: fixedPageIndex,
+            page: progressSnapshot.currentPage,
+            progressPct: progressSnapshot.progressPct,
+          };
+    latestPositionRef.current = positionSnapshot;
+
     const prevPage = lastSavedProgressRef.current;
     const nextPage = progressSnapshot.currentPage;
     if (prevPage > 0 && nextPage > prevPage) {
@@ -1690,7 +1779,10 @@ function EinkReaderModalInner({
       sessionTrackerRef.current?.recordProgress({
         deltaPages: delta,
         deltaWords: delta * ESTIMATED_WORDS_PER_PAGE,
+        position: positionSnapshot,
       });
+    } else {
+      sessionTrackerRef.current?.recordInteraction({ position: positionSnapshot });
     }
     lastSavedProgressRef.current = nextPage;
 
@@ -2498,6 +2590,7 @@ function EinkReaderModalInner({
     };
 
     const onPointerDown = (e) => {
+      sessionTrackerRef.current?.recordInteraction({ position: latestPositionRef.current });
       const isInteractive = Boolean(e.target?.closest?.('a, button, input, select, textarea'));
       const hasSel = String(win.getSelection?.()?.toString() || '').trim().length >= 2;
       handleGesturePointerDown(e.clientX, e.clientY, {
@@ -4043,6 +4136,19 @@ function EinkReaderModalInner({
               </div>
             </div>
           </div>
+
+          {/* Interruptores de tempo de leitura (divulgação progressiva) */}
+          <details className="border-t border-line pt-4">
+            <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted">
+              <span>Tempo de leitura e histórico</span>
+              <span className="text-[11px] font-medium normal-case text-subtle">
+                {prefs.trackReadingTime !== false ? 'Ativo' : 'Pausado'}
+              </span>
+            </summary>
+            <div className="pt-3">
+              <ReadingTimeSettingsList prefs={prefs} onUpdatePrefs={updatePrefs} />
+            </div>
+          </details>
         </div>
       </NativeSheet>
 

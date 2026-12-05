@@ -55,6 +55,10 @@ import {
   saveReaderPreferences,
 } from '../lib/readerThemeTokens.js';
 import {
+  computeBookReadingSummary,
+  computeReadingDatesPatch,
+} from '../lib/readingTime.js';
+import {
   createLibraryCollection,
   deleteBookFile,
   deleteLibraryCollection,
@@ -78,6 +82,8 @@ import {
 } from '../services/kindleClippings.js';
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
+import { ReadingDetailsSheet } from './ReadingDetailsSheet.jsx';
+import { ReadingTimeSettingsList } from './ReadingTimeSettingsList.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
 import { NativeStepper } from './native/NativeStepper.jsx';
@@ -194,11 +200,24 @@ export function MyLibrarySection({
   const [activeToolSheet, setActiveToolSheet] = useState(null); // null | 'pdfToEpub' | 'xteink' | 'coverStudio'
   const [coverStudioBookId, setCoverStudioBookId] = useState(null);
   const [linkSearchQuery, setLinkSearchQuery] = useState('');
+  const [readerPrefs, setReaderPrefs] = useState(() => loadReaderPreferences());
   const [globalEpubEngine, setGlobalEpubEngine] = useState(
     () => loadReaderPreferences().epubEngine
   );
+  const [readingDetailsBookId, setReadingDetailsBookId] = useState(null);
+  const [readingTimeSettingsOpen, setReadingTimeSettingsOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busyDetailAction, setBusyDetailAction] = useState(false);
+
+  const handleUpdateReaderPrefs = useCallback((patch) => {
+    setReaderPrefs((prev) => {
+      const next = saveReaderPreferences({ ...prev, ...patch });
+      if (patch?.epubEngine !== undefined) {
+        setGlobalEpubEngine(next.epubEngine);
+      }
+      return next;
+    });
+  }, []);
 
   // Folha de resolução de clippings do Kindle sem correspondência única
   const [pendingClippings, setPendingClippings] = useState([]);
@@ -298,6 +317,30 @@ export function MyLibrarySection({
     () => computeReadingTimeByBookMap(sessions),
     [sessions]
   );
+
+  const readingSummaryByBookId = useMemo(() => {
+    const map = new Map();
+    const worksById = new Map(
+      (Array.isArray(items) ? items : [])
+        .filter((it) => it && it.id)
+        .map((it) => [String(it.id), it])
+    );
+    for (const b of books) {
+      if (!b?.id) continue;
+      const linked = b.workId ? worksById.get(String(b.workId)) || null : null;
+      map.set(
+        b.id,
+        computeBookReadingSummary({
+          bookId: b.id,
+          book: b,
+          work: linked,
+          sessions,
+          prefs: readerPrefs,
+        })
+      );
+    }
+    return map;
+  }, [books, items, sessions, readerPrefs]);
 
   const collectionsByBookId = useMemo(() => {
     const map = new Map();
@@ -831,12 +874,17 @@ export function MyLibrarySection({
           ? 'reading'
           : 'unread';
     const nowIso = new Date().toISOString();
+    const datesPatch = computeReadingDatesPatch(book, {
+      nextStatus,
+      progressPct: nextPct,
+    });
 
     await updateBookFileMetadata(book.id, {
       currentPage: safeCurrent,
       totalPages: safeTotal,
       progressPct: nextPct,
       status: nextStatus,
+      ...datesPatch,
       updatedAt: nowIso,
     });
     if (book.workId && typeof onUpdateItem === 'function') {
@@ -845,6 +893,9 @@ export function MyLibrarySection({
         currentPage: safeCurrent,
         totalPages: safeTotal,
         status: nextStatus === 'completed' ? 'completed' : nextStatus === 'reading' ? 'playing' : 'queued',
+        ...(datesPatch.startedReadingAt ? { startedReadingAt: datesPatch.startedReadingAt } : {}),
+        ...(datesPatch.firstCompletedAt ? { firstCompletedAt: datesPatch.firstCompletedAt } : {}),
+        ...(datesPatch.rereads ? { rereads: datesPatch.rereads } : {}),
         updatedAt: nowIso,
         updated_at: nowIso,
       });
@@ -1482,13 +1533,27 @@ export function MyLibrarySection({
         data-testid="library-global-engine-selector"
         className="space-y-2"
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Motor de leitura (EPUB)
-          </p>
-          <span className="text-[11px] text-subtle">
-            Padrão para novos livros · pode trocar por livro
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Motor de leitura (EPUB)
+            </p>
+            <span className="text-[11px] text-subtle">
+              Padrão para novos livros · pode trocar por livro
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="library-reading-time-settings-btn"
+            onClick={() => {
+              hapticTap();
+              setReadingTimeSettingsOpen(true);
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3 text-xs font-medium text-ink hover:border-accent"
+          >
+            <Clock className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+            <span>Tempo de leitura</span>
+          </button>
         </div>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {EPUB_ENGINE_OPTIONS.map((opt) => {
@@ -1690,8 +1755,10 @@ export function MyLibrarySection({
           {visibleBooks.map((book) => {
             const pct = Math.round(resolveBookProgressPct(book));
             const remainingMetrics = computeBookRemainingMetrics(book);
+            const readingSummary = readingSummaryByBookId.get(book.id) || null;
             const readingSeconds = readingTimeByBook.get(book.id) || 0;
-            const readingDurationLabel = formatReadingDurationLabel(readingSeconds);
+            const readingDurationLabel =
+              readingSummary?.summaryLine || formatReadingDurationLabel(readingSeconds);
             const linkedWork = book.workId ? catalogWorkById.get(String(book.workId)) : null;
             const coverSrc = book.coverDataUrl || linkedWork?.coverUrl || '';
             const isMissingFile = book.hasLocalFile === false;
@@ -1790,13 +1857,23 @@ export function MyLibrarySection({
                         </p>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           {readingDurationLabel && (
-                            <span
+                            <button
+                              type="button"
                               data-testid={`library-book-time-${book.id}`}
-                              className="inline-flex items-center gap-1 font-medium text-muted"
+                              onClick={() => {
+                                hapticTap();
+                                setReadingDetailsBookId(book.id);
+                              }}
+                              className="inline-flex min-h-[44px] items-center gap-1.5 text-left font-medium text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px]"
                             >
                               <Clock className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
-                              <span>{readingDurationLabel}</span>
-                            </span>
+                              <span className="truncate">{readingDurationLabel}</span>
+                              {readingSummary?.hasEstimatedLegacy && (
+                                <span className="shrink-0 rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-subtle">
+                                  estimado
+                                </span>
+                              )}
+                            </button>
                           )}
                           {linkedWork && (
                             <span className="inline-flex items-center gap-1 truncate text-accent">
@@ -2030,11 +2107,31 @@ export function MyLibrarySection({
                 <p className="text-xs font-medium tabular-nums text-ink">
                   {computeBookRemainingMetrics(selectedBook).summaryLine}
                 </p>
-                {readingTimeByBook.get(selectedBook.id) > 0 && (
-                  <p className="text-xs tabular-nums text-muted">
-                    Tempo total lido: {formatReadingDurationLabel(readingTimeByBook.get(selectedBook.id))}
-                  </p>
-                )}
+                {(() => {
+                  const selSummary = readingSummaryByBookId.get(selectedBook.id);
+                  const line =
+                    selSummary?.summaryLine ||
+                    formatReadingDurationLabel(readingTimeByBook.get(selectedBook.id));
+                  if (!line) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        setReadingDetailsBookId(selectedBook.id);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-left text-xs tabular-nums text-accent hover:underline"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                      <span>{line}</span>
+                      {selSummary?.hasEstimatedLegacy && (
+                        <span className="rounded-[5px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                          estimado
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
 
@@ -2868,7 +2965,9 @@ export function MyLibrarySection({
             }
             onClose={() => {
               setReadingBookId(null);
-              setGlobalEpubEngine(loadReaderPreferences().epubEngine);
+              const latestPrefs = loadReaderPreferences();
+              setReaderPrefs(latestPrefs);
+              setGlobalEpubEngine(latestPrefs.epubEngine);
               loadLibrary();
             }}
             onSyncLinkedWork={onUpdateItem}
@@ -2876,6 +2975,28 @@ export function MyLibrarySection({
           />
         )}
       </Suspense>
+
+      {/* Detalhes de leitura (Fase 2 — NativeSheet) */}
+      <ReadingDetailsSheet
+        isOpen={Boolean(readingDetailsBookId)}
+        onClose={() => setReadingDetailsBookId(null)}
+        title={books.find((b) => b.id === readingDetailsBookId)?.title || ''}
+        summary={readingDetailsBookId ? readingSummaryByBookId.get(readingDetailsBookId) : null}
+        prefs={readerPrefs}
+      />
+
+      {/* Interruptores de tempo de leitura (Fase 2 — movido para Config. da Biblioteca na Fase 3) */}
+      <NativeSheet
+        isOpen={readingTimeSettingsOpen}
+        onClose={() => setReadingTimeSettingsOpen(false)}
+        title="Tempo de leitura"
+        cancelLabel="Fechar"
+      >
+        <ReadingTimeSettingsList
+          prefs={readerPrefs}
+          onUpdatePrefs={handleUpdateReaderPrefs}
+        />
+      </NativeSheet>
     </section>
   );
 }
