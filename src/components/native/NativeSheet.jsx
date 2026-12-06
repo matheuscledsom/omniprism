@@ -150,7 +150,10 @@ export function NativeSheet({
   return (
     <div
       data-native-sheet-backdrop="true"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
+      data-reduced-motion={isReduced ? 'true' : 'false'}
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4 ${
+        isReduced ? '' : 'native-sheet-backdrop-enter'
+      }`}
       onClick={() => onClose?.()}
     >
       <div
@@ -162,7 +165,9 @@ export function NativeSheet({
         data-native-sheet="true"
         data-reduced-motion={isReduced ? 'true' : 'false'}
         onClick={(e) => e.stopPropagation()}
-        className="native-ui flex max-h-[92dvh] w-full flex-col overflow-hidden sm:max-w-lg"
+        className={`native-ui flex max-h-[92dvh] w-full flex-col overflow-hidden sm:max-w-lg ${
+          isReduced ? '' : 'native-sheet-panel-enter'
+        }`}
         style={{
           backgroundColor: 'var(--native-surface-grouped)',
           color: 'var(--native-text-primary)',

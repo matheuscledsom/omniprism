@@ -33,6 +33,11 @@ const ReleaseHistoryModal = lazy(() =>
     default: m.ReleaseHistoryModal,
   }))
 );
+const HomeWeeklyRhythmCard = lazy(() =>
+  import('../components/HomeWeeklyRhythmCard').then((m) => ({
+    default: m.HomeWeeklyRhythmCard,
+  }))
+);
 import { StarRatingDisplay } from '../components/StarRatingPicker';
 import {
   domainConfig,
@@ -58,6 +63,8 @@ export function HomeScreen({
   activeDomain = 'cinema',
   onSelectDomain,
   profile = null,
+  readingSessions = [],
+  dailyLogs = {},
   loading = false,
   themeMode = 'dark',
   geminiKey = '',
@@ -460,6 +467,16 @@ export function HomeScreen({
               </div>
             )}
           </section>
+
+          {/* Resumo semanal discreto "Seu Ritmo" (7 dias, carregado sob demanda) */}
+          <Suspense fallback={null}>
+            <HomeWeeklyRhythmCard
+              items={items}
+              readingSessions={readingSessions}
+              dailyLogs={dailyLogs}
+              domainFilter={homeFilterDomain}
+            />
+          </Suspense>
 
           {/* Confirmação ao avançar +1 Ep alcançando/passando o total conhecido */}
           {completionPrompt?.work && (

@@ -1706,7 +1706,12 @@ export function MyLibrarySection({
               <div
                 key={book.id}
                 data-testid={`library-book-card-${book.id}`}
-                style={{ contain: 'layout paint' }}
+                data-library-virtual-item="true"
+                style={{
+                  contain: 'layout paint',
+                  contentVisibility: 'auto',
+                  containIntrinsicSize: 'auto 310px',
+                }}
                 className="flex flex-col overflow-hidden rounded-[12px] border border-line bg-card"
               >
                 <button
@@ -1828,7 +1833,12 @@ export function MyLibrarySection({
               <article
                 key={book.id}
                 data-testid={`library-book-card-${book.id}`}
-                style={{ contain: 'layout paint' }}
+                data-library-virtual-item="true"
+                style={{
+                  contain: 'layout paint',
+                  contentVisibility: 'auto',
+                  containIntrinsicSize: 'auto 190px',
+                }}
                 className="overflow-hidden rounded-[12px] border border-line bg-card"
               >
                 <div className="space-y-3 p-3.5">

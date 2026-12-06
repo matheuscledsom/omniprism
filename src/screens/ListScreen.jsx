@@ -676,6 +676,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    selectedWorldContextFilter,
     deferredQuery,
     sortBy,
     cardFields.creator,
@@ -685,6 +686,7 @@ export function ListScreen({
   const filteredAndSortedItems =
     domainScopedItems.length > WORKER_ITEM_THRESHOLD &&
     !onlyPhysical &&
+    !selectedWorldContextFilter &&
     Array.isArray(workerResult)
       ? workerResult
       : syncFilteredItems;
@@ -700,6 +702,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    selectedWorldContextFilter,
     deferredQuery,
     sortBy,
     layoutMode,

@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 
 const SHORTCUTS_LIST = [
   { keys: 'Ctrl + K / Cmd + K', description: 'Abrir Paleta de Comandos global' },
-  { keys: '/', description: 'Focar busca rápida no Catálogo' },
+  { keys: '/', description: 'Abrir Busca Global rápida (ou focar Estante)' },
   { keys: 'g  h', description: 'Ir para Início (Home)' },
   { keys: 'g  a', description: 'Ir para Catálogo / Estante' },
   { keys: 'g  m', description: 'Ir para Métricas' },

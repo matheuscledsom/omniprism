@@ -1,13 +1,124 @@
 import { getRegisteredCommands } from '../lib/commandRegistry.js';
 import { getDisplayTitles } from '../utils/backlogHelpers.js';
 
+export const GLOBAL_SEARCH_RECENT_KEY = 'omniprism_global_search_recent_v1';
+export const MAX_RECENT_GLOBAL_SEARCHES = 5;
+
+/**
+ * Normaliza texto para busca global insensível a maiúsculas e acentos.
+ */
+export function normalizeSearchText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function getSafeStorage(storage) {
+  if (storage && typeof storage.getItem === 'function') return storage;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage;
+  }
+  return null;
+}
+
+export function loadRecentGlobalSearches(storage = null) {
+  const store = getSafeStorage(storage);
+  if (!store) return [];
+  try {
+    const raw = store.getItem(GLOBAL_SEARCH_RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((entry) => String(entry || '').trim())
+      .filter((entry) => entry.length >= 2)
+      .slice(0, MAX_RECENT_GLOBAL_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentGlobalSearch(query, storage = null) {
+  const clean = String(query || '').trim();
+  if (clean.length < 2) return loadRecentGlobalSearches(storage);
+  const store = getSafeStorage(storage);
+  const current = loadRecentGlobalSearches(store);
+  const normalizedTarget = normalizeSearchText(clean);
+  const next = [
+    clean,
+    ...current.filter((entry) => normalizeSearchText(entry) !== normalizedTarget),
+  ].slice(0, MAX_RECENT_GLOBAL_SEARCHES);
+  if (store) {
+    try {
+      store.setItem(GLOBAL_SEARCH_RECENT_KEY, JSON.stringify(next));
+    } catch {
+      // Ignora erro de quota/privacidade
+    }
+  }
+  return next;
+}
+
+export function clearRecentGlobalSearches(storage = null) {
+  const store = getSafeStorage(storage);
+  if (store) {
+    try {
+      store.removeItem(GLOBAL_SEARCH_RECENT_KEY);
+    } catch {
+      // Ignora erro de storage
+    }
+  }
+  return [];
+}
+
+function collectWorkNotesAndQuotes(item) {
+  const chunks = [];
+  if (item.personalNotes) chunks.push(String(item.personalNotes));
+  if (item.review) chunks.push(String(item.review));
+  if (item.favoriteQuote) chunks.push(String(item.favoriteQuote));
+  if (Array.isArray(item.quotes)) {
+    for (const q of item.quotes) {
+      if (typeof q === 'string' && q.trim()) chunks.push(q);
+      else if (q && typeof q.text === 'string' && q.text.trim()) chunks.push(q.text);
+    }
+  }
+  if (Array.isArray(item.highlights)) {
+    for (const hl of item.highlights) {
+      if (!hl) continue;
+      if (hl.text) chunks.push(String(hl.text));
+      if (hl.note) chunks.push(String(hl.note));
+    }
+  }
+  if (Array.isArray(item.playSessions)) {
+    for (const ps of item.playSessions) {
+      if (ps?.note) chunks.push(String(ps.note));
+    }
+  }
+  return chunks;
+}
+
+function findMatchingSnippet(chunks, normalizedQuery) {
+  if (!normalizedQuery || !Array.isArray(chunks) || chunks.length === 0) return '';
+  for (const raw of chunks) {
+    const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    if (normalizeSearchText(clean).includes(normalizedQuery)) {
+      return clean.length > 72 ? `${clean.slice(0, 72)}...` : clean;
+    }
+  }
+  return '';
+}
+
 export function buildCommandPaletteEntries({
   query = '',
   items = [],
   collections = [],
+  libraryBooks = [],
   onNavigateTab,
   onSelectItem,
   onSelectCollection,
+  onSelectLibraryBook,
   onOpenThemeStudio,
   onOpenRoulette,
   onExportBackup,
@@ -17,7 +128,7 @@ export function buildCommandPaletteEntries({
   onOpenDiagnostics,
   onCycleTheme,
 }) {
-  const q = String(query || '').trim().toLowerCase();
+  const q = normalizeSearchText(query);
 
   const actions = [
     {
@@ -127,7 +238,9 @@ export function buildCommandPaletteEntries({
       hint: cmd.hint || '',
       iconKey: cmd.iconKey || 'command',
       order: cmd.order ?? 100,
-      searchBlob: `${cmd.label} ${cmd.hint} ${cmd.kind} ${(cmd.keywords || []).join(' ')}`.toLowerCase(),
+      searchBlob: normalizeSearchText(
+        `${cmd.label} ${cmd.hint} ${cmd.kind} ${(cmd.keywords || []).join(' ')}`
+      ),
       run: () => cmd.run?.({ items, collections, query }),
     })
   );
@@ -136,7 +249,7 @@ export function buildCommandPaletteEntries({
   const regularDynamic = dynamicCommands.filter((c) => c.order >= 50);
   const staticActions = actions.map((a) => ({
     ...a,
-    searchBlob: `${a.label} ${a.hint} ${a.kind}`.toLowerCase(),
+    searchBlob: normalizeSearchText(`${a.label} ${a.hint} ${a.kind}`),
   }));
 
   const allActions = [
@@ -149,18 +262,103 @@ export function buildCommandPaletteEntries({
     .filter((i) => i && i.inBacklog !== false)
     .map((item) => {
       const titles = getDisplayTitles(item, 'bilingual');
-      const creator = item.director || item.studio || item.author || '';
-      const franchiseLabel = item.franchiseName || item.seriesName || '';
+      const creators = [item.creator, item.director, item.studio, item.author]
+        .filter(Boolean)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx);
+      const creatorLabel = creators[0] || '';
+      const universeLabel = item.universeName || item.franchiseName || item.seriesName || '';
+      const notesChunks = collectWorkNotesAndQuotes(item);
+      const baseBlob = normalizeSearchText(
+        [
+          item.title,
+          item.originalTitle,
+          ...creators,
+          item.imdbId,
+          item.universeName,
+          item.franchiseName,
+          item.seriesName,
+          item.currentArc,
+          item.gamePlatform,
+          item.gameStore,
+          ...(Array.isArray(item.genres) ? item.genres : []),
+          ...(Array.isArray(item.tags) ? item.tags : []),
+        ]
+          .filter(Boolean)
+          .join(' ')
+      );
+      const notesBlob = notesChunks.length > 0 ? normalizeSearchText(notesChunks.join(' ')) : '';
+
+      let hint =
+        [creatorLabel, item.releaseYear, universeLabel].filter(Boolean).join(' · ') ||
+        'Obra catalogada';
+
+      if (q && !baseBlob.includes(q) && notesBlob.includes(q)) {
+        const snippet = findMatchingSnippet(notesChunks, q);
+        if (snippet) {
+          hint = `Nota/Destaque: "${snippet}"`;
+        }
+      }
+
       return {
         id: `work-${item.id}`,
         kind: 'Catálogo',
         label: titles.primary || item.title,
-        hint:
-          [creator, item.releaseYear, franchiseLabel].filter(Boolean).join(' · ') ||
-          'Obra catalogada',
-        searchBlob: `${item.title || ''} ${item.originalTitle || ''} ${creator} ${item.imdbId || ''} ${franchiseLabel} ${(item.genres || []).join(' ')}`.toLowerCase(),
+        hint,
+        searchBlob: notesBlob ? `${baseBlob} ${notesBlob}` : baseBlob,
         iconKey: 'film',
+        recordSearch: true,
         run: () => onSelectItem?.(item),
+      };
+    });
+
+  const libraryBookEntries = (Array.isArray(libraryBooks) ? libraryBooks : [])
+    .filter((book) => book && book.id)
+    .map((book) => {
+      const noteChunks = [];
+      if (Array.isArray(book.highlights)) {
+        for (const hl of book.highlights) {
+          if (hl?.text) noteChunks.push(String(hl.text));
+          if (hl?.note) noteChunks.push(String(hl.note));
+        }
+      }
+      if (Array.isArray(book.bookmarks)) {
+        for (const bm of book.bookmarks) {
+          if (bm?.excerpt) noteChunks.push(String(bm.excerpt));
+          if (bm?.chapterTitle) noteChunks.push(String(bm.chapterTitle));
+          if (bm?.label) noteChunks.push(String(bm.label));
+        }
+      }
+      const baseBlob = normalizeSearchText(
+        [book.title, book.author, book.series, book.format].filter(Boolean).join(' ')
+      );
+      const notesBlob = noteChunks.length > 0 ? normalizeSearchText(noteChunks.join(' ')) : '';
+      let hint =
+        [book.author, String(book.format || 'EPUB').toUpperCase()]
+          .filter(Boolean)
+          .join(' · ') || 'Livro na Biblioteca local';
+
+      if (q && !baseBlob.includes(q) && notesBlob.includes(q)) {
+        const snippet = findMatchingSnippet(noteChunks, q);
+        if (snippet) {
+          hint = `Trecho no leitor: "${snippet}"`;
+        }
+      }
+
+      return {
+        id: `libbook-${book.id}`,
+        kind: 'Biblioteca',
+        label: book.title || 'Livro sem título',
+        hint,
+        searchBlob: notesBlob ? `${baseBlob} ${notesBlob}` : baseBlob,
+        iconKey: 'book',
+        recordSearch: true,
+        run: () => {
+          if (typeof onSelectLibraryBook === 'function') {
+            onSelectLibraryBook(book);
+          } else {
+            onNavigateTab?.('library');
+          }
+        },
       };
     });
 
@@ -169,8 +367,9 @@ export function buildCommandPaletteEntries({
     kind: 'Coleção',
     label: col.name,
     hint: 'Abrir coleção no Catálogo',
-    searchBlob: String(col.name || '').toLowerCase(),
+    searchBlob: normalizeSearchText(col.name || ''),
     iconKey: 'folder',
+    recordSearch: true,
     run: () => {
       onSelectCollection?.(col.id);
       onNavigateTab?.('list');
@@ -190,9 +389,11 @@ export function buildCommandPaletteEntries({
   const matchedActions = allActions.filter((a) => a.searchBlob.includes(q));
   const matchedCollections = collectionEntries.filter((c) => c.searchBlob.includes(q));
   const matchedWorks = workEntries.filter((b) => b.searchBlob.includes(q));
+  const matchedLibraryBooks = libraryBookEntries.filter((b) => b.searchBlob.includes(q));
 
   return [
     ...matchedWorks.slice(0, 8),
+    ...matchedLibraryBooks.slice(0, 5),
     ...matchedCollections.slice(0, 4),
     ...matchedActions.slice(0, 8),
   ];

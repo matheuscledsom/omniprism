@@ -1,6 +1,8 @@
 import {
   Activity,
   BarChart3,
+  BookOpen,
+  Clock,
   Cloud,
   Command,
   Download,
@@ -16,12 +18,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { buildCommandPaletteEntries } from './commandPaletteSearch';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildCommandPaletteEntries,
+  clearRecentGlobalSearches,
+  loadRecentGlobalSearches,
+  recordRecentGlobalSearch,
+} from './commandPaletteSearch';
 
 const ICON_MAP = {
   home: Home,
   film: Film,
+  book: BookOpen,
   plus: Plus,
   stats: BarChart3,
   users: Users,
@@ -41,9 +49,11 @@ export function CommandPalette({
   onClose,
   items = [],
   collections = [],
+  libraryBooksOverride = null,
   onNavigateTab,
   onSelectItem,
   onSelectCollection,
+  onSelectLibraryBook,
   onOpenThemeStudio,
   onOpenRoulette,
   onExportBackup,
@@ -54,18 +64,27 @@ export function CommandPalette({
   onCycleTheme,
 }) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentGlobalSearches());
+  const [loadedLibraryBooks, setLoadedLibraryBooks] = useState([]);
   const inputRef = useRef(null);
+
+  const effectiveLibraryBooks = Array.isArray(libraryBooksOverride)
+    ? libraryBooksOverride
+    : loadedLibraryBooks;
 
   const results = useMemo(
     () =>
       buildCommandPaletteEntries({
-        query,
+        query: deferredQuery,
         items,
         collections,
+        libraryBooks: effectiveLibraryBooks,
         onNavigateTab,
         onSelectItem,
         onSelectCollection,
+        onSelectLibraryBook,
         onOpenThemeStudio,
         onOpenRoulette,
         onExportBackup,
@@ -76,12 +95,14 @@ export function CommandPalette({
         onCycleTheme,
       }),
     [
-      query,
+      deferredQuery,
       items,
       collections,
+      effectiveLibraryBooks,
       onNavigateTab,
       onSelectItem,
       onSelectCollection,
+      onSelectLibraryBook,
       onOpenThemeStudio,
       onOpenRoulette,
       onExportBackup,
@@ -98,27 +119,50 @@ export function CommandPalette({
     const prevFocus = document.activeElement;
     setQuery('');
     setActiveIndex(0);
+    setRecentSearches(loadRecentGlobalSearches());
     const id = requestAnimationFrame(() => inputRef.current?.focus());
+
+    let cancelled = false;
+    if (!Array.isArray(libraryBooksOverride)) {
+      import('../services/bookStorage.js')
+        .then((mod) => mod.listBookFiles?.({ includeBlob: false }))
+        .then((books) => {
+          if (!cancelled && Array.isArray(books)) {
+            setLoadedLibraryBooks(books);
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      cancelled = true;
       cancelAnimationFrame(id);
       if (prevFocus && typeof prevFocus.focus === 'function') {
         prevFocus.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, libraryBooksOverride]);
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [query]);
+  }, [deferredQuery]);
 
   if (!isOpen) return null;
 
   const activeEntry = results[activeIndex] || null;
+  const trimmedQuery = query.trim();
 
   const handleExecute = (entry) => {
     if (!entry) return;
+    if (trimmedQuery.length >= 2) {
+      setRecentSearches(recordRecentGlobalSearch(trimmedQuery));
+    }
     onClose?.();
     entry.run?.();
+  };
+
+  const handleClearRecents = () => {
+    setRecentSearches(clearRecentGlobalSearches());
   };
 
   const handleKeyDown = (e) => {
@@ -184,7 +228,7 @@ export function CommandPalette({
             aria-label="Buscar obras, coleções ou comandos"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar filmes, livros, games, álbuns e coleções... (Ctrl+K)"
+            placeholder="Buscar títulos, autores, universos, notas ou livros... (/)"
             className="min-h-[44px] min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-subtle focus:outline-none"
           />
           <button
@@ -196,6 +240,44 @@ export function CommandPalette({
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
+
+        {/* Histórico local das últimas 5 buscas quando o campo está vazio */}
+        {!trimmedQuery && recentSearches.length > 0 && (
+          <div
+            data-testid="command-palette-recent-searches"
+            className="border-b border-line bg-app/60 px-3 py-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                <Clock className="h-3 w-3" strokeWidth={1.6} />
+                Buscas recentes
+              </span>
+              <button
+                type="button"
+                data-testid="command-palette-clear-recents-btn"
+                onClick={handleClearRecents}
+                className="inline-flex min-h-[44px] items-center px-1.5 text-[11px] font-medium text-muted hover:text-ink"
+              >
+                Limpar
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {recentSearches.map((recent) => (
+                <button
+                  key={recent}
+                  type="button"
+                  onClick={() => {
+                    setQuery(recent);
+                    inputRef.current?.focus();
+                  }}
+                  className="inline-flex min-h-[44px] max-w-full items-center rounded-[8px] border border-line bg-card px-2.5 text-xs font-medium text-ink hover:border-accent hover:text-accent"
+                >
+                  <span className="truncate max-w-[180px]">{recent}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div role="status" aria-live="polite" className="sr-only">
           {results.length === 0
@@ -228,7 +310,7 @@ export function CommandPalette({
                     type="button"
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => handleExecute(entry)}
-                    className={`flex min-h-[46px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors ${
+                    className={`flex min-h-[46px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors motion-reduce:transition-none ${
                       isSelected ? 'bg-accent/15 text-ink' : 'bg-card text-ink hover:bg-app'
                     }`}
                   >
