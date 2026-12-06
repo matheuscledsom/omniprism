@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -81,8 +82,10 @@ import { createUuid, triggerFileDownload } from '../services/codiceDatabase.js';
 import {
   isKindleClippingsFile,
   matchKindleBooksToLibrary,
+  mergeKindleClippingsIdempotent,
   parseKindleClippings,
 } from '../services/kindleClippings.js';
+import { XTEINK_UI_LABEL } from '../config/xteinkProfile.js';
 import {
   LibrarySettingsSheetContent,
   useSharedReaderPreferences,
@@ -106,6 +109,21 @@ const PdfToEpubSheet = lazy(() =>
 const XteinkOptimizerSheet = lazy(() =>
   import('./LibraryToolsSheets.jsx').then((m) => ({ default: m.XteinkOptimizerSheet }))
 );
+
+const KindleSyncSheet = lazy(() =>
+  import('./LibraryToolsSheets.jsx').then((m) => ({ default: m.KindleSyncSheet }))
+);
+
+const AUTO_OPTIMIZE_IMPORT_STORAGE_KEY = 'omniprism_auto_optimize_eink_v1';
+
+function loadAutoOptimizeOnImportPref() {
+  try {
+    return typeof localStorage !== 'undefined' &&
+      localStorage.getItem(AUTO_OPTIMIZE_IMPORT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const BookCoverStudioModal = lazy(() =>
   import('./BookCoverStudioModal.jsx').then((m) => ({ default: m.BookCoverStudioModal }))
@@ -198,6 +216,8 @@ export function MyLibrarySection({
   const [importing, setImporting] = useState(false);
   const [importQueue, setImportQueue] = useState([]);
   const [importNotices, setImportNotices] = useState([]);
+  const [autoOptimizeOnImport, setAutoOptimizeOnImport] = useState(loadAutoOptimizeOnImportPref);
+  const [autoOptimizedCopies, setAutoOptimizedCopies] = useState([]);
   const abortControllerRef = useRef(null);
   const fileInputRef = useRef(null);
   const clippingsInputRef = useRef(null);
@@ -531,9 +551,15 @@ export function MyLibrarySection({
             );
 
             for (const item of matched) {
-              const merged = mergeBookHighlights(item.book.highlights, item.group.entries);
-              await updateBookFileMetadata(item.book.id, { highlights: merged });
-              clippingsAddedTotal += item.group.entries.length;
+              const dedup = mergeKindleClippingsIdempotent(
+                item.book.highlights,
+                item.group.entries,
+                { normalizedTitle: item.group.normalizedTitle }
+              );
+              if (dedup.addedCount > 0) {
+                await updateBookFileMetadata(item.book.id, { highlights: dedup.merged });
+                clippingsAddedTotal += dedup.addedCount;
+              }
             }
 
             if (needsResolution.length > 0) {
@@ -593,6 +619,49 @@ export function MyLibrarySection({
                 type: 'warning',
                 text: `${file.name}: ${result.largeFileWarning}`,
               });
+            }
+
+            // Cópia otimizada automática opcional (opt-in, desligada por padrão)
+            if (
+              autoOptimizeOnImport &&
+              lowerName.endsWith('.epub') &&
+              result.book?.drmStatus !== 'drm' &&
+              !controller.signal.aborted
+            ) {
+              try {
+                updateQueueItem(i, {
+                  status: 'running',
+                  stage: `Gerando cópia ${XTEINK_UI_LABEL}/Kindle...`,
+                  pct: 92,
+                });
+                const { optimizeEpubForXteink } = await import('../services/xteinkOptimizer.js');
+                const optOutcome = await optimizeEpubForXteink(file, {
+                  fileName: file.name,
+                  profileId: 'xteink',
+                  fat32Safe: true,
+                  signal: controller.signal,
+                });
+                if (optOutcome.ok && optOutcome.blob) {
+                  setAutoOptimizedCopies((prev) => [
+                    {
+                      id: `${Date.now()}-${i}`,
+                      title: result.book?.title || file.name,
+                      fileName: optOutcome.fileName,
+                      blob: optOutcome.blob,
+                      savedPct: optOutcome.report.savedPct,
+                    },
+                    ...prev.slice(0, 7),
+                  ]);
+                  updateQueueItem(i, {
+                    status: 'done',
+                    stage: 'Importado + cópia pronta',
+                    pct: 100,
+                    message: `${optOutcome.fileName} pronto para baixar.`,
+                  });
+                }
+              } catch {
+                // Otimização automática é opcional e nunca falha a importação original
+              }
             }
           } else if (result.duplicate) {
             updateQueueItem(i, {
@@ -1464,6 +1533,58 @@ export function MyLibrarySection({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {/* Cópias otimizadas automaticamente prontas para baixar/enviar */}
+      {autoOptimizedCopies.length > 0 && !importing && (
+        <div
+          data-testid="library-auto-optimized-ready"
+          className="rounded-[12px] border border-accent bg-card p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <Check className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
+              <span>Cópias {XTEINK_UI_LABEL}/Kindle prontas</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAutoOptimizedCopies([])}
+              aria-label="Limpar cópias otimizadas prontas"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] text-muted hover:text-ink"
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
+          <div className="divide-y divide-line">
+            {autoOptimizedCopies.map((copy) => (
+              <div
+                key={copy.id}
+                className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-ink">{copy.fileName}</p>
+                  {copy.savedPct > 0 && (
+                    <p className="text-[11px] tabular-nums text-subtle">
+                      −{copy.savedPct}% menor que o original
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    triggerFileDownload(copy.blob, copy.fileName);
+                    showToast({ message: `Arquivo ${copy.fileName} baixado.`, type: 'success' });
+                  }}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+                >
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Baixar</span>
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -2856,6 +2977,17 @@ export function MyLibrarySection({
             isOpen
             onClose={() => setActiveToolSheet(null)}
             books={books}
+            collections={libraryCollections}
+            onLibraryChanged={loadLibrary}
+          />
+        )}
+        {activeToolSheet === 'kindleSync' && (
+          <KindleSyncSheet
+            isOpen
+            onClose={() => setActiveToolSheet(null)}
+            books={books}
+            catalogItems={items}
+            onUpdateItem={onUpdateItem}
             onLibraryChanged={loadLibrary}
           />
         )}
@@ -2956,14 +3088,45 @@ export function MyLibrarySection({
             <NativeRow
               icon={Upload}
               title="Importar My Clippings.txt"
-              detail="Importa destaques e notas diretamente do Kindle"
+              detail="Sincronia idempotente, progresso e vocabulário (vocab.db / CSV)"
               chevron
               onClick={() => {
                 setToolsDrawerOpen(false);
-                clippingsInputRef.current?.click();
+                setSelectedBookId(null);
+                setActiveToolSheet('kindleSync');
               }}
             />
           </NativeGroupedList>
+
+          <div className="mt-4 space-y-2 rounded-[12px] border border-line bg-card p-3">
+            <span className="block text-xs font-semibold text-ink">
+              Gerar cópia otimizada para {XTEINK_UI_LABEL}/Kindle automaticamente
+            </span>
+            <p className="text-[11px] leading-relaxed text-subtle">
+              Quando ativado, cada EPUB sem DRM importado gera também uma cópia pronta para baixar
+              e copiar no cartão SD ou enviar ao Kindle.
+            </p>
+            <NativeSegmentedControl
+              ariaLabel="Gerar cópia otimizada automaticamente ao importar EPUB"
+              options={[
+                { value: 'off', label: 'Desativado' },
+                { value: 'on', label: 'Ativado' },
+              ]}
+              value={autoOptimizeOnImport ? 'on' : 'off'}
+              onChange={(val) => {
+                hapticTap();
+                const enabled = val === 'on';
+                setAutoOptimizeOnImport(enabled);
+                try {
+                  if (typeof localStorage !== 'undefined') {
+                    localStorage.setItem(AUTO_OPTIMIZE_IMPORT_STORAGE_KEY, enabled ? '1' : '0');
+                  }
+                } catch {
+                  // Storage indisponível
+                }
+              }}
+            />
+          </div>
         </div>
       </NativeSheet>
 

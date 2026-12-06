@@ -102,6 +102,7 @@ export default defineConfig({
           '**/xteinkOptimizer-*.js',
           '**/epubValidator-*.js',
           '**/epubInspector-*.js',
+          '**/kindleVocabImporter-*.js',
           '**/bookCoverLayout-*.js',
           '**/BookCoverStudioModal-*.js',
           '**/LibraryToolsSheets-*.js',

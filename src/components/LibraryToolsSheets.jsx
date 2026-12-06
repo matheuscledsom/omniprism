@@ -1,8 +1,10 @@
 import {
   AlertCircle,
+  BookOpen,
   Check,
   Download,
   FileText,
+  FolderArchive,
   Plus,
   Share2,
   SlidersHorizontal,
@@ -12,6 +14,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_XTEINK_OPTIONS,
+  EINK_MAX_MB_PRESETS,
+  EINK_OPTIMIZER_PROFILE_OPTIONS,
+  resolveEinkOptimizerProfile,
   XTEINK_DEVICE_PROFILE,
   XTEINK_UI_LABEL,
 } from '../config/xteinkProfile.js';
@@ -21,9 +26,17 @@ import {
   computeBinarySha256Hex,
   getBookFileById,
   saveImportedBookFile,
+  updateBookFileMetadata,
 } from '../services/bookStorage.js';
 import { triggerFileDownload } from '../services/codiceDatabase.js';
+import {
+  computeKindleProgressPatch,
+  matchKindleBooksToLibrary,
+  mergeKindleClippingsIdempotent,
+  parseKindleClippings,
+} from '../services/kindleClippings.js';
 import { NativeEmptyState } from './native/NativeEmptyState.jsx';
+import { NativeGroupedList } from './native/NativeGroupedList.jsx';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 
@@ -547,13 +560,14 @@ export function PdfToEpubSheet({
 }
 
 // =============================================================================
-// 2. Folha: Otimizar EPUB para Xteink
+// 2. Folha: Otimizar EPUB por Perfil (E-ink / Kindle / Kobo) + Lote (.zip)
 // =============================================================================
 
 export function XteinkOptimizerSheet({
   isOpen,
   onClose,
   books = [],
+  collections = [],
   onLibraryChanged = null,
 }) {
   const { showToast } = useToast();
@@ -561,17 +575,44 @@ export function XteinkOptimizerSheet({
   const abortRef = useRef(null);
 
   const libraryEpubs = useMemo(
-    () => books.filter((b) => b.format === 'epub' && b.hasLocalFile),
+    () => books.filter((b) => b.format === 'epub' && b.hasLocalFile && b.drmStatus !== 'drm'),
     [books]
+  );
+
+  const exportableCollections = useMemo(() => {
+    const epubIds = new Set(libraryEpubs.map((b) => b.id));
+    return (Array.isArray(collections) ? collections : [])
+      .map((col) => {
+        const ids = Array.isArray(col.bookIds) ? col.bookIds.filter((id) => epubIds.has(id)) : [];
+        return { ...col, epubIds: ids };
+      })
+      .filter((col) => col.epubIds.length > 0);
+  }, [collections, libraryEpubs]);
+
+  const optimizerSourceOptions = useMemo(() => {
+    const opts = [];
+    if (libraryEpubs.length > 0) opts.push({ value: 'library', label: 'Da Biblioteca' });
+    if (exportableCollections.length > 0) opts.push({ value: 'collection', label: 'Coleção (.zip)' });
+    opts.push({ value: 'device', label: 'Do aparelho' });
+    return opts;
+  }, [libraryEpubs.length, exportableCollections.length]);
+
+  const [deviceProfileId, setDeviceProfileId] = useState('xteink');
+  const activeProfile = useMemo(
+    () => resolveEinkOptimizerProfile(deviceProfileId),
+    [deviceProfileId]
   );
 
   const [sourceMode, setSourceMode] = useState(
     () => (libraryEpubs.length > 0 ? 'library' : 'device')
   );
   const [selectedBookId, setSelectedBookId] = useState(() => libraryEpubs[0]?.id || '');
+  const [selectedCollectionId, setSelectedCollectionId] = useState(
+    () => exportableCollections[0]?.id || ''
+  );
   const [pickedFile, setPickedFile] = useState(null);
 
-  // Opções em controles segmentados
+  // Opções em controles segmentados (ajustadas ao trocar perfil)
   const [cleanCss, setCleanCss] = useState(DEFAULT_XTEINK_OPTIONS.cleanCss ? 'yes' : 'no');
   const [removeFonts, setRemoveFonts] = useState(
     DEFAULT_XTEINK_OPTIONS.removeEmbeddedFonts ? 'yes' : 'no'
@@ -582,17 +623,35 @@ export function XteinkOptimizerSheet({
   const [grayscaleImages, setGrayscaleImages] = useState(
     DEFAULT_XTEINK_OPTIONS.grayscaleImages ? 'yes' : 'no'
   );
+  const [fat32Safe, setFat32Safe] = useState('yes');
+  const [maxMbPreset, setMaxMbPreset] = useState('10');
 
   const [optimizing, setOptimizing] = useState(false);
   const [progress, setProgress] = useState({ stage: '', pct: 0 });
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState(null);
+  const [batchResult, setBatchResult] = useState(null);
   const [savingCopy, setSavingCopy] = useState(false);
+
+  const handleSelectProfile = (nextId) => {
+    hapticTap();
+    const prof = resolveEinkOptimizerProfile(nextId);
+    setDeviceProfileId(prof.id);
+    setCleanCss(prof.cleanCss ? 'yes' : 'no');
+    setRemoveFonts(prof.removeEmbeddedFonts ? 'yes' : 'no');
+    setResizeImages(prof.resizeImages ? 'yes' : 'no');
+    setGrayscaleImages(prof.grayscale ? 'yes' : 'no');
+    setMaxMbPreset(String(prof.defaultMaxMb <= 10 ? 10 : prof.defaultMaxMb >= 50 ? 50 : 25));
+    setResult(null);
+    setBatchResult(null);
+    setErrorMsg('');
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg('');
     setResult(null);
+    setBatchResult(null);
     setProgress({ stage: '', pct: 0 });
     if (libraryEpubs.length > 0) {
       setSourceMode('library');
@@ -603,7 +662,12 @@ export function XteinkOptimizerSheet({
       setSourceMode('device');
       setSelectedBookId('');
     }
-  }, [isOpen, libraryEpubs]);
+    if (exportableCollections.length > 0) {
+      setSelectedCollectionId((prev) =>
+        exportableCollections.some((c) => c.id === prev) ? prev : exportableCollections[0].id
+      );
+    }
+  }, [isOpen, libraryEpubs, exportableCollections]);
 
   const handlePickDeviceEpub = (event) => {
     const file = event.target.files?.[0];
@@ -611,6 +675,7 @@ export function XteinkOptimizerSheet({
     if (!file) return;
     setErrorMsg('');
     setResult(null);
+    setBatchResult(null);
     setPickedFile(file);
   };
 
@@ -623,54 +688,98 @@ export function XteinkOptimizerSheet({
     hapticTap();
     setErrorMsg('');
     setResult(null);
-
-    let inputBinary = null;
-    let sourceFileName = 'livro.epub';
-    let sourceTitle = '';
-    let sourceAuthor = '';
-    let sourceCover = '';
-
-    if (sourceMode === 'library') {
-      const target = libraryEpubs.find((b) => b.id === selectedBookId);
-      if (!target) {
-        setErrorMsg('Escolha um arquivo EPUB da Biblioteca ou do aparelho.');
-        return;
-      }
-      const fullRecord = await getBookFileById(target.id, { includeBlob: true });
-      if (!fullRecord?.blob) {
-        setErrorMsg('O arquivo EPUB não está disponível neste aparelho.');
-        return;
-      }
-      inputBinary = fullRecord.blob;
-      sourceFileName = `${target.title || 'livro'}.epub`;
-      sourceTitle = target.title || '';
-      sourceAuthor = target.author || '';
-      sourceCover = fullRecord.coverDataUrl || '';
-    } else {
-      if (!pickedFile) {
-        setErrorMsg('Selecione um arquivo EPUB do seu aparelho para otimizar.');
-        return;
-      }
-      inputBinary = pickedFile;
-      sourceFileName = pickedFile.name;
-      sourceTitle = pickedFile.name.replace(/\.epub$/i, '');
-    }
+    setBatchResult(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
     setOptimizing(true);
     setProgress({ stage: 'Carregando otimizador...', pct: 4 });
 
+    const commonOpts = {
+      cleanCss: cleanCss === 'yes',
+      removeEmbeddedFonts: removeFonts === 'yes',
+      resizeImages: resizeImages === 'yes',
+      grayscaleImages: grayscaleImages === 'yes',
+    };
+    const maxMbThreshold = Number(maxMbPreset) || activeProfile.defaultMaxMb;
+
     try {
-      const { optimizeEpubForXteink } = await import('../services/xteinkOptimizer.js');
-      const outcome = await optimizeEpubForXteink(inputBinary, {
+      const optimizerMod = await import('../services/xteinkOptimizer.js');
+
+      if (sourceMode === 'collection') {
+        const col = exportableCollections.find((c) => c.id === selectedCollectionId);
+        if (!col || col.epubIds.length === 0) {
+          setErrorMsg('Escolha uma coleção com ao menos um EPUB local disponível.');
+          return;
+        }
+        const entries = [];
+        for (const id of col.epubIds) {
+          const rec = await getBookFileById(id, { includeBlob: true });
+          if (rec?.blob) {
+            entries.push({
+              title: rec.title || 'Livro',
+              fileName: `${rec.title || 'livro'}.epub`,
+              blob: rec.blob,
+            });
+          }
+        }
+        const zipOutcome = await optimizerMod.optimizeCollectionEpubsToZip(entries, {
+          collectionName: col.name || 'colecao',
+          profileId: activeProfile.id,
+          options: commonOpts,
+          maxMbThreshold,
+          fat32Safe: fat32Safe === 'yes',
+          signal: controller.signal,
+          onProgress: (info) => setProgress(info),
+        });
+        if (!zipOutcome.ok) {
+          hapticWarning();
+          setErrorMsg(zipOutcome.error || 'Não foi possível gerar o pacote .zip da coleção.');
+          return;
+        }
+        hapticSuccess();
+        setBatchResult(zipOutcome);
+        return;
+      }
+
+      let inputBinary = null;
+      let sourceFileName = 'livro.epub';
+      let sourceTitle = '';
+      let sourceAuthor = '';
+      let sourceCover = '';
+
+      if (sourceMode === 'library') {
+        const target = libraryEpubs.find((b) => b.id === selectedBookId);
+        if (!target) {
+          setErrorMsg('Escolha um arquivo EPUB da Biblioteca ou do aparelho.');
+          return;
+        }
+        const fullRecord = await getBookFileById(target.id, { includeBlob: true });
+        if (!fullRecord?.blob) {
+          setErrorMsg('O arquivo EPUB não está disponível neste aparelho.');
+          return;
+        }
+        inputBinary = fullRecord.blob;
+        sourceFileName = `${target.title || 'livro'}.epub`;
+        sourceTitle = target.title || '';
+        sourceAuthor = target.author || '';
+        sourceCover = fullRecord.coverDataUrl || '';
+      } else {
+        if (!pickedFile) {
+          setErrorMsg('Selecione um arquivo EPUB do seu aparelho para otimizar.');
+          return;
+        }
+        inputBinary = pickedFile;
+        sourceFileName = pickedFile.name;
+        sourceTitle = pickedFile.name.replace(/\.epub$/i, '');
+      }
+
+      const outcome = await optimizerMod.optimizeEpubForXteink(inputBinary, {
         fileName: sourceFileName,
-        options: {
-          cleanCss: cleanCss === 'yes',
-          removeEmbeddedFonts: removeFonts === 'yes',
-          resizeImages: resizeImages === 'yes',
-          grayscaleImages: grayscaleImages === 'yes',
-        },
+        profileId: activeProfile.id,
+        options: commonOpts,
+        maxMbThreshold,
+        fat32Safe: fat32Safe === 'yes',
         signal: controller.signal,
         onProgress: (info) => setProgress(info),
       });
@@ -701,13 +810,16 @@ export function XteinkOptimizerSheet({
   };
 
   const shareableFile = useMemo(() => {
-    if (!result?.blob || typeof File === 'undefined') return null;
+    const activeBlob = batchResult?.blob || result?.blob;
+    const activeName = batchResult?.fileName || result?.fileName;
+    const activeType = batchResult ? 'application/zip' : 'application/epub+zip';
+    if (!activeBlob || !activeName || typeof File === 'undefined') return null;
     try {
-      return new File([result.blob], result.fileName, { type: 'application/epub+zip' });
+      return new File([activeBlob], activeName, { type: activeType });
     } catch {
       return null;
     }
-  }, [result]);
+  }, [result, batchResult]);
 
   const webShareSupported = useMemo(
     () => canShareFilesInBrowser(shareableFile),
@@ -715,6 +827,12 @@ export function XteinkOptimizerSheet({
   );
 
   const handleDownloadOptimized = () => {
+    if (batchResult?.blob) {
+      hapticTap();
+      triggerFileDownload(batchResult.blob, batchResult.fileName);
+      showToast({ message: `Pacote ${batchResult.fileName} baixado.`, type: 'success' });
+      return;
+    }
     if (!result?.blob) return;
     hapticTap();
     triggerFileDownload(result.blob, result.fileName);
@@ -726,8 +844,8 @@ export function XteinkOptimizerSheet({
     hapticTap();
     try {
       await navigator.share({
-        title: result.fileName,
-        text: `EPUB otimizado para ${XTEINK_UI_LABEL}`,
+        title: shareableFile.name,
+        text: `EPUB otimizado (${activeProfile.label})`,
         files: [shareableFile],
       });
       hapticSuccess();
@@ -746,7 +864,7 @@ export function XteinkOptimizerSheet({
     try {
       const contentHash = await computeBinarySha256Hex(result.bytes);
       const saved = await saveImportedBookFile({
-        title: `${result.sourceTitle || 'Livro'} (${XTEINK_UI_LABEL})`,
+        title: `${result.sourceTitle || 'Livro'} (${activeProfile.label})`,
         author: result.sourceAuthor || 'Autor desconhecido',
         format: 'epub',
         mimeType: 'application/epub+zip',
@@ -761,7 +879,7 @@ export function XteinkOptimizerSheet({
       }
       hapticSuccess();
       showToast({
-        message: `Cópia ${XTEINK_UI_LABEL} salva na Biblioteca sem alterar o original.`,
+        message: `Cópia (${activeProfile.label}) salva na Biblioteca sem alterar o original.`,
         type: 'success',
       });
       await onLibraryChanged?.();
@@ -773,7 +891,11 @@ export function XteinkOptimizerSheet({
   };
 
   const hasSourceSelected =
-    sourceMode === 'library' ? Boolean(selectedBookId) : Boolean(pickedFile);
+    sourceMode === 'library'
+      ? Boolean(selectedBookId)
+      : sourceMode === 'collection'
+        ? Boolean(selectedCollectionId)
+        : Boolean(pickedFile);
 
   return (
     <NativeSheet
@@ -784,30 +906,48 @@ export function XteinkOptimizerSheet({
         }
         onClose?.();
       }}
-      title={`Otimizar EPUB para ${XTEINK_UI_LABEL}`}
+      title={`Otimizar EPUB (${XTEINK_UI_LABEL} / Kindle)`}
       cancelLabel="Fechar"
-      saveLabel={optimizing ? 'Otimizando...' : 'Gerar EPUB otimizado'}
-      onSave={!result ? handleRunOptimization : null}
+      saveLabel={
+        optimizing
+          ? 'Otimizando...'
+          : sourceMode === 'collection'
+            ? 'Gerar pacote .zip'
+            : 'Gerar EPUB otimizado'
+      }
+      onSave={!result && !batchResult ? handleRunOptimization : null}
       saveDisabled={optimizing || !hasSourceSelected}
-      ariaLabel={`Otimizador de EPUB para ${XTEINK_UI_LABEL}`}
+      ariaLabel={`Otimizador de EPUB para ${XTEINK_UI_LABEL}, Kindle e Kobo`}
     >
       <div className="space-y-4" data-testid="xteink-optimizer-sheet">
-        <p className="text-[11px] leading-relaxed text-subtle">
-          Gera um novo arquivo <span className="font-mono text-ink">&lt;nome&gt;.xteink.epub</span>{' '}
-          adaptado para tela E-ink (<span className="tabular-nums">{XTEINK_DEVICE_PROFILE.width}×{XTEINK_DEVICE_PROFILE.height}</span>{' '}
-          retrato) sem jamais alterar o arquivo original.
-        </p>
+        {/* Perfil de dispositivo E-ink */}
+        <div className="space-y-1.5">
+          <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted">
+            Perfil do dispositivo
+          </span>
+          <NativeSegmentedControl
+            ariaLabel="Perfil do dispositivo E-ink"
+            options={EINK_OPTIMIZER_PROFILE_OPTIONS}
+            value={deviceProfileId}
+            onChange={handleSelectProfile}
+          />
+          <p className="text-[11px] leading-relaxed text-subtle tabular-nums">
+            {activeProfile.description} · saída{' '}
+            <span className="font-mono text-ink">{activeProfile.outputSuffix}</span>
+          </p>
+        </div>
 
-        {libraryEpubs.length > 0 && (
+        {optimizerSourceOptions.length > 1 && (
           <NativeSegmentedControl
             ariaLabel="Origem do arquivo EPUB"
-            options={SOURCE_MODE_OPTIONS}
+            options={optimizerSourceOptions}
             value={sourceMode}
             onChange={(val) => {
               hapticTap();
               setSourceMode(val);
               setErrorMsg('');
               setResult(null);
+              setBatchResult(null);
             }}
           />
         )}
@@ -834,6 +974,32 @@ export function XteinkOptimizerSheet({
               {libraryEpubs.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : sourceMode === 'collection' && exportableCollections.length > 0 ? (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="xteink-collection-select"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-muted"
+            >
+              Coleção para exportar em lote (.zip)
+            </label>
+            <select
+              id="xteink-collection-select"
+              value={selectedCollectionId}
+              disabled={optimizing}
+              onChange={(e) => {
+                setSelectedCollectionId(e.target.value);
+                setBatchResult(null);
+                setErrorMsg('');
+              }}
+              className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+            >
+              {exportableCollections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.epubIds.length} EPUB{c.epubIds.length === 1 ? '' : 's'})
                 </option>
               ))}
             </select>
@@ -878,12 +1044,12 @@ export function XteinkOptimizerSheet({
         <div className="space-y-3 rounded-[12px] border border-line bg-card p-3">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
             <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Opções de otimização ({XTEINK_UI_LABEL})</span>
+            <span>Opções ({activeProfile.label})</span>
           </div>
 
           <div className="space-y-1.5">
             <span className="block text-[11px] font-medium text-muted">
-              Limpar CSS (manter negrito, itálico, títulos, alinhamento e imagens)
+              Limpar CSS (mantém ênfase, títulos e leitura limpa)
             </span>
             <NativeSegmentedControl
               ariaLabel="Limpar CSS"
@@ -912,11 +1078,11 @@ export function XteinkOptimizerSheet({
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-[11px] font-medium text-muted">
-              Reduzir imagens para {XTEINK_DEVICE_PROFILE.width} px em JPEG (mantém SVG intacto)
+            <span className="block text-[11px] font-medium text-muted tabular-nums">
+              Reduzir imagens para {activeProfile.width} px em JPEG (mantém SVG intacto)
             </span>
             <NativeSegmentedControl
-              ariaLabel="Reduzir imagens para o perfil Xteink"
+              ariaLabel="Reduzir imagens para o perfil selecionado"
               options={YES_NO_OPTIONS}
               value={resizeImages}
               onChange={(val) => {
@@ -937,6 +1103,36 @@ export function XteinkOptimizerSheet({
               onChange={(val) => {
                 hapticTap();
                 setGrayscaleImages(val);
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-muted">
+              Nomes seguros para cartão SD (FAT32 sem acentos/símbolos)
+            </span>
+            <NativeSegmentedControl
+              ariaLabel="Nomes seguros para cartão SD FAT32"
+              options={YES_NO_OPTIONS}
+              value={fat32Safe}
+              onChange={(val) => {
+                hapticTap();
+                setFat32Safe(val);
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-muted">
+              Alertar se o arquivo ultrapassar
+            </span>
+            <NativeSegmentedControl
+              ariaLabel="Teto de alerta em megabytes"
+              options={EINK_MAX_MB_PRESETS}
+              value={maxMbPreset}
+              onChange={(val) => {
+                hapticTap();
+                setMaxMbPreset(val);
               }}
             />
           </div>
@@ -980,6 +1176,57 @@ export function XteinkOptimizerSheet({
           </div>
         )}
 
+        {/* Resultado de coleção em lote (.zip) */}
+        {batchResult && (
+          <div className="space-y-3 rounded-[12px] border border-accent bg-card p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <FolderArchive className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                <span>{batchResult.fileName}</span>
+              </span>
+              <span className="text-xs font-semibold text-accent tabular-nums">
+                {batchResult.succeededCount} EPUB{batchResult.succeededCount === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+              <div className="rounded-[8px] border border-line bg-app p-2">
+                <p className="text-subtle">Total antes</p>
+                <p className="text-sm font-semibold text-ink">
+                  {formatBytesLabel(batchResult.totalOriginalBytes)}
+                </p>
+              </div>
+              <div className="rounded-[8px] border border-line bg-app p-2">
+                <p className="text-subtle">Total depois</p>
+                <p className="text-sm font-semibold text-ink">
+                  {formatBytesLabel(batchResult.totalOptimizedBytes)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadOptimized}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+              >
+                <Download className="h-4 w-4" strokeWidth={1.75} />
+                <span>Baixar pacote .zip</span>
+              </button>
+              {webShareSupported && (
+                <button
+                  type="button"
+                  onClick={handleShareOptimized}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-muted"
+                >
+                  <Share2 className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Compartilhar</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Relatório final em tabular-nums + Entrega */}
         {result && (
           <div className="space-y-3 rounded-[12px] border border-accent bg-card p-3.5">
@@ -994,6 +1241,17 @@ export function XteinkOptimizerSheet({
                   : 'Otimizado'}
               </span>
             </div>
+
+            {result.report.exceedsSizeLimit && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-[8px] border border-line bg-app p-2.5 text-[11px]"
+                style={{ color: 'var(--native-danger)' }}
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>{result.report.sizeWarningMessage}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
               <div className="rounded-[8px] border border-line bg-app p-2">
@@ -1029,7 +1287,7 @@ export function XteinkOptimizerSheet({
                 className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
               >
                 <Download className="h-4 w-4" strokeWidth={1.75} />
-                <span>Baixar .xteink.epub</span>
+                <span>Baixar {activeProfile.outputSuffix}</span>
               </button>
 
               {webShareSupported && (
@@ -1061,8 +1319,483 @@ export function XteinkOptimizerSheet({
           O navegador não consegue enviar arquivos diretamente para o Kindle. Para ler no Kindle,
           baixe o arquivo otimizado e envie pelo app Send to Kindle ou pelo seu e-mail Send to
           Kindle. Para leitores {XTEINK_UI_LABEL}, copie o arquivo{' '}
-          <span className="font-mono text-ink">.xteink.epub</span> para o cartão SD.
+          <span className="font-mono text-ink">{XTEINK_DEVICE_PROFILE.outputSuffix}</span> para o
+          cartão SD.
         </div>
+      </div>
+    </NativeSheet>
+  );
+}
+
+// =============================================================================
+// 3. Folha: Sincronia Inteligente com Kindle (My Clippings.txt + vocab.db)
+// =============================================================================
+
+export function KindleSyncSheet({
+  isOpen,
+  onClose,
+  books = [],
+  catalogItems = [],
+  onUpdateItem = null,
+  onLibraryChanged = null,
+}) {
+  const { showToast } = useToast();
+  const clippingsInputRef = useRef(null);
+  const vocabInputRef = useRef(null);
+
+  const [clippingsFileName, setClippingsFileName] = useState('');
+  const [parsedClippings, setParsedClippings] = useState(null);
+  const [vocabFileName, setVocabFileName] = useState('');
+  const [parsedVocab, setParsedVocab] = useState(null);
+  const [syncProgress, setSyncProgress] = useState('yes');
+  const [manualLinks, setManualLinks] = useState({});
+  const [applying, setApplying] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const catalogById = useMemo(() => {
+    const map = new Map();
+    for (const item of Array.isArray(catalogItems) ? catalogItems : []) {
+      if (item?.id) map.set(String(item.id), item);
+    }
+    return map;
+  }, [catalogItems]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg('');
+    setClippingsFileName('');
+    setParsedClippings(null);
+    setVocabFileName('');
+    setParsedVocab(null);
+    setManualLinks({});
+  }, [isOpen]);
+
+  const clippingsPreview = useMemo(() => {
+    if (!parsedClippings?.ok) return null;
+    const { matched, needsResolution } = matchKindleBooksToLibrary(parsedClippings.books, books);
+    const items = matched.map((m) => {
+      const dedup = mergeKindleClippingsIdempotent(m.book.highlights, m.group.entries, {
+        normalizedTitle: m.group.normalizedTitle,
+      });
+      const linkedWork = m.book.workId ? catalogById.get(String(m.book.workId)) || null : null;
+      const progress = computeKindleProgressPatch(m.group, m.book, { linkedWork });
+      return {
+        ...m,
+        dedup,
+        linkedWork,
+        progress,
+      };
+    });
+    const totalNew = items.reduce((acc, it) => acc + it.dedup.addedCount, 0);
+    const totalSkipped = items.reduce((acc, it) => acc + it.dedup.skippedDuplicatesCount, 0);
+    const progressUpdates = items.filter((it) => it.progress.canUpdate).length;
+    return {
+      items,
+      needsResolution,
+      totalNew,
+      totalSkipped,
+      progressUpdates,
+    };
+  }, [parsedClippings, books, catalogById]);
+
+  const [vocabPreview, setVocabPreview] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!parsedVocab?.ok) {
+      setVocabPreview(null);
+      return undefined;
+    }
+    import('../services/kindleVocabImporter.js')
+      .then(({ matchKindleVocabToBooks }) => {
+        if (!active) return;
+        setVocabPreview(matchKindleVocabToBooks(parsedVocab.books, books));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [parsedVocab, books]);
+
+  const handlePickClippings = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const rawText = await file.text();
+      const parsed = parseKindleClippings(rawText);
+      if (!parsed.ok) {
+        hapticWarning();
+        setErrorMsg(parsed.error || 'Não foi possível ler este My Clippings.txt.');
+        return;
+      }
+      setClippingsFileName(file.name);
+      setParsedClippings(parsed);
+      hapticSuccess();
+    } catch {
+      setErrorMsg('Falha ao ler o arquivo My Clippings.txt.');
+    }
+  };
+
+  const handlePickVocab = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const { parseKindleVocabInput } = await import('../services/kindleVocabImporter.js');
+      const parsed = await parseKindleVocabInput(file, file.name);
+      if (!parsed.ok) {
+        hapticWarning();
+        setErrorMsg(parsed.error || 'Não foi possível ler este arquivo de vocabulário.');
+        return;
+      }
+      setVocabFileName(file.name);
+      setParsedVocab(parsed);
+      hapticSuccess();
+    } catch {
+      setErrorMsg('Falha ao processar vocab.db / lista de palavras.');
+    }
+  };
+
+  const handleApplySync = async () => {
+    if (applying) return;
+    setApplying(true);
+    setErrorMsg('');
+
+    let addedHighlightsTotal = 0;
+    let skippedHighlightsTotal = 0;
+    let progressUpdatedCount = 0;
+    let vocabAddedTotal = 0;
+
+    try {
+      const booksById = new Map(books.map((b) => [b.id, b]));
+      const nowIso = new Date().toISOString();
+
+      if (clippingsPreview) {
+        for (const item of clippingsPreview.items) {
+          const patch = {};
+          if (item.dedup.addedCount > 0) {
+            patch.highlights = item.dedup.merged;
+            addedHighlightsTotal += item.dedup.addedCount;
+          }
+          skippedHighlightsTotal += item.dedup.skippedDuplicatesCount;
+
+          if (syncProgress === 'yes' && item.progress.canUpdate) {
+            Object.assign(patch, item.progress.bookPatch);
+            progressUpdatedCount += 1;
+            if (item.book.workId && typeof onUpdateItem === 'function') {
+              onUpdateItem(item.book.workId, item.progress.workPatch);
+            }
+          }
+
+          if (Object.keys(patch).length > 0) {
+            await updateBookFileMetadata(item.book.id, patch);
+          }
+        }
+
+        for (let i = 0; i < clippingsPreview.needsResolution.length; i += 1) {
+          const unresolved = clippingsPreview.needsResolution[i];
+          const chosenId = manualLinks[`clip:${i}:${unresolved.group.normalizedTitle}`];
+          if (!chosenId || chosenId === 'ignore') continue;
+          const target = booksById.get(chosenId);
+          if (!target) continue;
+
+          const dedup = mergeKindleClippingsIdempotent(target.highlights, unresolved.group.entries, {
+            normalizedTitle: unresolved.group.normalizedTitle,
+          });
+          const patch = {};
+          if (dedup.addedCount > 0) {
+            patch.highlights = dedup.merged;
+            addedHighlightsTotal += dedup.addedCount;
+          }
+          skippedHighlightsTotal += dedup.skippedDuplicatesCount;
+
+          if (syncProgress === 'yes') {
+            const linkedWork = target.workId ? catalogById.get(String(target.workId)) || null : null;
+            const prog = computeKindleProgressPatch(unresolved.group, target, { linkedWork, nowIso });
+            if (prog.canUpdate) {
+              Object.assign(patch, prog.bookPatch);
+              progressUpdatedCount += 1;
+              if (target.workId && typeof onUpdateItem === 'function') {
+                onUpdateItem(target.workId, prog.workPatch);
+              }
+            }
+          }
+
+          if (Object.keys(patch).length > 0) {
+            await updateBookFileMetadata(target.id, patch);
+          }
+        }
+      }
+
+      if (vocabPreview) {
+        const { mergeVocabularyEntries } = await import('../services/kindleVocabImporter.js');
+        for (const m of vocabPreview.matched) {
+          if (m.addedCount > 0) {
+            await updateBookFileMetadata(m.book.id, { vocabulary: m.vocabulary });
+            vocabAddedTotal += m.addedCount;
+          }
+        }
+        for (let i = 0; i < vocabPreview.unmatched.length; i += 1) {
+          const u = vocabPreview.unmatched[i];
+          const chosenId = manualLinks[`vocab:${i}:${u.group.normalizedTitle || 'none'}`];
+          if (!chosenId || chosenId === 'ignore') continue;
+          const target = booksById.get(chosenId);
+          if (!target) continue;
+          const merged = mergeVocabularyEntries(target.vocabulary, u.group.entries);
+          if (merged.addedCount > 0) {
+            await updateBookFileMetadata(target.id, { vocabulary: merged.vocabulary });
+            vocabAddedTotal += merged.addedCount;
+          }
+        }
+      }
+
+      await onLibraryChanged?.();
+      hapticSuccess();
+
+      const parts = [];
+      if (addedHighlightsTotal > 0) parts.push(`${addedHighlightsTotal} destaque(s) novo(s)`);
+      if (skippedHighlightsTotal > 0) parts.push(`${skippedHighlightsTotal} duplicata(s) ignorada(s)`);
+      if (progressUpdatedCount > 0) parts.push(`${progressUpdatedCount} progresso(s) atualizado(s)`);
+      if (vocabAddedTotal > 0) parts.push(`${vocabAddedTotal} palavra(s) no vocabulário`);
+
+      showToast({
+        message:
+          parts.length > 0
+            ? `Kindle sincronizado: ${parts.join(' · ')}.`
+            : 'Nenhum item novo para importar — tudo já estava sincronizado.',
+        type: 'success',
+      });
+      onClose?.();
+    } catch (err) {
+      hapticWarning();
+      setErrorMsg(err?.message || 'Erro ao aplicar sincronização com o Kindle.');
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const hasLoadedFiles = Boolean(parsedClippings?.ok || parsedVocab?.ok);
+
+  return (
+    <NativeSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Sincronizar Kindle"
+      cancelLabel="Fechar"
+      saveLabel={applying ? 'Sincronizando...' : 'Aplicar sincronização'}
+      onSave={hasLoadedFiles ? handleApplySync : null}
+      saveDisabled={applying || !hasLoadedFiles}
+      ariaLabel="Sincronia avançada com Kindle (My Clippings.txt e vocab.db)"
+    >
+      <div className="space-y-4" data-testid="kindle-sync-sheet">
+        <p className="text-[11px] leading-relaxed text-subtle">
+          Reimporte seu <span className="font-mono text-ink">My Clippings.txt</span> a qualquer
+          momento sem duplicar destaques antigos, sincronize a última posição lida e importe
+          palavras consultadas do <span className="font-mono text-ink">vocab.db</span> (ou CSV/TSV).
+        </p>
+
+        <NativeGroupedList header="Arquivos do Kindle">
+          <div className="space-y-3 p-3">
+            <input
+              ref={clippingsInputRef}
+              type="file"
+              accept=".txt,text/plain"
+              onChange={handlePickClippings}
+              className="hidden"
+              aria-label="Escolher My Clippings.txt do Kindle"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">My Clippings.txt</p>
+                <p className="truncate text-[11px] text-subtle">
+                  {clippingsFileName || 'Destaques, notas, marcadores e última posição'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  clippingsInputRef.current?.click();
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent"
+              >
+                <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{clippingsFileName ? 'Trocar' : 'Escolher'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3 p-3">
+            <input
+              ref={vocabInputRef}
+              type="file"
+              accept=".db,.sqlite,.csv,.tsv,.txt,.json"
+              onChange={handlePickVocab}
+              className="hidden"
+              aria-label="Escolher vocab.db ou lista de vocabulário do Kindle"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">Vocabulário (vocab.db / CSV)</p>
+                <p className="truncate text-[11px] text-subtle">
+                  {vocabFileName || 'Palavras consultadas no Kindle com frase de contexto'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  vocabInputRef.current?.click();
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent"
+              >
+                <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{vocabFileName ? 'Trocar' : 'Escolher'}</span>
+              </button>
+            </div>
+          </div>
+        </NativeGroupedList>
+
+        {parsedClippings?.ok && (
+          <div className="space-y-2 rounded-[12px] border border-line bg-card p-3">
+            <span className="block text-[11px] font-medium text-muted">
+              Atualizar progresso dos livros na Estante/Biblioteca (marca Concluído se &ge; 98%)
+            </span>
+            <NativeSegmentedControl
+              ariaLabel="Atualizar progresso dos livros na Estante e Biblioteca"
+              options={YES_NO_OPTIONS}
+              value={syncProgress}
+              onChange={(val) => {
+                hapticTap();
+                setSyncProgress(val);
+              }}
+            />
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-[8px] border border-line bg-app p-3 text-xs"
+            style={{ color: 'var(--native-danger)' }}
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {clippingsPreview && (
+          <NativeGroupedList header="Prévia — Clippings (deduplicação por hash)">
+            <div className="grid grid-cols-3 gap-2 p-3 text-[11px] tabular-nums">
+              <div className="rounded-[8px] border border-line bg-app p-2">
+                <p className="text-subtle">Novos</p>
+                <p className="text-sm font-semibold text-accent">{clippingsPreview.totalNew}</p>
+              </div>
+              <div className="rounded-[8px] border border-line bg-app p-2">
+                <p className="text-subtle">Já salvos</p>
+                <p className="text-sm font-semibold text-ink">{clippingsPreview.totalSkipped}</p>
+              </div>
+              <div className="rounded-[8px] border border-line bg-app p-2">
+                <p className="text-subtle">Progressos</p>
+                <p className="text-sm font-semibold text-ink">{clippingsPreview.progressUpdates}</p>
+              </div>
+            </div>
+
+            {clippingsPreview.items.map((item) => (
+              <div key={item.book.id} className="space-y-0.5 px-3 py-2.5 text-xs">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="font-editorial truncate font-semibold text-ink">{item.book.title}</p>
+                  <span className="shrink-0 text-[11px] tabular-nums text-accent">
+                    +{item.dedup.addedCount} novo{item.dedup.addedCount === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <p className="text-[11px] tabular-nums text-subtle">
+                  {item.dedup.skippedDuplicatesCount > 0
+                    ? `${item.dedup.skippedDuplicatesCount} duplicata(s) ignorada(s)`
+                    : 'Sem duplicatas'}
+                  {item.progress.canUpdate && syncProgress === 'yes'
+                    ? ` · Progresso ${item.progress.progressPct}%${item.progress.isCompleted ? ' (Concluído)' : ''}`
+                    : item.group.progressSignal?.maxLocation
+                      ? ` · Última Loc. ${item.group.progressSignal.maxLocation}`
+                      : ''}
+                </p>
+              </div>
+            ))}
+
+            {clippingsPreview.needsResolution.map((u, idx) => {
+              const key = `clip:${idx}:${u.group.normalizedTitle}`;
+              return (
+                <div key={key} className="space-y-1.5 px-3 py-2.5 text-xs">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="font-editorial font-semibold text-ink">{u.group.title}</p>
+                    <span className="text-[11px] tabular-nums text-subtle">
+                      {u.group.entries.length} item(ns)
+                    </span>
+                  </div>
+                  <select
+                    aria-label={`Vincular clippings de ${u.group.title}`}
+                    value={manualLinks[key] || 'ignore'}
+                    onChange={(e) =>
+                      setManualLinks((prev) => ({ ...prev, [key]: e.target.value }))
+                    }
+                    className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs text-ink"
+                  >
+                    <option value="ignore">Ignorar este título</option>
+                    {u.candidates.map((cand) => (
+                      <option key={cand.id} value={cand.id}>
+                        {cand.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </NativeGroupedList>
+        )}
+
+        {vocabPreview && (
+          <NativeGroupedList header="Prévia — Vocabulário do Kindle">
+            {vocabPreview.matched.map((m) => (
+              <div key={m.book.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                <p className="font-editorial truncate font-semibold text-ink">{m.book.title}</p>
+                <span className="shrink-0 text-[11px] tabular-nums text-accent">
+                  +{m.addedCount} palavra{m.addedCount === 1 ? '' : 's'}
+                </span>
+              </div>
+            ))}
+            {vocabPreview.unmatched.map((u, idx) => {
+              const key = `vocab:${idx}:${u.group.normalizedTitle || 'none'}`;
+              return (
+                <div key={key} className="space-y-1.5 px-3 py-2.5 text-xs">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="font-editorial font-semibold text-ink">{u.group.title}</p>
+                    <span className="text-[11px] tabular-nums text-subtle">
+                      {u.group.entries.length} palavra(s)
+                    </span>
+                  </div>
+                  <select
+                    aria-label={`Vincular vocabulário de ${u.group.title}`}
+                    value={manualLinks[key] || 'ignore'}
+                    onChange={(e) =>
+                      setManualLinks((prev) => ({ ...prev, [key]: e.target.value }))
+                    }
+                    className="min-h-[44px] w-full rounded-[6px] border border-line bg-app px-3 text-xs text-ink"
+                  >
+                    <option value="ignore">Ignorar estas palavras</option>
+                    {u.candidates.map((cand) => (
+                      <option key={cand.id} value={cand.id}>
+                        {cand.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </NativeGroupedList>
+        )}
       </div>
     </NativeSheet>
   );
