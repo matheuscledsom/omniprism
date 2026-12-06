@@ -69,31 +69,7 @@ import {
   hydrateAppSnapshotFromDatabase,
   persistCodiceDatabase,
 } from './services/codiceDatabase';
-import {
-  cacheCoverImageToSupabaseStorage,
-  cancelPendingCloudDelete,
-  computeRetryBackoffMs,
-  deleteWorksFromCloud,
-  enqueuePendingWorkUpserts,
-  getActiveSupabaseSession,
-  getPendingSyncCount,
-  getTombstoneSyncMode,
-  previewCloudSyncWithSupabase,
-  pushWorksToCloud,
-  readSyncMeta,
-  readSyncQueue,
-  signInWithEmailPassword,
-  signOutFromCloud,
-  subscribeToAuthChanges,
-  subscribeToCatalogRealtime,
-  syncCatalogWithSupabase,
-  writeSyncMeta,
-} from './services/omniSyncService';
-import {
-  getSupabaseConfig,
-  hydrateSupabaseConfigFromServer,
-} from './services/supabaseClient';
-import { evaluateReaderTitles } from './services/readerTitlesEngine';
+import { scheduleIdleTask } from './lib/idleScheduler';
 import {
   advanceEpisodeProgress,
   advanceMovieSeconds,
@@ -102,6 +78,22 @@ import {
 } from './utils/backlogHelpers';
 import { computeDomainQuickActionPatch } from './utils/catalogDraftHelpers';
 import { HomeScreen } from './screens/HomeScreen';
+
+let _omniSyncModPromise = null;
+function loadOmniSyncMod() {
+  if (!_omniSyncModPromise) {
+    _omniSyncModPromise = import('./services/omniSyncService');
+  }
+  return _omniSyncModPromise;
+}
+
+let _supabaseClientModPromise = null;
+function loadSupabaseClientMod() {
+  if (!_supabaseClientModPromise) {
+    _supabaseClientModPromise = import('./services/supabaseClient');
+  }
+  return _supabaseClientModPromise;
+}
 
 const StatsScreen = lazy(() =>
   import('./screens/StatsScreen').then((m) => ({ default: m.StatsScreen }))
@@ -285,24 +277,20 @@ export function App() {
   const [pwaCheckState, setPwaCheckState] = useState('idle'); // 'idle' | 'checking' | 'up_to_date' | 'update_available' | 'error'
   const [cloudConfigVersion, setCloudConfigVersion] = useState(0);
   const [pullRefreshHint, setPullRefreshHint] = useState(''); // '' | 'pull' | 'release' | 'syncing'
-  const [cloudSyncState, setCloudSyncState] = useState(() => {
-    const syncMeta = readSyncMeta();
-    const syncQueue = readSyncQueue();
-    return {
-      configured: getSupabaseConfig().isConfigured,
-      authenticated: false,
-      user: null,
-      syncing: false,
-      offline: typeof navigator !== 'undefined' ? navigator.onLine === false : false,
-      lastSyncAt: syncMeta.lastSyncAt,
-      pendingCount: getPendingSyncCount(),
-      sessionExpired: false,
-      tombstoneMode: syncMeta.tombstoneMode || getTombstoneSyncMode(),
-      firstSyncPreview: null,
-      preSyncSnapshotId: syncMeta.lastPreSyncSnapshotId || null,
-      error: syncQueue.lastError || null,
-    };
-  });
+  const [cloudSyncState, setCloudSyncState] = useState(() => ({
+    configured: false,
+    authenticated: false,
+    user: null,
+    syncing: false,
+    offline: typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+    lastSyncAt: null,
+    pendingCount: 0,
+    sessionExpired: false,
+    tombstoneMode: 'unknown',
+    firstSyncPreview: null,
+    preSyncSnapshotId: null,
+    error: null,
+  }));
   const [migrationState, setMigrationState] = useState(initBootMigrationState);
   const bootMigrationPromiseRef = useRef(null);
   const [requestedCollectionId, setRequestedCollectionId] = useState(null);
@@ -611,40 +599,53 @@ export function App() {
 
   const scheduleCloudRetryRef = useRef(null);
 
+  const realtimeAttachGenRef = useRef(0);
+
   const attachRealtimeForUser = useCallback(
     (userId) => {
+      realtimeAttachGenRef.current += 1;
+      const gen = realtimeAttachGenRef.current;
       if (realtimeUnsubRef.current) {
         realtimeUnsubRef.current();
         realtimeUnsubRef.current = null;
       }
       if (!userId) return;
-      realtimeUnsubRef.current = subscribeToCatalogRealtime({
-        userId,
-        getCurrentWorks: () => itemsRef.current,
-        onRemoteWorksMerged: (mergedWorks) => {
-          const nextMap = new Map();
-          mergedWorks.forEach((w) => {
-            if (w?.id) nextMap.set(String(w.id), w.updatedAt || '');
+      loadOmniSyncMod()
+        .then((syncMod) => {
+          if (gen !== realtimeAttachGenRef.current) return;
+          realtimeUnsubRef.current = syncMod.subscribeToCatalogRealtime({
+            userId,
+            getCurrentWorks: () => itemsRef.current,
+            onRemoteWorksMerged: (mergedWorks) => {
+              const nextMap = new Map();
+              mergedWorks.forEach((w) => {
+                if (w?.id) nextMap.set(String(w.id), w.updatedAt || '');
+              });
+              lastPushedMapRef.current = nextMap;
+              cloudApplyingRemoteRef.current = true;
+              replaceWorkspaceData({ items: mergedWorks });
+              setCloudSyncState((prev) => ({
+                ...prev,
+                lastSyncAt: new Date().toISOString(),
+                pendingCount: syncMod.getPendingSyncCount(),
+                tombstoneMode: syncMod.getTombstoneSyncMode(),
+                error: null,
+              }));
+            },
           });
-          lastPushedMapRef.current = nextMap;
-          cloudApplyingRemoteRef.current = true;
-          replaceWorkspaceData({ items: mergedWorks });
-          setCloudSyncState((prev) => ({
-            ...prev,
-            lastSyncAt: new Date().toISOString(),
-            pendingCount: getPendingSyncCount(),
-            tombstoneMode: getTombstoneSyncMode(),
-            error: null,
-          }));
-        },
-      });
+        })
+        .catch(() => {});
     },
     [replaceWorkspaceData]
   );
 
   const runCloudSyncNow = useCallback(
     async ({ localWorksOverride = null, silent = true } = {}) => {
-      const cfg = getSupabaseConfig();
+      const [syncMod, sbMod] = await Promise.all([
+        loadOmniSyncMod(),
+        loadSupabaseClientMod(),
+      ]);
+      const cfg = sbMod.getSupabaseConfig();
       const offlineNow =
         typeof navigator !== 'undefined' && navigator.onLine === false;
 
@@ -654,7 +655,7 @@ export function App() {
           configured: false,
           syncing: false,
           offline: offlineNow,
-          pendingCount: getPendingSyncCount(),
+          pendingCount: syncMod.getPendingSyncCount(),
         }));
         return { ok: false, unconfigured: true };
       }
@@ -665,7 +666,7 @@ export function App() {
           configured: true,
           syncing: false,
           offline: true,
-          pendingCount: getPendingSyncCount(),
+          pendingCount: syncMod.getPendingSyncCount(),
         }));
         return { ok: false, offline: true };
       }
@@ -683,7 +684,7 @@ export function App() {
         error: null,
       }));
 
-      const res = await syncCatalogWithSupabase({
+      const res = await syncMod.syncCatalogWithSupabase({
         localWorksOverride: localWorksOverride ?? itemsRef.current,
       });
 
@@ -707,8 +708,8 @@ export function App() {
           offline: false,
           sessionExpired: false,
           lastSyncAt: res.syncedAt,
-          pendingCount: getPendingSyncCount(),
-          tombstoneMode: res.tombstoneMode || getTombstoneSyncMode(),
+          pendingCount: syncMod.getPendingSyncCount(),
+          tombstoneMode: res.tombstoneMode || syncMod.getTombstoneSyncMode(),
           firstSyncPreview: null,
           error: null,
         }));
@@ -725,7 +726,7 @@ export function App() {
         recordLocalError(res.error, { source: 'cloud-sync' });
       }
 
-      const nextPending = getPendingSyncCount();
+      const nextPending = syncMod.getPendingSyncCount();
       const sessionExpired = Boolean(res.sessionExpired);
       setCloudSyncState((prev) => ({
         ...prev,
@@ -736,7 +737,7 @@ export function App() {
         user: res.unauthenticated || sessionExpired ? null : prev.user,
         sessionExpired,
         pendingCount: nextPending,
-        tombstoneMode: getTombstoneSyncMode(),
+        tombstoneMode: syncMod.getTombstoneSyncMode(),
         error:
           res.offline || res.unconfigured
             ? null
@@ -760,182 +761,226 @@ export function App() {
 
   scheduleCloudRetryRef.current = () => {
     if (syncRetryTimerRef.current) return;
-    const queue = readSyncQueue();
-    const delayMs = computeRetryBackoffMs(Math.max(0, queue.retryCount - 1));
-    syncRetryTimerRef.current = setTimeout(() => {
-      syncRetryTimerRef.current = null;
-      if (
-        cloudSyncStateRef.current.authenticated &&
-        !cloudSyncStateRef.current.offline &&
-        !cloudSyncStateRef.current.firstSyncPreview
-      ) {
-        runCloudSyncNow({ localWorksOverride: itemsRef.current, silent: true }).catch((err) => {
-          recordLocalError(err, { source: 'cloud-sync-retry' });
-        });
-      }
-    }, delayMs);
+    loadOmniSyncMod()
+      .then((syncMod) => {
+        if (syncRetryTimerRef.current) return;
+        const queue = syncMod.readSyncQueue();
+        const delayMs = syncMod.computeRetryBackoffMs(Math.max(0, queue.retryCount - 1));
+        syncRetryTimerRef.current = setTimeout(() => {
+          syncRetryTimerRef.current = null;
+          if (
+            cloudSyncStateRef.current.authenticated &&
+            !cloudSyncStateRef.current.offline &&
+            !cloudSyncStateRef.current.firstSyncPreview
+          ) {
+            runCloudSyncNow({ localWorksOverride: itemsRef.current, silent: true }).catch((err) => {
+              recordLocalError(err, { source: 'cloud-sync-retry' });
+            });
+          }
+        }, delayMs);
+      })
+      .catch(() => {});
   };
 
-  // Auto-configuração pública do Supabase via `/api/config` no primeiro acesso
+  // Auto-configuração pública do Supabase via `/api/config` fora do caminho crítico de boot
   useEffect(() => {
     if (migrationState.locked) return undefined;
     let active = true;
-    hydrateSupabaseConfigFromServer()
-      .then((res) => {
-        if (!active) return;
-        const cfg = getSupabaseConfig();
-        setCloudSyncState((prev) => ({
-          ...prev,
-          configured: cfg.isConfigured,
-        }));
-        if (res?.changed || cfg.isConfigured) {
-          setCloudConfigVersion((v) => v + 1);
-        }
-      })
-      .catch((err) => {
-        recordLocalError(err, { source: 'cloud-config' });
-      });
+    const cancelIdle = scheduleIdleTask(
+      () => {
+        Promise.all([loadSupabaseClientMod(), loadOmniSyncMod()])
+          .then(async ([sbMod, syncMod]) => {
+            if (!active) return;
+            const syncMeta = syncMod.readSyncMeta();
+            const syncQueue = syncMod.readSyncQueue();
+            const initialCfg = sbMod.getSupabaseConfig();
+            setCloudSyncState((prev) => ({
+              ...prev,
+              configured: initialCfg.isConfigured,
+              lastSyncAt: syncMeta.lastSyncAt,
+              pendingCount: syncMod.getPendingSyncCount(),
+              tombstoneMode: syncMeta.tombstoneMode || syncMod.getTombstoneSyncMode(),
+              preSyncSnapshotId: syncMeta.lastPreSyncSnapshotId || null,
+              error: prev.error || syncQueue.lastError || null,
+            }));
+
+            const res = await sbMod.hydrateSupabaseConfigFromServer();
+            if (!active) return;
+            const cfg = sbMod.getSupabaseConfig();
+            setCloudSyncState((prev) => ({
+              ...prev,
+              configured: cfg.isConfigured,
+            }));
+            if (res?.changed || cfg.isConfigured) {
+              setCloudConfigVersion((v) => v + 1);
+            }
+          })
+          .catch((err) => {
+            recordLocalError(err, { source: 'cloud-config' });
+          });
+      },
+      { timeout: 1000, fallbackDelayMs: 60 }
+    );
     return () => {
       active = false;
+      cancelIdle();
     };
   }, [migrationState.locked]);
 
   useEffect(() => {
     if (migrationState.locked) return undefined;
     let active = true;
+    let unsubAuth = () => {};
 
-    const triggerSafeBootSync = async (userId) => {
-      if (!userId || !active) return;
-      const offlineNow =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
-      if (offlineNow) return;
+    const setupCloudListeners = async () => {
+      const [syncMod, sbMod] = await Promise.all([
+        loadOmniSyncMod(),
+        loadSupabaseClientMod(),
+      ]);
+      if (!active) return;
 
-      const meta = readSyncMeta();
-      const isFirstDeviceLink = meta.lastUserId !== userId || !meta.initialPushDone;
-      if (isFirstDeviceLink && itemsRef.current.length > 0) {
-        const preview = await previewCloudSyncWithSupabase({
-          localWorksOverride: itemsRef.current,
-        });
-        if (!active) return;
-        if (preview.ok && preview.needsConfirmation) {
-          setCloudSyncState((prev) => ({
-            ...prev,
-            firstSyncPreview: preview,
-            syncing: false,
-          }));
+      const triggerSafeBootSync = async (userId) => {
+        if (!userId || !active) return;
+        const offlineNow =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (offlineNow) return;
+
+        const meta = syncMod.readSyncMeta();
+        const isFirstDeviceLink = meta.lastUserId !== userId || !meta.initialPushDone;
+        if (isFirstDeviceLink && itemsRef.current.length > 0) {
+          const preview = await syncMod.previewCloudSyncWithSupabase({
+            localWorksOverride: itemsRef.current,
+          });
+          if (!active) return;
+          if (preview.ok && preview.needsConfirmation) {
+            setCloudSyncState((prev) => ({
+              ...prev,
+              firstSyncPreview: preview,
+              syncing: false,
+            }));
+            return;
+          }
+        }
+
+        if (initialSyncDoneForUserRef.current !== userId) {
+          const syncRes = await runCloudSyncNow({
+            localWorksOverride: itemsRef.current,
+            silent: true,
+          });
+          if (!active) return;
+          if (syncRes?.ok) {
+            initialSyncDoneForUserRef.current = userId;
+          }
+        }
+      };
+
+      const bootstrapCloudAuth = async () => {
+        const cfg = sbMod.getSupabaseConfig();
+        const offlineNow =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+
+        if (!cfg.isConfigured) {
+          if (active) {
+            setCloudSyncState((prev) => ({
+              ...prev,
+              configured: false,
+              authenticated: false,
+              user: null,
+              offline: offlineNow,
+              pendingCount: syncMod.getPendingSyncCount(),
+            }));
+          }
           return;
         }
-      }
 
-      if (initialSyncDoneForUserRef.current !== userId) {
-        const syncRes = await runCloudSyncNow({
-          localWorksOverride: itemsRef.current,
-          silent: true,
-        });
+        const sessionRes = await syncMod.getActiveSupabaseSession();
         if (!active) return;
-        if (syncRes?.ok) {
-          initialSyncDoneForUserRef.current = userId;
-        }
-      }
-    };
 
-    const bootstrapCloudAuth = async () => {
-      const cfg = getSupabaseConfig();
-      const offlineNow =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
+        const user = sessionRes.user || null;
+        const syncMeta = syncMod.readSyncMeta();
+        const expiredFlag = Boolean(
+          sessionRes.sessionExpired ||
+            (!user && !offlineNow && syncMeta.lastUserId && sessionRes.error)
+        );
 
-      if (!cfg.isConfigured) {
-        if (active) {
-          setCloudSyncState((prev) => ({
-            ...prev,
-            configured: false,
-            authenticated: false,
-            user: null,
-            offline: offlineNow,
-            pendingCount: getPendingSyncCount(),
-          }));
-        }
-        return;
-      }
+        setCloudSyncState((prev) => ({
+          ...prev,
+          configured: true,
+          authenticated: Boolean(user),
+          user,
+          offline: offlineNow,
+          sessionExpired: expiredFlag,
+          pendingCount: syncMod.getPendingSyncCount(),
+          error: expiredFlag
+            ? sessionRes.error ||
+              'Sua sessão expirou. Entre novamente para retomar a sincronização — seus dados locais estão seguros.'
+            : prev.error,
+        }));
 
-      const sessionRes = await getActiveSupabaseSession();
-      if (!active) return;
-
-      const user = sessionRes.user || null;
-      const syncMeta = readSyncMeta();
-      const expiredFlag = Boolean(
-        sessionRes.sessionExpired ||
-          (!user && !offlineNow && syncMeta.lastUserId && sessionRes.error)
-      );
-
-      setCloudSyncState((prev) => ({
-        ...prev,
-        configured: true,
-        authenticated: Boolean(user),
-        user,
-        offline: offlineNow,
-        sessionExpired: expiredFlag,
-        pendingCount: getPendingSyncCount(),
-        error: expiredFlag
-          ? sessionRes.error ||
-            'Sua sessão expirou. Entre novamente para retomar a sincronização — seus dados locais estão seguros.'
-          : prev.error,
-      }));
-
-      if (user?.id) {
-        attachRealtimeForUser(user.id);
-        triggerSafeBootSync(user.id).catch((err) => {
-          recordLocalError(err, { source: 'cloud-boot-sync' });
-        });
-      }
-    };
-
-    bootstrapCloudAuth();
-
-    const unsubAuth = subscribeToAuthChanges((event, session) => {
-      if (!active) return;
-      const user = session?.user || null;
-      const offlineNow =
-        typeof navigator !== 'undefined' && navigator.onLine === false;
-
-      if (!user && offlineNow && cloudSyncStateRef.current.authenticated) {
-        // Não derruba a interface offline por falha transitória de renovação sem rede
-        setCloudSyncState((prev) => ({ ...prev, offline: true }));
-        return;
-      }
-
-      setCloudSyncState((prev) => ({
-        ...prev,
-        configured: getSupabaseConfig().isConfigured,
-        authenticated: Boolean(user),
-        user,
-        sessionExpired:
-          !user && event === 'TOKEN_REFRESHED'
-            ? true
-            : Boolean(user)
-              ? false
-              : prev.sessionExpired,
-      }));
-
-      if (user?.id) {
-        attachRealtimeForUser(user.id);
-        if (initialSyncDoneForUserRef.current !== user.id) {
+        if (user?.id) {
+          attachRealtimeForUser(user.id);
           triggerSafeBootSync(user.id).catch((err) => {
-            recordLocalError(err, { source: 'cloud-auth-sync' });
+            recordLocalError(err, { source: 'cloud-boot-sync' });
           });
         }
-      } else {
-        initialSyncDoneForUserRef.current = null;
-        if (realtimeUnsubRef.current) {
-          realtimeUnsubRef.current();
-          realtimeUnsubRef.current = null;
+      };
+
+      bootstrapCloudAuth();
+
+      unsubAuth = syncMod.subscribeToAuthChanges((event, session) => {
+        if (!active) return;
+        const user = session?.user || null;
+        const offlineNow =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+
+        if (!user && offlineNow && cloudSyncStateRef.current.authenticated) {
+          setCloudSyncState((prev) => ({ ...prev, offline: true }));
+          return;
         }
-      }
-    });
+
+        setCloudSyncState((prev) => ({
+          ...prev,
+          configured: sbMod.getSupabaseConfig().isConfigured,
+          authenticated: Boolean(user),
+          user,
+          sessionExpired:
+            !user && event === 'TOKEN_REFRESHED'
+              ? true
+              : Boolean(user)
+                ? false
+                : prev.sessionExpired,
+        }));
+
+        if (user?.id) {
+          attachRealtimeForUser(user.id);
+          if (initialSyncDoneForUserRef.current !== user.id) {
+            triggerSafeBootSync(user.id).catch((err) => {
+              recordLocalError(err, { source: 'cloud-auth-sync' });
+            });
+          }
+        } else {
+          initialSyncDoneForUserRef.current = null;
+          if (realtimeUnsubRef.current) {
+            realtimeUnsubRef.current();
+            realtimeUnsubRef.current = null;
+          }
+        }
+      });
+    };
+
+    const cancelCloudInit = scheduleIdleTask(
+      () => {
+        setupCloudListeners().catch((err) => {
+          recordLocalError(err, { source: 'cloud-init' });
+        });
+      },
+      { timeout: 1000, fallbackDelayMs: 60 }
+    );
 
     const onOnline = () => {
       setCloudSyncState((prev) => ({ ...prev, offline: false }));
-      hydrateSupabaseConfigFromServer()
+      loadSupabaseClientMod()
+        .then((sbMod) => sbMod.hydrateSupabaseConfigFromServer())
         .then((res) => {
           if (res?.changed) setCloudConfigVersion((v) => v + 1);
         })
@@ -947,12 +992,18 @@ export function App() {
       }
     };
     const onOffline = () => {
-      setCloudSyncState((prev) => ({
-        ...prev,
-        offline: true,
-        syncing: false,
-        pendingCount: getPendingSyncCount(),
-      }));
+      loadOmniSyncMod()
+        .then((syncMod) => {
+          setCloudSyncState((prev) => ({
+            ...prev,
+            offline: true,
+            syncing: false,
+            pendingCount: syncMod.getPendingSyncCount(),
+          }));
+        })
+        .catch(() => {
+          setCloudSyncState((prev) => ({ ...prev, offline: true, syncing: false }));
+        });
     };
 
     const onFocusOrVisible = () => {
@@ -978,6 +1029,7 @@ export function App() {
 
     return () => {
       active = false;
+      cancelCloudInit();
       unsubAuth();
       if (syncRetryTimerRef.current) {
         clearTimeout(syncRetryTimerRef.current);
@@ -1019,68 +1071,78 @@ export function App() {
 
     if (changedWorks.length === 0) return undefined;
 
-    // Enfileira imediatamente para sobreviver a offline ou fechamento da aba antes do debounce
-    enqueuePendingWorkUpserts(changedWorks.map((w) => w.id));
-    setCloudSyncState((prev) => ({
-      ...prev,
-      pendingCount: getPendingSyncCount(),
-    }));
+    let cancelled = false;
+    let timer = null;
 
-    if (cloudSyncState.offline) {
-      return undefined;
-    }
+    loadOmniSyncMod()
+      .then((syncMod) => {
+        if (cancelled) return;
+        // Enfileira imediatamente para sobreviver a offline ou fechamento da aba antes do debounce
+        syncMod.enqueuePendingWorkUpserts(changedWorks.map((w) => w.id));
+        setCloudSyncState((prev) => ({
+          ...prev,
+          pendingCount: syncMod.getPendingSyncCount(),
+        }));
 
-    const timer = setTimeout(() => {
-      pushWorksToCloud(changedWorks)
-        .then((res) => {
-          if (res?.ok) {
-            changedWorks.forEach((w) => {
-              lastPushedMapRef.current.set(String(w.id), w.updatedAt || '');
-            });
-            setCloudSyncState((prev) => ({
-              ...prev,
-              lastSyncAt: new Date().toISOString(),
-              pendingCount: getPendingSyncCount(),
-              tombstoneMode: res.tombstoneMode || prev.tombstoneMode,
-              error: null,
-            }));
-          } else if (res && !res.skipped) {
-            if (Array.isArray(res.succeededWorkIds) && res.succeededWorkIds.length > 0) {
-              const okSet = new Set(res.succeededWorkIds.map(String));
-              changedWorks.forEach((w) => {
-                if (okSet.has(String(w.id))) {
+        if (cloudSyncState.offline) return;
+
+        timer = setTimeout(() => {
+          syncMod
+            .pushWorksToCloud(changedWorks)
+            .then((res) => {
+              if (res?.ok) {
+                changedWorks.forEach((w) => {
                   lastPushedMapRef.current.set(String(w.id), w.updatedAt || '');
+                });
+                setCloudSyncState((prev) => ({
+                  ...prev,
+                  lastSyncAt: new Date().toISOString(),
+                  pendingCount: syncMod.getPendingSyncCount(),
+                  tombstoneMode: res.tombstoneMode || prev.tombstoneMode,
+                  error: null,
+                }));
+              } else if (res && !res.skipped) {
+                if (Array.isArray(res.succeededWorkIds) && res.succeededWorkIds.length > 0) {
+                  const okSet = new Set(res.succeededWorkIds.map(String));
+                  changedWorks.forEach((w) => {
+                    if (okSet.has(String(w.id))) {
+                      lastPushedMapRef.current.set(String(w.id), w.updatedAt || '');
+                    }
+                  });
                 }
-              });
-            }
-            if (res.error) recordLocalError(res.error, { source: 'cloud-push' });
-            setCloudSyncState((prev) => ({
-              ...prev,
-              offline: Boolean(res.offline),
-              sessionExpired: Boolean(res.sessionExpired),
-              authenticated: res.sessionExpired ? false : prev.authenticated,
-              user: res.sessionExpired ? null : prev.user,
-              pendingCount: getPendingSyncCount(),
-              error: res.error || prev.error,
-            }));
-            if (!res.offline && !res.sessionExpired && !res.unauthenticated) {
+                if (res.error) recordLocalError(res.error, { source: 'cloud-push' });
+                setCloudSyncState((prev) => ({
+                  ...prev,
+                  offline: Boolean(res.offline),
+                  sessionExpired: Boolean(res.sessionExpired),
+                  authenticated: res.sessionExpired ? false : prev.authenticated,
+                  user: res.sessionExpired ? null : prev.user,
+                  pendingCount: syncMod.getPendingSyncCount(),
+                  error: res.error || prev.error,
+                }));
+                if (!res.offline && !res.sessionExpired && !res.unauthenticated) {
+                  scheduleCloudRetryRef.current?.();
+                }
+              }
+            })
+            .catch((err) => {
+              const msg = err?.message || 'Falha inesperada ao enviar alterações para a nuvem.';
+              recordLocalError(msg, { source: 'cloud-push' });
+              setCloudSyncState((prev) => ({
+                ...prev,
+                pendingCount: syncMod.getPendingSyncCount(),
+                error: msg,
+              }));
               scheduleCloudRetryRef.current?.();
-            }
-          }
-        })
-        .catch((err) => {
-          const msg = err?.message || 'Falha inesperada ao enviar alterações para a nuvem.';
-          recordLocalError(msg, { source: 'cloud-push' });
-          setCloudSyncState((prev) => ({
-            ...prev,
-            pendingCount: getPendingSyncCount(),
-            error: msg,
-          }));
-          scheduleCloudRetryRef.current?.();
-        });
-    }, 650);
+            });
+        }, 650);
+      })
+      .catch(() => {});
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [
     items,
     migrationState.locked,
@@ -1110,7 +1172,8 @@ export function App() {
       );
       const snapId = snapRes?.snapshot?.id || null;
       if (snapId) {
-        writeSyncMeta({ lastPreSyncSnapshotId: snapId });
+        const syncMod = await loadOmniSyncMod();
+        syncMod.writeSyncMeta({ lastPreSyncSnapshotId: snapId });
         setCloudSyncState((prev) => ({ ...prev, preSyncSnapshotId: snapId }));
       }
       return snapId;
@@ -1122,7 +1185,8 @@ export function App() {
 
   const handleCloudSignIn = useCallback(
     async ({ email, password }) => {
-      const authRes = await signInWithEmailPassword({ email, password });
+      const syncMod = await loadOmniSyncMod();
+      const authRes = await syncMod.signInWithEmailPassword({ email, password });
       if (!authRes.ok) {
         return authRes;
       }
@@ -1139,11 +1203,11 @@ export function App() {
         error: null,
       }));
 
-      const meta = readSyncMeta();
+      const meta = syncMod.readSyncMeta();
       const isFirstDeviceLink = !user?.id || meta.lastUserId !== user.id || !meta.initialPushDone;
 
       if (isFirstDeviceLink && itemsRef.current.length > 0) {
-        const preview = await previewCloudSyncWithSupabase({
+        const preview = await syncMod.previewCloudSyncWithSupabase({
           localWorksOverride: itemsRef.current,
         });
         if (preview.ok && preview.needsConfirmation) {
@@ -1203,7 +1267,8 @@ export function App() {
       realtimeUnsubRef.current();
       realtimeUnsubRef.current = null;
     }
-    await signOutFromCloud();
+    const syncMod = await loadOmniSyncMod();
+    await syncMod.signOutFromCloud();
     lastPushedMapRef.current.clear();
     setCloudSyncState((prev) => ({
       ...prev,
@@ -1221,7 +1286,8 @@ export function App() {
   }, [showToast]);
 
   const handleCloudConfigChanged = useCallback(async () => {
-    const cfg = getSupabaseConfig();
+    const sbMod = await loadSupabaseClientMod();
+    const cfg = sbMod.getSupabaseConfig();
     setCloudSyncState((prev) => ({
       ...prev,
       configured: cfg.isConfigured,
@@ -1583,7 +1649,8 @@ export function App() {
     });
 
     if (itemWithId.coverUrl) {
-      cacheCoverImageToSupabaseStorage(itemWithId)
+      loadOmniSyncMod()
+        .then((syncMod) => syncMod.cacheCoverImageToSupabaseStorage(itemWithId))
         .then((cacheRes) => {
           if (cacheRes?.ok && cacheRes.url) {
             updateItem(itemId, {
@@ -1625,11 +1692,14 @@ export function App() {
     (ids = []) => {
       const snap = batchRemoveItems(ids);
       if (Array.isArray(ids) && ids.length > 0) {
-        deleteWorksFromCloud(ids)
-          .then((res) => {
+        loadOmniSyncMod()
+          .then((syncMod) =>
+            syncMod.deleteWorksFromCloud(ids).then((res) => ({ res, syncMod }))
+          )
+          .then(({ res, syncMod }) => {
             setCloudSyncState((prev) => ({
               ...prev,
-              pendingCount: getPendingSyncCount(),
+              pendingCount: syncMod.getPendingSyncCount(),
               tombstoneMode: res?.tombstoneMode || prev.tombstoneMode,
               error: res?.ok || res?.offline ? prev.error : res?.error || prev.error,
             }));
@@ -1641,11 +1711,17 @@ export function App() {
           .catch((err) => {
             const msg = err?.message || 'Falha ao enviar exclusão para a nuvem.';
             recordLocalError(msg, { source: 'cloud-delete' });
-            setCloudSyncState((prev) => ({
-              ...prev,
-              pendingCount: getPendingSyncCount(),
-              error: msg,
-            }));
+            loadOmniSyncMod()
+              .then((syncMod) => {
+                setCloudSyncState((prev) => ({
+                  ...prev,
+                  pendingCount: syncMod.getPendingSyncCount(),
+                  error: msg,
+                }));
+              })
+              .catch(() => {
+                setCloudSyncState((prev) => ({ ...prev, error: msg }));
+              });
             scheduleCloudRetryRef.current?.();
           });
       }
@@ -1663,15 +1739,18 @@ export function App() {
         updatedAt: nowIso,
         updated_at: nowIso,
       }));
-      restoredWorks.forEach((w) => {
-        if (w?.id) cancelPendingCloudDelete(w.id);
-      });
       if (restoredWorks.length > 0) {
-        pushWorksToCloud(restoredWorks)
-          .then((res) => {
+        loadOmniSyncMod()
+          .then((syncMod) => {
+            restoredWorks.forEach((w) => {
+              if (w?.id) syncMod.cancelPendingCloudDelete(w.id);
+            });
+            return syncMod.pushWorksToCloud(restoredWorks).then((res) => ({ res, syncMod }));
+          })
+          .then(({ res, syncMod }) => {
             setCloudSyncState((prev) => ({
               ...prev,
-              pendingCount: getPendingSyncCount(),
+              pendingCount: syncMod.getPendingSyncCount(),
               error: res?.ok ? null : res?.error || prev.error,
             }));
             if (res && !res.ok && !res.offline && !res.skipped) {
@@ -1682,11 +1761,17 @@ export function App() {
           .catch((err) => {
             const msg = err?.message || 'Falha ao reenviar obra restaurada para a nuvem.';
             recordLocalError(msg, { source: 'cloud-restore-push' });
-            setCloudSyncState((prev) => ({
-              ...prev,
-              pendingCount: getPendingSyncCount(),
-              error: msg,
-            }));
+            loadOmniSyncMod()
+              .then((syncMod) => {
+                setCloudSyncState((prev) => ({
+                  ...prev,
+                  pendingCount: syncMod.getPendingSyncCount(),
+                  error: msg,
+                }));
+              })
+              .catch(() => {
+                setCloudSyncState((prev) => ({ ...prev, error: msg }));
+              });
           });
       }
     },
@@ -2006,42 +2091,49 @@ export function App() {
 
   const mirrorRecoveryDoneRef = useRef(false);
 
-  // Migração idempotente e verificada dos posts antigos (Base64 -> Blob no IndexedDB `profile_posts`)
+  // Migração idempotente e verificada dos posts antigos (Base64 -> Blob no IndexedDB `profile_posts`),
+  // agendada fora do caminho crítico de primeiro frame via `requestIdleCallback` (com fallback seguro).
   useEffect(() => {
     if (migrationState.locked) return undefined;
     let cancelled = false;
 
-    import('./services/profilePostsStorage.js')
-      .then(async (postsMod) => {
-        const migrationRes = await postsMod.migrateLegacyPostsToIndexedDb();
-        if (cancelled) return;
-        if (!migrationRes?.ok) {
-          showToast({
-            message:
-              migrationRes?.error ||
-              'Falha ao migrar publicações antigas. Os registros originais foram preservados.',
-            type: 'error',
+    const cancelIdle = scheduleIdleTask(
+      () => {
+        import('./services/profilePostsStorage.js')
+          .then(async (postsMod) => {
+            const migrationRes = await postsMod.migrateLegacyPostsToIndexedDb();
+            if (cancelled) return;
+            if (!migrationRes?.ok) {
+              showToast({
+                message:
+                  migrationRes?.error ||
+                  'Falha ao migrar publicações antigas. Os registros originais foram preservados.',
+                type: 'error',
+              });
+              return;
+            }
+            const storedPosts = await postsMod.listProfilePosts();
+            if (cancelled) return;
+            replacePosts(storedPosts);
+            setPostsReadyForMirror(true);
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              showToast({
+                message:
+                  err?.message ||
+                  'Erro ao carregar publicações locais do IndexedDB.',
+                type: 'error',
+              });
+            }
           });
-          return;
-        }
-        const storedPosts = await postsMod.listProfilePosts();
-        if (cancelled) return;
-        replacePosts(storedPosts);
-        setPostsReadyForMirror(true);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          showToast({
-            message:
-              err?.message ||
-              'Erro ao carregar publicações locais do IndexedDB.',
-            type: 'error',
-          });
-        }
-      });
+      },
+      { timeout: 1200, fallbackDelayMs: 60 }
+    );
 
     return () => {
       cancelled = true;
+      cancelIdle();
     };
   }, [migrationState.locked, replacePosts, showToast]);
 
@@ -2343,26 +2435,42 @@ export function App() {
   const activeViewerId =
     backendSession?.user?.id || backendSession?.profile?.id || profile?.id || null;
 
-  const titleEvaluation = useMemo(
-    () =>
-      evaluateReaderTitles({
-        items,
-        profile,
-        readingSessions,
-        streakCount,
-        posts,
-        wallPostsCount: 0,
-        chatMessagesCount: 0,
-      }),
-    [items, profile, readingSessions, streakCount, posts]
-  );
+  const [resolvedTitleBadge, setResolvedTitleBadge] = useState('');
 
-  const resolvedTitleBadge = titleEvaluation?.resolvedActiveBadge?.name || '';
-
+  // Carrega `readerTitlesEngine` sob demanda fora do bundle inicial para verificar selo fixado
   useEffect(() => {
-    if (!backendReady || !titleEvaluation?.stalePinnedCleared) return;
-    updateProfile({ activeTitleBadge: 'auto' });
-  }, [backendReady, titleEvaluation?.stalePinnedCleared, updateProfile]);
+    if (!backendReady || !profile?.activeTitleBadge || profile.activeTitleBadge === 'auto') {
+      return undefined;
+    }
+    let cancelled = false;
+    const cancelIdle = scheduleIdleTask(
+      () => {
+        import('./services/readerTitlesEngine')
+          .then(({ evaluateReaderTitles }) => {
+            if (cancelled) return;
+            const titleEval = evaluateReaderTitles({
+              items,
+              profile,
+              readingSessions,
+              streakCount,
+              posts,
+              wallPostsCount: 0,
+              chatMessagesCount: 0,
+            });
+            setResolvedTitleBadge(titleEval?.resolvedActiveBadge?.name || '');
+            if (titleEval?.stalePinnedCleared) {
+              updateProfile({ activeTitleBadge: 'auto' });
+            }
+          })
+          .catch(() => {});
+      },
+      { timeout: 1500, fallbackDelayMs: 120 }
+    );
+    return () => {
+      cancelled = true;
+      cancelIdle();
+    };
+  }, [backendReady, items, profile, readingSessions, streakCount, posts, updateProfile]);
 
   const backupReminder = useMemo(() => {
     if (backupReminderDismissed) {

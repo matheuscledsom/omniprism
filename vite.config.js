@@ -111,6 +111,10 @@ export default defineConfig({
           '**/ShareStudioModal-*.js',
           '**/collectionShareCard-*.js',
           '**/shareBackground-*.js',
+          '**/NativeGalleryDev-*.js',
+          '**/DiagnosticsPanel-*.js',
+          '**/OracleWidget-*.js',
+          '**/ImportCatalogModal-*.js',
         ],
         runtimeCaching: [
           {
