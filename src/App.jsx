@@ -76,7 +76,6 @@ import {
   getTodayLocalISO,
   isEpisodicWork,
 } from './utils/backlogHelpers';
-import { computeDomainQuickActionPatch } from './utils/catalogDraftHelpers';
 import { HomeScreen } from './screens/HomeScreen';
 
 let _omniSyncModPromise = null;
@@ -2405,23 +2404,27 @@ export function App() {
             : workDomain === 'games'
               ? 'games_1h'
               : 'music_listen');
-        const plan = computeDomainQuickActionPatch(work, resolvedAction, {
-          allowCompletion,
-        });
-        if (!plan) return;
-        updateItem(work.id, plan.patch);
-        registerToday?.();
-        showToast({
-          message: plan.toastMessage,
-          type: 'success',
-          duration: 6000,
-          action: {
-            label: 'Desfazer',
-            onClick: () => {
-              updateItem(work.id, plan.undoSnapshot);
-            },
-          },
-        });
+        import('./utils/catalogDraftHelpers')
+          .then(({ computeDomainQuickActionPatch }) => {
+            const plan = computeDomainQuickActionPatch(work, resolvedAction, {
+              allowCompletion,
+            });
+            if (!plan) return;
+            updateItem(work.id, plan.patch);
+            registerToday?.();
+            showToast({
+              message: plan.toastMessage,
+              type: 'success',
+              duration: 6000,
+              action: {
+                label: 'Desfazer',
+                onClick: () => {
+                  updateItem(work.id, plan.undoSnapshot);
+                },
+              },
+            });
+          })
+          .catch(() => {});
         return;
       }
 
