@@ -107,6 +107,67 @@ export function WorkDetailsAndAttributionSection({
           )}
         </div>
 
+        {/* Direção e Estúdio clicáveis (Akashic II — Fase 7: abre Página de Entidade) */}
+        {(() => {
+          const directorName =
+            workDomain === 'cinema'
+              ? String(item.director || item.creator || '').trim()
+              : '';
+          const studioName = String(item.studio || '').trim();
+          const showDirector = Boolean(directorName);
+          const showStudio = Boolean(studioName);
+          if (!showDirector && !showStudio) return null;
+          return (
+            <div
+              data-testid="work-entity-chips"
+              className="flex flex-wrap items-center gap-2 border-t border-line pt-3"
+            >
+              {showDirector && (
+                <button
+                  type="button"
+                  data-testid="entity-link-director"
+                  onClick={() => {
+                    hapticTap();
+                    onSelectEntity?.({
+                      name: directorName,
+                      role: 'director',
+                      domain: workDomain,
+                    });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+                >
+                  <span className="text-[10px] uppercase tracking-wider text-subtle">Direção</span>
+                  <span className="font-semibold">{directorName}</span>
+                </button>
+              )}
+              {showStudio && (
+                <button
+                  type="button"
+                  data-testid="entity-link-studio"
+                  onClick={() => {
+                    hapticTap();
+                    onSelectEntity?.({
+                      name: studioName,
+                      role: 'studio',
+                      domain: workDomain,
+                    });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+                >
+                  <span className="text-[10px] uppercase tracking-wider text-subtle">
+                    {workDomain === 'reading'
+                      ? 'Editora'
+                      : workDomain === 'music'
+                        ? 'Selo'
+                        : 'Estúdio'}
+                  </span>
+                  <span className="font-semibold">{studioName}</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
         {item.loanedTo && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-line bg-app px-3.5 py-2.5 text-xs">
             <span className="inline-flex items-center gap-1.5 text-ink">
@@ -180,14 +241,15 @@ export function WorkDetailsAndAttributionSection({
                   {item.studio ? (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        hapticTap();
                         onSelectEntity?.({
                           name: item.studio,
                           role: 'studio',
                           domain: workDomain,
-                        })
-                      }
-                      className="min-h-[36px] text-left underline-offset-2 hover:text-accent hover:underline"
+                        });
+                      }}
+                      className="min-h-[44px] text-left underline-offset-2 hover:text-accent hover:underline"
                     >
                       {item.studio}
                     </button>
@@ -196,6 +258,27 @@ export function WorkDetailsAndAttributionSection({
                   )}
                 </dd>
               </div>
+              {workDomain === 'cinema' && (item.director || item.creator) && (
+                <div className="rounded-[12px] border border-line bg-app p-2.5 sm:col-span-2">
+                  <dt className="text-[10px] text-subtle">Direção</dt>
+                  <dd className="mt-0.5 font-semibold text-ink">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap();
+                        onSelectEntity?.({
+                          name: item.director || item.creator,
+                          role: 'director',
+                          domain: workDomain,
+                        });
+                      }}
+                      className="min-h-[44px] text-left underline-offset-2 hover:text-accent hover:underline"
+                    >
+                      {item.director || item.creator}
+                    </button>
+                  </dd>
+                </div>
+              )}
 
               {workDomain === 'reading' && (
                 <>

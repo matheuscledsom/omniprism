@@ -22,6 +22,7 @@ import {
   WORK_RATING_SECTION_ID,
   WORK_READING_PROGRESS_SECTION_ID,
   WORK_REEXPERIENCE_SECTION_ID,
+  WORK_TRANSMEDIA_SECTION_ID,
 } from './sectionIds.js';
 import {
   buildFormatVersionBadges,
@@ -56,6 +57,11 @@ const LazyWorkBookEditionsSection = lazy(() =>
 const LazyWorkFranchiseSection = lazy(() =>
   import('./WorkFranchiseSection').then((m) => ({
     default: m.WorkFranchiseSection,
+  }))
+);
+const LazyWorkTransmediaSection = lazy(() =>
+  import('./WorkTransmediaSection').then((m) => ({
+    default: m.WorkTransmediaSection,
   }))
 );
 const LazyWorkReadingProgressSection = lazy(() =>
@@ -94,6 +100,7 @@ export const CORE_WORK_SECTION_IDS = Object.freeze([
   WORK_FORMAT_OWNERSHIP_SECTION_ID,
   WORK_BOOK_EDITIONS_SECTION_ID,
   WORK_REEXPERIENCE_SECTION_ID,
+  WORK_TRANSMEDIA_SECTION_ID,
   WORK_FRANCHISE_SECTION_ID,
   WORK_READING_PROGRESS_SECTION_ID,
   WORK_GAMES_PROGRESS_SECTION_ID,
@@ -220,6 +227,38 @@ export function ensureWorkDetailSectionsRegistered() {
             workDomain={ctx.workDomain}
             onOpenReexperienceSheet={ctx.onOpenReexperienceSheet}
             onUpdateItem={ctx.onUpdateItem}
+            showToast={ctx.showToast}
+          />
+        </Suspense>
+      ),
+    });
+  }
+
+  if (!existing.has(WORK_TRANSMEDIA_SECTION_ID)) {
+    registerWorkSection('*', {
+      id: WORK_TRANSMEDIA_SECTION_ID,
+      slot: 'overview',
+      order: 48,
+      visibleIf: (ctx) => {
+        const w = ctx?.item;
+        if (!w) return false;
+        return Boolean(
+          w.universeId ||
+            w.universeName ||
+            w.progress_data?.universeId ||
+            w.progress_data?.universeName ||
+            w.franchiseName
+        );
+      },
+      render: (ctx) => (
+        <Suspense key={WORK_TRANSMEDIA_SECTION_ID} fallback={null}>
+          <LazyWorkTransmediaSection
+            item={ctx.item}
+            allItems={ctx.allItems}
+            onSelectItem={ctx.onSelectItem}
+            onQuickCatalogItem={ctx.onQuickCatalogItem}
+            onUpdateItem={ctx.onUpdateItem}
+            onOpenEditDrawer={ctx.onOpenEditDrawer}
             showToast={ctx.showToast}
           />
         </Suspense>

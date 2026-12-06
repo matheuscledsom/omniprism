@@ -33,8 +33,12 @@ import {
   OWNERSHIP_STATUS_OPTIONS,
   READING_AKASHIC_BOOK_FORMATS,
   READING_BINDINGS,
+  UNIVERSE_CANON_TYPE_OPTIONS,
   normalizeOwnershipCondition,
   normalizeOwnershipStatus,
+  normalizeUniverseCanonType,
+  normalizeUniverseOrder,
+  slugifyUniverseId,
 } from '../../lib/akashicFields';
 import {
   buildEditionLinkPatch,
@@ -989,6 +993,133 @@ export function WorkEditSheet({
                   </label>
                 </div>
               )}
+
+              {/* Universo Transmídia (Akashic II — Fase 7) */}
+              <div
+                data-testid="edit-transmedia-universe-block"
+                className="space-y-2.5 rounded-[12px] border border-line bg-app p-3 sm:col-span-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Universo Transmídia (Ecos em Outros Mundos)
+                  </span>
+                  {(item.universeName || item.universeId) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateItem(item.id, {
+                          universeId: '',
+                          universeName: '',
+                          universeOrder: null,
+                          universeCanonType: '',
+                        })
+                      }
+                      className="min-h-[44px] rounded-[8px] px-2 text-[11px] font-medium text-subtle hover:text-ink"
+                    >
+                      Remover vínculo
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="block sm:col-span-2">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Nome do Universo
+                    </span>
+                    <input
+                      type="text"
+                      value={item.universeName || ''}
+                      onChange={(e) => {
+                        const nextName = e.target.value;
+                        onUpdateItem(item.id, {
+                          universeName: nextName,
+                          universeId: nextName.trim() ? slugifyUniverseId(nextName) : '',
+                        });
+                      }}
+                      placeholder="Ex.: Cosmere, Duna, Terra-Média, Star Wars..."
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                    />
+                  </label>
+
+                  {(() => {
+                    const seen = new Map();
+                    for (const cand of Array.isArray(allItems) ? allItems : []) {
+                      const uName = String(cand?.universeName || '').trim();
+                      if (!uName) continue;
+                      const uId = String(cand.universeId || slugifyUniverseId(uName)).trim();
+                      if (uId && !seen.has(uId)) seen.set(uId, { id: uId, name: uName });
+                    }
+                    const existingList = Array.from(seen.values()).slice(0, 6);
+                    if (existingList.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap gap-1.5 sm:col-span-2">
+                        {existingList.map((u) => {
+                          const active = String(item.universeId || '') === u.id;
+                          return (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() => {
+                                hapticTap();
+                                onUpdateItem(item.id, {
+                                  universeId: u.id,
+                                  universeName: u.name,
+                                });
+                              }}
+                              className={`min-h-[44px] rounded-[8px] border px-2.5 text-xs font-medium ${
+                                active
+                                  ? 'border-accent bg-accent/15 text-accent'
+                                  : 'border-line bg-card text-muted hover:text-ink'
+                              }`}
+                            >
+                              {u.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-card px-3 py-1.5">
+                    <span className="text-[11px] font-medium text-muted">Ordem cronológica</span>
+                    <NativeStepper
+                      label="Ordem cronológica no universo"
+                      value={normalizeUniverseOrder(item.universeOrder) || 0}
+                      min={0}
+                      max={999}
+                      step={1}
+                      largeStep={5}
+                      formatValue={(v) => (v > 0 ? `#${v}` : '—')}
+                      onChange={(val) =>
+                        onUpdateItem(item.id, {
+                          universeOrder: val > 0 ? val : null,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-muted">
+                      Tipo no cânone
+                    </span>
+                    <select
+                      value={normalizeUniverseCanonType(item.universeCanonType)}
+                      onChange={(e) =>
+                        onUpdateItem(item.id, {
+                          universeCanonType: normalizeUniverseCanonType(e.target.value),
+                        })
+                      }
+                      className="min-h-[44px] w-full rounded-[12px] border border-line bg-card px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                    >
+                      {UNIVERSE_CANON_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.id || 'none'} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
 
               {workDomain === 'reading' && (
                 <label className="block sm:col-span-2">
