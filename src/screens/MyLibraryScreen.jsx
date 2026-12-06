@@ -7,6 +7,7 @@ export function MyLibraryScreen({
   onUpdateItem = null,
   onSelectItem = null,
   onOpenBackupModal = null,
+  onOpenShareStudio = null,
   onClose = null,
   embedded = false,
 }) {
@@ -40,6 +41,7 @@ export function MyLibraryScreen({
           onUpdateItem={onUpdateItem}
           onSelectItem={onSelectItem}
           onOpenBackupModal={onOpenBackupModal}
+          onOpenShareStudio={onOpenShareStudio}
         />
       </div>
     );

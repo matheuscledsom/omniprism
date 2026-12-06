@@ -12,6 +12,7 @@ import {
 } from '../config/domainConfig.js';
 import { getManualCoverFromIdb } from './manualCovers.js';
 import { resolveWorkRatingState, roundToHalfStar } from './ratingModel.js';
+import { drawCoverCroppedBackground } from './shareBackground.js';
 import { getAnyCachedThumbnailForUrl } from '../services/imagePipeline.js';
 
 export const SHARE_CARD_MAX_REVIEW_CHARS = 140;
@@ -51,6 +52,11 @@ export const SHARE_CARD_PALETTES = Object.freeze([
     label: 'Destaque do Mundo',
     description: 'Superfície tonal curada do domínio ativo',
   }),
+  Object.freeze({
+    id: 'custom',
+    label: 'Imagem Personalizada',
+    description: 'Foto local com véu automático e contraste seguro para leitura',
+  }),
 ]);
 
 const DOMAIN_SIGNATURE_LABELS = Object.freeze({
@@ -87,7 +93,7 @@ export function normalizeShareCardRatio(raw) {
 
 export function normalizeShareCardPalette(raw) {
   const clean = String(raw || '').trim().toLowerCase();
-  if (clean === 'night' || clean === 'world') return clean;
+  if (clean === 'night' || clean === 'world' || clean === 'custom') return clean;
   return 'paper';
 }
 
@@ -104,12 +110,31 @@ export function resolveShareCardCoverAspect(domain = 'cinema') {
   return Object.freeze({ aspect: '2:3', ratio: 2 / 3 });
 }
 
-export function resolveShareCardColors(paletteId = 'paper', domain = 'cinema') {
+export function resolveShareCardColors(
+  paletteId = 'paper',
+  domain = 'cinema',
+  { customInkMode = 'light' } = {}
+) {
   const cleanPalette = normalizeShareCardPalette(paletteId);
   const cleanDomain = normalizeDomainId(domain);
   const meta = getDomainMeta(cleanDomain);
   const domainAccent = meta?.beamHex || meta?.tintHex || NIGHT_BG;
   const domainTint = meta?.tintHex || NIGHT_BG;
+
+  if (cleanPalette === 'custom') {
+    const isDarkInk = customInkMode === 'dark';
+    return {
+      bg: isDarkInk ? PAPER_BG : NIGHT_BG,
+      ink: isDarkInk ? NIGHT_BG : PAPER_BG,
+      muted: isDarkInk ? PAPER_MUTED : 'rgba(244, 243, 238, 0.84)',
+      border: isDarkInk ? 'rgba(18, 18, 20, 0.24)' : 'rgba(244, 243, 238, 0.28)',
+      accent: isDarkInk ? domainTint : domainAccent,
+      starFill: isDarkInk ? NIGHT_BG : domainAccent,
+      starEmpty: isDarkInk ? 'rgba(18, 18, 20, 0.25)' : 'rgba(244, 243, 238, 0.30)',
+      coverFallbackBg: isDarkInk ? 'hsl(48, 16%, 90%)' : 'hsl(240, 6%, 12%)',
+      coverFallbackInk: isDarkInk ? NIGHT_BG : PAPER_BG,
+    };
+  }
 
   if (cleanPalette === 'night') {
     return {
@@ -379,7 +404,7 @@ export function wrapCanvasTextLines(
 
 export function buildShareCardSpec(
   work = {},
-  { ratio = 'story', palette = 'paper', reviewText = null } = {}
+  { ratio = 'story', palette = 'paper', reviewText = null, customInkMode = 'light' } = {}
 ) {
   const ratioId = normalizeShareCardRatio(ratio);
   const paletteId = normalizeShareCardPalette(palette);
@@ -387,7 +412,7 @@ export function buildShareCardSpec(
   const domain = normalizeDomainId(inferDomainFromWork(work));
   const domainLabel = resolveShareCardDomainLabel(domain);
   const coverAspect = resolveShareCardCoverAspect(domain);
-  const colors = resolveShareCardColors(paletteId, domain);
+  const colors = resolveShareCardColors(paletteId, domain, { customInkMode });
   const rating = formatShareCardRating(work);
 
   const title = String(work?.title || 'Sem título').trim() || 'Sem título';
@@ -600,9 +625,20 @@ function drawTopGeometricAccent(ctx, spec) {
 export function renderWorkShareCardToCanvas(
   canvas,
   work,
-  { ratio = 'story', palette = 'paper', reviewText = null, coverImage = null } = {}
+  {
+    ratio = 'story',
+    palette = 'paper',
+    reviewText = null,
+    coverImage = null,
+    customBackground = null,
+  } = {}
 ) {
-  const spec = buildShareCardSpec(work, { ratio, palette, reviewText });
+  const spec = buildShareCardSpec(work, {
+    ratio,
+    palette,
+    reviewText,
+    customInkMode: customBackground?.inkMode || 'light',
+  });
   if (!canvas) return spec;
 
   canvas.width = spec.width;
@@ -614,9 +650,22 @@ export function renderWorkShareCardToCanvas(
   const isStory = spec.ratioId === 'story';
   const centerX = width / 2;
 
-  // 1. Fundo sólido editorial (zero gradientes artificiais)
+  // 1. Fundo editorial sólido ou imagem personalizada com véu automático de alto contraste
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, width, height);
+  if (spec.paletteId === 'custom' && customBackground?.image) {
+    try {
+      drawCoverCroppedBackground(
+        ctx,
+        customBackground.image,
+        width,
+        height,
+        customBackground.veilColor || 'rgba(12, 12, 16, 0.56)'
+      );
+    } catch {
+      // Mantém fundo sólido seguro
+    }
+  }
 
   // 2. Moldura/detalhe geométrico superior
   drawTopGeometricAccent(ctx, spec);

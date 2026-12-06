@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   SlidersHorizontal,
   Trash2,
   Unlink,
@@ -160,6 +161,7 @@ export function MyLibrarySection({
   onUpdateItem = null,
   onSelectItem = null,
   onOpenBackupModal = null,
+  onOpenShareStudio = null,
   mode = 'compact',
   onOpenDedicatedLibrary = null,
   onCloseDedicated = null,
@@ -2586,6 +2588,27 @@ export function MyLibrarySection({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          {typeof onOpenShareStudio === 'function' && (
+                            <button
+                              type="button"
+                              data-testid={`library-collection-share-${col.id}`}
+                              onClick={() => {
+                                hapticTap();
+                                setCollectionsSheetOpen(false);
+                                onOpenShareStudio({
+                                  origin: 'collection',
+                                  collectionId: col.id,
+                                  collectionKind: 'library',
+                                  domain: 'reading',
+                                });
+                              }}
+                              aria-label={`Compartilhar coleção ${col.name}`}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20"
+                            >
+                              <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              <span>Compartilhar coleção</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

@@ -179,6 +179,7 @@ export function WorkDetailPage({
   onCreateCollection,
   onRemoveItem,
   onOpenJournal = null,
+  onSavedProfilePost = null,
   onOpenGeminiSettings,
 }) {
   ensureWorkDetailSectionsRegistered();
@@ -2100,14 +2101,17 @@ export function WorkDetailPage({
         </Suspense>
       )}
 
-      {/* Folha sob demanda: Cartão editorial de compartilhamento (Canvas 2D local, lazy-load) */}
+      {/* Folha sob demanda: Cartão editorial de compartilhamento (Share Studio unificado, lazy-load) */}
       {shareCardModalOpen && (
         <Suspense fallback={null}>
           <WorkShareCardModal
             isOpen={shareCardModalOpen}
             onClose={() => setShareCardModalOpen(false)}
             item={item}
+            allItems={allItems}
+            collections={collections}
             workDomain={workDomain}
+            onSavedProfilePost={onSavedProfilePost}
             showToast={showToast}
           />
         </Suspense>

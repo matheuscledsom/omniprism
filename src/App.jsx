@@ -161,9 +161,9 @@ const ImportCatalogModal = lazy(() =>
     default: m.ImportCatalogModal,
   }))
 );
-const WrappedModal = lazy(() =>
-  import('./components/WrappedModal').then((m) => ({
-    default: m.WrappedModal,
+const ShareStudioModal = lazy(() =>
+  import('./components/ShareStudioModal').then((m) => ({
+    default: m.ShareStudioModal,
   }))
 );
 const AboutCreditsModal = lazy(() =>
@@ -269,8 +269,15 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [importCatalogOpen, setImportCatalogOpen] = useState(false);
-  const [wrappedOpen, setWrappedOpen] = useState(false);
-  const [wrappedScope, setWrappedScope] = useState('domain');
+  const [shareStudio, setShareStudio] = useState({
+    open: false,
+    origin: 'month',
+    domain: 'all',
+    workId: null,
+    selectedIds: [],
+    collectionId: '',
+    collectionKind: 'catalog',
+  });
   const [aboutCreditsOpen, setAboutCreditsOpen] = useState(false);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
@@ -2854,6 +2861,17 @@ export function App() {
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onOpenBackupModal={() => setBackupModalOpen(true)}
+                  onOpenShareStudio={(config = {}) =>
+                    setShareStudio({
+                      open: true,
+                      origin: config.origin || 'collection',
+                      domain: config.domain || 'reading',
+                      workId: config.workId || null,
+                      selectedIds: Array.isArray(config.selectedIds) ? config.selectedIds : [],
+                      collectionId: config.collectionId || '',
+                      collectionKind: config.collectionKind || 'library',
+                    })
+                  }
                 />
               )}
               {activeTab === 'stats' && (
@@ -2869,10 +2887,17 @@ export function App() {
                   readingSessions={readingSessions}
                   streakHistory={history}
                   dailyLogs={dailyLogs}
-                  onOpenWrapped={(scopeArg) => {
-                    setWrappedScope(scopeArg === 'global' ? 'global' : 'domain');
-                    setWrappedOpen(true);
-                  }}
+                  onOpenWrapped={(scopeArg) =>
+                    setShareStudio({
+                      open: true,
+                      origin: 'month',
+                      domain: scopeArg === 'global' ? 'all' : activeDomain,
+                      workId: null,
+                      selectedIds: [],
+                      collectionId: '',
+                      collectionKind: 'catalog',
+                    })
+                  }
                 />
               )}
               {activeTab === 'add' && (
@@ -2928,6 +2953,17 @@ export function App() {
                   onConsumeRequestedListFilter={() => setRequestedListFilter(null)}
                   tmdbKey={aiConfig.tmdbKey}
                   onAddItem={handleAddItem}
+                  onOpenShareStudio={(config = {}) =>
+                    setShareStudio({
+                      open: true,
+                      origin: config.origin || 'month',
+                      domain: config.domain || activeDomain,
+                      workId: config.workId || null,
+                      selectedIds: Array.isArray(config.selectedIds) ? config.selectedIds : [],
+                      collectionId: config.collectionId || '',
+                      collectionKind: config.collectionKind || 'catalog',
+                    })
+                  }
                 />
               )}
               {activeTab === 'profile' && (
@@ -3118,6 +3154,7 @@ export function App() {
               onCreateCollection={createCollection}
               onRemoveItem={handleRemoveItem}
               onOpenJournal={handleOpenJournalComposer}
+              onSavedProfilePost={addPost}
               onOpenGeminiSettings={() => setGeminiModalOpen(true)}
               onFilterByCreator={(creatorName) => {
                 setSelectedItemId(null);
@@ -3248,15 +3285,22 @@ export function App() {
             />
           )}
 
-          {wrappedOpen && (
-            <WrappedModal
-              isOpen={wrappedOpen}
-              onClose={() => setWrappedOpen(false)}
+          {shareStudio.open && (
+            <ShareStudioModal
+              isOpen={shareStudio.open}
+              onClose={() =>
+                setShareStudio((prev) => ({ ...prev, open: false }))
+              }
               items={items}
-              profile={profile}
-              streakCount={streakCount}
-              activeDomain={activeDomain}
-              scope={wrappedScope}
+              collections={collections}
+              initialOrigin={shareStudio.origin}
+              initialDomain={shareStudio.domain}
+              initialWorkId={shareStudio.workId}
+              initialSelectedIds={shareStudio.selectedIds}
+              initialCollectionId={shareStudio.collectionId}
+              initialCollectionKind={shareStudio.collectionKind}
+              onSavedProfilePost={addPost}
+              showToast={showToast}
             />
           )}
 

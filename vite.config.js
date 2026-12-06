@@ -108,6 +108,9 @@ export default defineConfig({
           '**/MyLibraryScreen-*.js',
           '**/WorkShareCardModal-*.js',
           '**/workShareCard-*.js',
+          '**/ShareStudioModal-*.js',
+          '**/collectionShareCard-*.js',
+          '**/shareBackground-*.js',
         ],
         runtimeCaching: [
           {

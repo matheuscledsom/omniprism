@@ -283,7 +283,8 @@ describe('OMNIPRISM v2.8.0 — Fase 3A: Shell Unificado, Barra de 5 Abas, Home/E
     assert.match(listSrc, /Selecionar em lote/);
     assert.match(listSrc, /label:\s*'Sortear'/);
     assert.match(listSrc, /Duplicatas/);
-    assert.equal(listSrc.includes('Compartilhar seleção'), false);
+    // Fase 5B: "Compartilhar seleção" existe SOMENTE dentro da barra de seleção em lote (nunca botão solto no topo)
+    assert.match(listSrc, /data-testid="estante-batch-share-btn"/);
     assert.equal(listSrc.includes('data-testid="saved-views-bar"'), false);
     assert.equal(listSrc.includes('data-testid="duplicates-notice-button"'), false);
 

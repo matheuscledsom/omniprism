@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   SlidersHorizontal,
   Trash2,
   User,
@@ -212,6 +213,7 @@ export function ListScreen({
   onConsumeRequestedSavedView,
   tmdbKey = '',
   onAddItem,
+  onOpenShareStudio = null,
 }) {
   const { showToast } = useToast();
   const [featureFlags, setFeatureFlags] = useState(() => getFeatureFlags());
@@ -1323,6 +1325,28 @@ export function ListScreen({
           else setSelectionMode(true);
         },
       },
+      ...(typeof onOpenShareStudio === 'function'
+        ? [
+            {
+              id: 'share-studio',
+              label: 'Compartilhar coleção / mês',
+              icon: Share2,
+              onSelect: () =>
+                onOpenShareStudio({
+                  origin:
+                    selectedCollectionId && selectedCollectionId !== 'all'
+                      ? 'collection'
+                      : 'month',
+                  collectionId:
+                    selectedCollectionId && selectedCollectionId !== 'all'
+                      ? selectedCollectionId
+                      : '',
+                  collectionKind: 'catalog',
+                  domain: selectedDomain || 'all',
+                }),
+            },
+          ]
+        : []),
       {
         id: 'roulette',
         label: 'Sortear',
@@ -1344,6 +1368,9 @@ export function ListScreen({
       savedViews.length,
       selectionMode,
       duplicateReport.count,
+      onOpenShareStudio,
+      selectedCollectionId,
+      selectedDomain,
     ]
   );
 
@@ -1751,6 +1778,26 @@ export function ListScreen({
                     </option>
                   ))}
                 </select>
+              )}
+
+              {typeof onOpenShareStudio === 'function' && (
+                <button
+                  type="button"
+                  data-testid="estante-batch-share-btn"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => {
+                    hapticTap();
+                    onOpenShareStudio({
+                      origin: 'batch',
+                      selectedIds: [...selectedIds],
+                      domain: selectedDomain || 'all',
+                    });
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-accent/40 bg-accent/15 px-3 text-xs font-semibold text-accent hover:bg-accent/25 disabled:opacity-45"
+                >
+                  <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Compartilhar seleção</span>
+                </button>
               )}
 
               <button
