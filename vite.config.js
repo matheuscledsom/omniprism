@@ -119,6 +119,7 @@ export default defineConfig({
           '**/WorkTransmediaSection-*.js',
           '**/transmediaGraph-*.js',
           '**/entityDiscoveryService-*.js',
+          '**/VocabularyFlashcardsSheet-*.js',
         ],
         runtimeCaching: [
           {

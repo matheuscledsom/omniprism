@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Highlighter,
@@ -14,13 +15,18 @@ import {
   Lock,
   RefreshCw,
   Search,
+  Share2,
   SlidersHorizontal,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../context/ToastContext.jsx';
+import {
+  exportBookClippingsFormat,
+  exportBookHighlightsToMarkdown,
+} from '../lib/einkSyncSeeds.js';
 import { hapticSuccess, hapticTap } from '../lib/haptics.js';
 import {
   EPUB_ENGINE_FOLIATE,
@@ -117,6 +123,12 @@ import {
 } from '../services/epubEngine.js';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
+
+const VocabularyFlashcardsSheet = lazy(() =>
+  import('./VocabularyFlashcardsSheet.jsx').then((m) => ({
+    default: m.VocabularyFlashcardsSheet,
+  }))
+);
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
 
 const THEME_OPTIONS = Object.freeze([
@@ -534,6 +546,7 @@ function EinkReaderModalInner({
   const [hudOpen, setHudOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState(null); // null | 'appearance' | 'toc' | 'search' | 'notes'
   const [notesTab, setNotesTab] = useState('highlights'); // 'highlights' | 'bookmarks' | 'vocabulary'
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
 
   // Busca interna com debounce
   const [searchQuery, setSearchQuery] = useState('');
@@ -2937,7 +2950,20 @@ function EinkReaderModalInner({
 
   const handleExportBookHighlights = async (mode = 'copy') => {
     if (!book) return;
-    const text = formatHighlightsForExport(book);
+    if (mode === 'clippings') {
+      const clippingsText = exportBookClippingsFormat(book);
+      if (!clippingsText) return;
+      triggerFileDownload(
+        clippingsText,
+        `${book.title || 'livro'}-clippings.txt`,
+        'text/plain;charset=utf-8'
+      );
+      hapticSuccess();
+      showToast({ message: 'Destaques exportados em Clippings (.txt).', type: 'success' });
+      return;
+    }
+
+    const text = exportBookHighlightsToMarkdown(book) || formatHighlightsForExport(book);
     if (mode === 'copy') {
       try {
         if (navigator?.clipboard?.writeText) {
@@ -2952,7 +2978,7 @@ function EinkReaderModalInner({
     }
     triggerFileDownload(text, `${book.title || 'livro'}-destaques.md`, 'text/markdown;charset=utf-8');
     hapticSuccess();
-    showToast({ message: 'Destaques exportados em .md.', type: 'success' });
+    showToast({ message: 'Destaques e vocabulário exportados em .md.', type: 'success' });
   };
 
   const commitScrubProgress = (pctVal, explicitOrigin = null) => {
@@ -4344,22 +4370,33 @@ function EinkReaderModalInner({
               )}
 
               {(book?.highlights?.length || 0) > 0 && (
-                <div className="flex gap-2">
+                <div className="space-y-1.5">
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExportBookHighlights('copy')}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Copiar para ficha</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportBookHighlights('download')}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    >
+                      <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Exportar .md</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleExportBookHighlights('copy')}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    data-testid="reader-export-clippings-btn"
+                    onClick={() => handleExportBookHighlights('clippings')}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted hover:text-ink"
                   >
-                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    <span>Copiar para ficha</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportBookHighlights('download')}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
-                  >
-                    <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    <span>Exportar .md</span>
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Exportar Clippings (.txt)</span>
                   </button>
                 </div>
               )}
@@ -4503,29 +4540,74 @@ function EinkReaderModalInner({
           )}
 
           {notesTab === 'vocabulary' && (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {!book?.vocabulary || book.vocabulary.length === 0 ? (
                 <p className="py-3 text-xs text-muted">
                   Selecione uma palavra durante a leitura para abrir o dicionário e salvar no seu
                   vocabulário.
                 </p>
               ) : (
-                <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
-                  {book.vocabulary.map((entry) => (
-                    <article key={entry.id || entry.word} className="space-y-1 p-3">
-                      <p className="text-xs font-semibold text-ink">{entry.word}</p>
-                      <p className="text-xs leading-relaxed text-muted">{entry.definition}</p>
-                      {entry.context && (
-                        <p className="text-[11px] italic text-subtle">“{entry.context}”</p>
-                      )}
-                    </article>
-                  ))}
-                </div>
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted tabular-nums">
+                      {book.vocabulary.filter((w) => w?.mastered).length}/{book.vocabulary.length}{' '}
+                      dominadas
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reader-vocab-review-btn"
+                      onClick={() => {
+                        hapticTap();
+                        setFlashcardsOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:opacity-90"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Revisar palavras</span>
+                    </button>
+                  </div>
+                  <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
+                    {book.vocabulary.map((entry) => (
+                      <article key={entry.id || entry.word} className="space-y-1 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-ink">{entry.word}</p>
+                          {entry.mastered && (
+                            <span className="rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                              Dominada
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted">{entry.definition}</p>
+                        {entry.context && (
+                          <p className="text-[11px] italic text-subtle">“{entry.context}”</p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           )}
         </div>
       </NativeSheet>
+
+      <Suspense fallback={null}>
+        {flashcardsOpen && book && (
+          <VocabularyFlashcardsSheet
+            isOpen={flashcardsOpen}
+            onClose={() => setFlashcardsOpen(false)}
+            bookTitle={book.title}
+            vocabulary={book.vocabulary || []}
+            onUpdateVocabulary={async (nextVocab) => {
+              const res = await updateBookFileMetadata(book.id, { vocabulary: nextVocab });
+              if (res?.ok) {
+                setBook((prev) => (prev ? { ...prev, vocabulary: nextVocab } : prev));
+                onBookUpdated?.();
+              }
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -2364,6 +2364,30 @@ export function App() {
     (work, options = {}) => {
       if (!work?.id) return;
       const { allowCompletion = true, actionType = null } = options || {};
+
+      if (typeof actionType === 'string' && actionType.startsWith('card_')) {
+        import('./lib/quickProgress')
+          .then(({ computeOneTapCardProgressPatch }) => {
+            const plan = computeOneTapCardProgressPatch(work, { allowCompletion });
+            if (!plan) return;
+            updateItem(work.id, plan.patch);
+            registerToday?.();
+            showToast({
+              message: plan.toastMessage,
+              type: 'success',
+              duration: 6000,
+              action: {
+                label: 'Desfazer',
+                onClick: () => {
+                  updateItem(work.id, plan.undoSnapshot);
+                },
+              },
+            });
+          })
+          .catch(() => {});
+        return;
+      }
+
       const workDomain = inferDomainFromWork(work);
 
       if (workDomain === 'reading' || workDomain === 'games' || workDomain === 'music') {

@@ -8,6 +8,7 @@ import {
 } from '../config/domainConfig.js';
 import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
+import { normalizeEinkDevicesList } from '../lib/einkDevicesMeta.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
@@ -157,6 +158,9 @@ function buildDefaultUserProfile(profileData) {
         : '',
     profilePins: normalizeProfilePins(
       profileData?.profilePins ?? profileData?.profile_pins
+    ),
+    einkDevices: normalizeEinkDevicesList(
+      profileData?.einkDevices ?? profileData?.eink_devices
     ),
     onboardingCompleted:
       profileData?.onboardingCompleted !== undefined

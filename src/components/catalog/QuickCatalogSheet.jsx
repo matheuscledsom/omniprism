@@ -171,7 +171,7 @@ export function QuickCatalogSheet({
           >
             <div className="min-w-0 flex-1">
               <p className="native-footnote font-semibold" style={{ color: 'var(--native-text-primary)' }}>
-                Possível duplicata no catálogo
+                {draftDuplicate.message || 'Já está na sua Estante'}
               </p>
               <p className="native-caption" style={{ color: 'var(--native-text-secondary)' }}>
                 {draftDuplicate.label}

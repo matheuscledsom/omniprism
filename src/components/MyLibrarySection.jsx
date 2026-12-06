@@ -18,6 +18,7 @@ import {
   List,
   Lock,
   MoreHorizontal,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -62,6 +63,11 @@ import {
   computeBookReadingSummary,
   computeReadingDatesPatch,
 } from '../lib/readingTime.js';
+import {
+  exportBookClippingsFormat,
+  exportBookHighlightsToMarkdown,
+  pickContinueReadingBook,
+} from '../lib/einkSyncSeeds.js';
 import {
   createLibraryCollection,
   deleteBookFile,
@@ -127,6 +133,12 @@ function loadAutoOptimizeOnImportPref() {
 
 const BookCoverStudioModal = lazy(() =>
   import('./BookCoverStudioModal.jsx').then((m) => ({ default: m.BookCoverStudioModal }))
+);
+
+const VocabularyFlashcardsSheet = lazy(() =>
+  import('./VocabularyFlashcardsSheet.jsx').then((m) => ({
+    default: m.VocabularyFlashcardsSheet,
+  }))
 );
 
 const FORMAT_LABELS = Object.freeze({
@@ -240,6 +252,7 @@ export function MyLibrarySection({
   const [readerPrefs, handleUpdateReaderPrefs] = useSharedReaderPreferences();
   const globalEpubEngine = readerPrefs.epubEngine;
   const [readingDetailsBookId, setReadingDetailsBookId] = useState(null);
+  const [flashcardsBookId, setFlashcardsBookId] = useState(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busyDetailAction, setBusyDetailAction] = useState(false);
 
@@ -444,6 +457,16 @@ export function MyLibrarySection({
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) || null,
     [books, selectedBookId]
+  );
+
+  const continueReadingTarget = useMemo(
+    () => pickContinueReadingBook(books),
+    [books]
+  );
+
+  const flashcardsBook = useMemo(
+    () => books.find((b) => b.id === flashcardsBookId) || null,
+    [books, flashcardsBookId]
   );
 
   const selectedLinkedWork = useMemo(
@@ -1083,21 +1106,35 @@ export function MyLibrarySection({
 
   const handleExportHighlights = async (mode = 'copy') => {
     if (!selectedBook) return;
-    const text = formatHighlightsForExport(selectedBook);
+    const slug = String(selectedBook.title || 'destaques')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    if (mode === 'clippings') {
+      const clippingsText = exportBookClippingsFormat(selectedBook);
+      if (!clippingsText) return;
+      triggerFileDownload(
+        clippingsText,
+        `${slug || 'livro'}-clippings.txt`,
+        'text/plain;charset=utf-8'
+      );
+      hapticSuccess();
+      showToast({ message: 'Destaques baixados no formato Clippings (.txt).', type: 'success' });
+      return;
+    }
+
+    const text = exportBookHighlightsToMarkdown(selectedBook) || formatHighlightsForExport(selectedBook);
     if (mode === 'download') {
-      const slug = String(selectedBook.title || 'destaques')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
       triggerFileDownload(
         text,
         `${slug || 'livro'}-destaques.md`,
         'text/markdown;charset=utf-8'
       );
       hapticSuccess();
-      showToast({ message: 'Destaques baixados em Markdown (.md).', type: 'success' });
+      showToast({ message: 'Destaques e vocabulário baixados em Markdown (.md).', type: 'success' });
       return;
     }
 
@@ -1438,6 +1475,23 @@ export function MyLibrarySection({
             >
               <FolderPlus className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
               <span>Gerenciar</span>
+            </button>
+          </div>
+        )}
+        {/* Chip único "Continuar Leitura" abrindo direto na posição exata em 1 toque */}
+        {continueReadingTarget && (
+          <div>
+            <button
+              type="button"
+              data-testid="library-continue-reading-chip"
+              onClick={() => {
+                hapticTap();
+                setReadingBookId(continueReadingTarget.book.id);
+              }}
+              className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-[10px] border border-accent/40 bg-accent/15 px-3.5 text-xs font-semibold tabular-nums text-ink transition-colors hover:border-accent hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Play className="h-3.5 w-3.5 shrink-0 fill-current text-accent" strokeWidth={1.6} />
+              <span className="truncate">{continueReadingTarget.label}</span>
             </button>
           </div>
         )}
@@ -2615,7 +2669,46 @@ export function MyLibrarySection({
                   })}
                 </div>
               )}
+
+              {(selectedBook.highlights?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  data-testid="library-export-clippings-btn"
+                  onClick={() => handleExportHighlights('clippings')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted hover:text-ink"
+                >
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <span>Exportar no formato Clippings (.txt)</span>
+                </button>
+              )}
             </div>
+
+            {/* Vocabulário salvo & revisão silenciosa (flashcards) */}
+            {(selectedBook.vocabulary?.length || 0) > 0 && (
+              <div className="border-t border-line pt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted tabular-nums">
+                    Vocabulário ({selectedBook.vocabulary.length})
+                  </h3>
+                  <button
+                    type="button"
+                    data-testid="library-vocab-review-btn"
+                    onClick={() => {
+                      hapticTap();
+                      setFlashcardsBookId(selectedBook.id);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-accent/40 bg-accent/15 px-3 text-xs font-semibold text-ink hover:bg-accent hover:text-accent-ink"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    <span>Revisar palavras</span>
+                  </button>
+                </div>
+                <p className="text-xs text-muted tabular-nums">
+                  {selectedBook.vocabulary.filter((w) => w?.mastered).length} de{' '}
+                  {selectedBook.vocabulary.length} dominadas.
+                </p>
+              </div>
+            )}
 
             {/* Remoção com confirmação explícita */}
             <div className="border-t border-line pt-4">
@@ -3029,6 +3122,30 @@ export function MyLibrarySection({
             }}
             onSyncLinkedWork={onUpdateItem}
             onBookUpdated={loadLibrary}
+          />
+        )}
+      </Suspense>
+
+      {/* Flashcards silenciosos de vocabulário (lazy-load) */}
+      <Suspense fallback={null}>
+        {flashcardsBook && (
+          <VocabularyFlashcardsSheet
+            isOpen={Boolean(flashcardsBook)}
+            onClose={() => setFlashcardsBookId(null)}
+            bookTitle={flashcardsBook.title}
+            vocabulary={flashcardsBook.vocabulary || []}
+            onUpdateVocabulary={async (nextVocab) => {
+              const res = await updateBookFileMetadata(flashcardsBook.id, {
+                vocabulary: nextVocab,
+              });
+              if (res?.ok) {
+                setBooks((prev) =>
+                  prev.map((b) =>
+                    b.id === flashcardsBook.id ? { ...b, vocabulary: nextVocab } : b
+                  )
+                );
+              }
+            }}
           />
         )}
       </Suspense>

@@ -46,6 +46,7 @@ import {
 } from '../config/featureFlags';
 import { SOCIAL_ENABLED } from '../config/flags';
 import { CODICE_RELEASE } from '../config/versioning';
+import { getLocalBackup14DayStatus } from '../services/backupEngine';
 import {
   AMBIENT_TINT_SWATCHES,
   FONT_PRESETS,
@@ -1150,6 +1151,43 @@ export function ProfileSettingsDrawer({
                 <p className="text-[11px] leading-relaxed text-muted">
                   Exporte ou restaure cópias assinadas (.json, .ccodex criptografado, .csv, .md), snapshots locais e Google Drive em uma única central.
                 </p>
+                {(() => {
+                  const backlogCount = Array.isArray(items)
+                    ? items.filter((item) => item && item.inBacklog !== false).length
+                    : 0;
+                  const status14d = getLocalBackup14DayStatus({ itemCount: backlogCount });
+                  if (!status14d.shouldRemind) return null;
+                  return (
+                    <div
+                      data-testid="settings-backup-14d-reminder"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-accent/40 bg-elevated px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-xs font-semibold text-ink tabular-nums">
+                          {status14d.daysWithoutBackup} dias sem backup local
+                        </p>
+                        <p className="text-[11px] text-muted tabular-nums">
+                          Você tem {backlogCount} obras na Estante. Salve uma cópia assinada no aparelho.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="settings-export-backup-now-btn"
+                        onClick={() => {
+                          if (typeof onExportBackup === 'function') {
+                            onExportBackup();
+                          } else {
+                            onClose?.();
+                            onOpenBackupModal?.();
+                          }
+                        }}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+                      >
+                        Exportar backup agora
+                      </button>
+                    </div>
+                  );
+                })()}
                 <button
                   type="button"
                   data-testid="settings-backup-restore-btn"

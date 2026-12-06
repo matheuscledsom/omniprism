@@ -28,6 +28,8 @@ export function ManualCatalogSheet({
   isOpen,
   manualDraft,
   effectiveDomain = 'cinema',
+  manualDuplicate = null,
+  onSelectExisting = null,
   onClose,
   onSave,
   onPatchManual,
@@ -71,6 +73,46 @@ export function ManualCatalogSheet({
       reducedMotion={reducedMotion}
     >
       <div className="space-y-4" data-testid="manual-catalog-native-sheet">
+        {manualDuplicate && (
+          <div
+            role="status"
+            data-testid="manual-duplicate-warning-banner"
+            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+            style={{
+              backgroundColor: 'var(--native-surface-elevated)',
+              borderRadius: 'var(--native-radius-md)',
+              border: 'var(--native-divider-width) solid var(--native-separator)',
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="native-footnote font-semibold" style={{ color: 'var(--native-text-primary)' }}>
+                {manualDuplicate.message}
+              </p>
+              <p className="native-caption" style={{ color: 'var(--native-text-secondary)' }}>
+                {manualDuplicate.item?.title} · Você ainda pode salvar se for outra edição.
+              </p>
+            </div>
+            {onSelectExisting && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  const target = manualDuplicate.item;
+                  onClose?.();
+                  onSelectExisting(target);
+                }}
+                className="native-touch-target native-footnote min-h-[44px] shrink-0 rounded-[10px] px-3 font-semibold"
+                style={{
+                  backgroundColor: 'var(--native-surface-fill)',
+                  color: 'var(--native-accent)',
+                }}
+              >
+                Abrir ficha
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Busca por ISBN em Livros direto na folha manual */}
         {manualDomain === 'reading' && typeof onIsbnLookup === 'function' && (
           <NativeGroupedList header="Preencher por ISBN (opcional)">

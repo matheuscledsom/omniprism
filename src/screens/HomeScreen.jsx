@@ -42,6 +42,7 @@ import {
 import { CODICE_RELEASE } from '../config/versioning';
 import { useToast } from '../context/ToastContext';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
+import { getOneTapCardQuickAction } from '../lib/quickProgressMeta';
 import {
   HOME_MAX_ACTIVE_ITEMS,
   buildHomeInProgressStrip,
@@ -148,9 +149,10 @@ export function HomeScreen({
     const lockedUntil = advanceLockRef.current.get(work.id) || 0;
     if (now < lockedUntil) return;
 
+    const isCardOneTap = typeof actionType === 'string' && actionType.startsWith('card_');
     const workDomain = inferDomainFromWork(work);
 
-    if (workDomain === 'cinema') {
+    if (!isCardOneTap && workDomain === 'cinema') {
       const plan = computeHeroAdvancePlan(work);
       if (!plan) return;
 
@@ -333,6 +335,7 @@ export function HomeScreen({
                     domain === 'cinema' ? resolveHeroNextEpisodeTitle(work) : '';
                   const isBusy = advancingWorkId === work.id;
                   const isMusic = domain === 'music';
+                  const oneTapAction = getOneTapCardQuickAction(work);
 
                   return (
                     <article
@@ -354,10 +357,29 @@ export function HomeScreen({
                         </button>
 
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-                            <span>{domainMeta.tabLabel || domainMeta.shortLabel}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{statusLabel}</span>
+                          <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span>{domainMeta.tabLabel || domainMeta.shortLabel}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{statusLabel}</span>
+                            </div>
+                            {oneTapAction && (
+                              <button
+                                type="button"
+                                data-testid="home-card-quick-progress-btn"
+                                disabled={isBusy}
+                                aria-label={oneTapAction.ariaLabel}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  runProtectedAdvance(work, oneTapAction.actionType, {
+                                    allowCompletion: true,
+                                  });
+                                }}
+                                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[8px] border border-accent/40 bg-accent/15 px-2.5 text-[11px] font-semibold tabular-nums text-accent transition-colors hover:bg-accent hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                              >
+                                {oneTapAction.label}
+                              </button>
+                            )}
                           </div>
 
                           <button

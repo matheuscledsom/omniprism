@@ -90,6 +90,10 @@ import {
 } from '../lib/isbn';
 import { compressManualCoverImage } from '../lib/manualCovers';
 import { buildManualExternalIds } from '../lib/manualWorkLink';
+import {
+  findInlineDuplicateInCatalog,
+  parsePastedWorkLinkOrIsbn,
+} from '../lib/quickImportLinkParser';
 import { getPresentExternalRatingBadges, workHasAnyExternalIds } from '../lib/ratings';
 import {
   SEARCH_DEBOUNCE_MS,
@@ -187,6 +191,7 @@ export function AddScreen({
   );
 
   const [query, setQuery] = useState('');
+  const [recognizedLink, setRecognizedLink] = useState(null);
   useEffect(() => {
     const cleanRequested = String(requestedSearchQuery || '').trim();
     if (!cleanRequested) return;
@@ -1226,7 +1231,42 @@ export function AddScreen({
   const draftLeanFields = draftItem
     ? getQuickSheetLeanFields(draftDomain, draftItem.status)
     : null;
-  const draftDuplicate = draftItem ? findDuplicateInfo(draftItem) : null;
+  const draftDuplicate = draftItem
+    ? findInlineDuplicateInCatalog(
+        { ...draftItem, domain: draftItem.domain || effectiveDomain },
+        items
+      ) || findDuplicateInfo(draftItem)
+    : null;
+  const manualDuplicate = manualDraft
+    ? findInlineDuplicateInCatalog(
+        { ...manualDraft, domain: manualDraft.domain || effectiveDomain },
+        items
+      )
+    : null;
+  const queryInlineDuplicate = useMemo(() => {
+    const clean = String(query || '').trim();
+    if (clean.length < 2) return null;
+    return findInlineDuplicateInCatalog({ title: clean, domain: effectiveDomain }, items);
+  }, [query, effectiveDomain, items]);
+
+  const handleSearchInputChange = (rawVal) => {
+    const parsed = parsePastedWorkLinkOrIsbn(rawVal);
+    if (parsed.matched) {
+      setRecognizedLink(parsed);
+      if (parsed.suggestedDomain && parsed.suggestedDomain !== effectiveDomain) {
+        handleDomainSwitch(parsed.suggestedDomain);
+      }
+      if (parsed.provider === 'isbn' && parsed.isbn) {
+        setIsbnInput(parsed.isbn);
+      }
+      setQuery(parsed.cleanQuery);
+      return;
+    }
+    if (!String(rawVal || '').trim()) {
+      setRecognizedLink(null);
+    }
+    setQuery(rawVal);
+  };
   const draftDisplayGenres = draftItem ? getDisplayGenres(draftItem, { max: 3 }) : [];
   const draftDisplaySynopsis = draftItem ? getDisplaySynopsis(draftItem) : '';
   const draftShowSynopsisToggle = shouldShowSynopsisExpandToggle(draftDisplaySynopsis);
@@ -1298,7 +1338,7 @@ export function AddScreen({
               autoFocus
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => handleSearchInputChange(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
               className="min-h-[46px] w-full rounded-[6px] border border-line bg-card py-2 pl-9 pr-10 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
@@ -1306,7 +1346,10 @@ export function AddScreen({
             {query && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  setRecognizedLink(null);
+                }}
                 aria-label="Limpar busca"
                 className="absolute right-2 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center text-subtle hover:text-ink"
               >
@@ -1336,6 +1379,53 @@ export function AddScreen({
             </button>
           )}
         </div>
+
+        {recognizedLink && (
+          <div
+            data-testid="pasted-link-detected-pill"
+            className="flex items-center justify-between gap-2 rounded-[8px] border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-ink"
+          >
+            <span className="min-w-0 truncate">
+              Link reconhecido ({recognizedLink.providerLabel}):{' '}
+              <strong className="font-semibold">{recognizedLink.cleanQuery}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setRecognizedLink(null)}
+              aria-label="Dispensar aviso de link reconhecido"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] text-muted hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </button>
+          </div>
+        )}
+
+        {queryInlineDuplicate && (
+          <div
+            role="status"
+            data-testid="add-inline-duplicate-notice"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-line bg-card px-3 py-2 text-xs"
+          >
+            <span className="min-w-0 flex-1 text-muted">
+              <strong className="font-semibold text-ink">
+                {queryInlineDuplicate.item.title}
+              </strong>{' '}
+              — {queryInlineDuplicate.message}
+            </span>
+            {onSelectExisting && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  onSelectExisting(queryInlineDuplicate.item);
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center rounded-[8px] px-2.5 text-xs font-semibold text-accent hover:underline"
+              >
+                Abrir ficha
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-xs text-muted">
           <button
@@ -1908,6 +1998,8 @@ export function AddScreen({
             isOpen={manualOpen}
             manualDraft={manualDraft}
             effectiveDomain={effectiveDomain}
+            manualDuplicate={manualDuplicate}
+            onSelectExisting={onSelectExisting}
             onClose={() => setManualOpen(false)}
             onSave={handleSaveManual}
             onPatchManual={setManualDraft}
