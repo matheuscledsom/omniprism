@@ -10,7 +10,9 @@ import {
   inferDomainFromWork,
   normalizeDomainId,
 } from '../config/domainConfig.js';
+import { getManualCoverFromIdb } from './manualCovers.js';
 import { resolveWorkRatingState, roundToHalfStar } from './ratingModel.js';
+import { getAnyCachedThumbnailForUrl } from '../services/imagePipeline.js';
 
 export const SHARE_CARD_MAX_REVIEW_CHARS = 140;
 
@@ -150,6 +152,20 @@ export function resolveShareCardColors(paletteId = 'paper', domain = 'cinema') {
   };
 }
 
+/**
+ * Segmenta texto em grafemas (nunca corta emoji composto nem acento combinante ao meio).
+ * Usa Intl.Segmenter(granularity: 'grapheme') com fallback seguro para Array.from.
+ */
+export function segmentGraphemes(raw) {
+  const str = String(raw ?? '');
+  if (!str) return [];
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segmenter = new Intl.Segmenter('pt-BR', { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(str), (entry) => entry.segment);
+  }
+  return Array.from(str);
+}
+
 export function clampShareReviewText(raw, maxLen = SHARE_CARD_MAX_REVIEW_CHARS) {
   const limit = Math.max(1, Math.round(Number(maxLen) || SHARE_CARD_MAX_REVIEW_CHARS));
   const normalized = String(raw ?? '')
@@ -157,13 +173,13 @@ export function clampShareReviewText(raw, maxLen = SHARE_CARD_MAX_REVIEW_CHARS) 
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trimStart();
-  const chars = Array.from(normalized);
-  if (chars.length <= limit) return normalized;
-  return chars.slice(0, limit).join('');
+  const graphemes = segmentGraphemes(normalized);
+  if (graphemes.length <= limit) return normalized;
+  return graphemes.slice(0, limit).join('');
 }
 
 export function countShareReviewChars(raw) {
-  return Array.from(String(raw ?? '')).length;
+  return segmentGraphemes(String(raw ?? '')).length;
 }
 
 export function getDefaultShareReview(work = {}) {
@@ -219,29 +235,67 @@ export function formatShareCardRating(work = {}) {
   };
 }
 
-export function wrapCanvasTextLines(
-  rawText,
-  { maxCharsPerLine = 34, maxLines = 4, measureFn = null, maxWidthPx = null } = {}
+/**
+ * Quebra estrita de texto por largura medida, com divisão por GRAFEMA para palavras/sequências
+ * maiores que `maxWidth` (quantas vezes for preciso) e re-medição obrigatória ao aplicar reticências.
+ */
+export function wrapText(
+  measure,
+  text,
+  maxWidth,
+  { maxLines = Infinity, ellipsis = '...' } = {}
 ) {
-  const clean = String(rawText ?? '').trim();
+  const clean = String(text ?? '').trim();
   if (!clean) return [];
 
-  const paragraphs = clean.split('\n').map((p) => p.trim()).filter(Boolean);
+  const safeMeasure =
+    typeof measure === 'function'
+      ? (str) => Math.max(0, Number(measure(str)) || 0)
+      : (str) => segmentGraphemes(str).length;
+  const safeMaxWidth = Math.max(1, Number(maxWidth) || 1);
+  const safeMaxLines =
+    Number.isFinite(maxLines) && maxLines > 0 ? Math.floor(maxLines) : Infinity;
+
+  const fits = (candidate) => safeMeasure(candidate) <= safeMaxWidth;
+
+  const splitTokenByGrapheme = (token) => {
+    const graphemes = segmentGraphemes(token);
+    const chunks = [];
+    let currentChunk = '';
+    for (const g of graphemes) {
+      if (!currentChunk) {
+        currentChunk = g;
+        continue;
+      }
+      if (fits(currentChunk + g)) {
+        currentChunk += g;
+      } else {
+        chunks.push(currentChunk);
+        currentChunk = g;
+      }
+    }
+    if (currentChunk) {
+      chunks.push(currentChunk);
+    }
+    return chunks;
+  };
+
+  const paragraphs = clean
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
   const lines = [];
   let truncated = false;
 
-  const fits = (candidate) => {
-    if (typeof measureFn === 'function' && Number(maxWidthPx) > 0) {
-      return measureFn(candidate) <= maxWidthPx;
-    }
-    return Array.from(candidate).length <= maxCharsPerLine;
-  };
-
-  for (const para of paragraphs) {
-    const words = para.split(/\s+/).filter(Boolean);
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+    if (truncated) break;
+    const words = paragraphs[pIdx].split(/\s+/).filter(Boolean);
     let current = '';
 
-    for (const word of words) {
+    for (let wIdx = 0; wIdx < words.length; wIdx += 1) {
+      const word = words[wIdx];
       const candidate = current ? `${current} ${word}` : word;
       if (fits(candidate)) {
         current = candidate;
@@ -250,49 +304,77 @@ export function wrapCanvasTextLines(
 
       if (current) {
         lines.push(current);
-        if (lines.length >= maxLines) {
+        current = '';
+        if (lines.length >= safeMaxLines) {
           truncated = true;
           break;
         }
+      }
+
+      if (fits(word)) {
         current = word;
-      } else {
-        // Palavra isolada maior que a linha
-        const chars = Array.from(word);
-        let chunk = '';
-        for (const ch of chars) {
-          if (fits(chunk + ch)) {
-            chunk += ch;
-          } else {
+        continue;
+      }
+
+      // Palavra/sequência isolada maior que maxWidth: quebra por grafema quantas vezes for preciso
+      const chunks = splitTokenByGrapheme(word);
+      for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+        const chunk = chunks[cIdx];
+        const isLastChunk = cIdx === chunks.length - 1;
+        if (!isLastChunk) {
+          lines.push(chunk);
+          if (lines.length >= safeMaxLines) {
+            truncated = true;
             break;
           }
+        } else {
+          current = chunk;
         }
-        lines.push(chunk || chars.slice(0, Math.max(1, maxCharsPerLine - 1)).join(''));
-        if (lines.length >= maxLines) {
-          truncated = true;
-          break;
-        }
-        current = chars.slice(Array.from(chunk).length).join('');
       }
+      if (truncated) break;
     }
 
-    if (truncated) break;
-    if (current) {
-      if (lines.length < maxLines) {
+    if (!truncated && current) {
+      if (lines.length < safeMaxLines) {
         lines.push(current);
       } else {
         truncated = true;
-        break;
       }
+    }
+
+    if (!truncated && pIdx < paragraphs.length - 1 && lines.length >= safeMaxLines) {
+      truncated = true;
     }
   }
 
-  if (truncated && lines.length > 0) {
+  if (truncated && lines.length > 0 && ellipsis) {
     const lastIdx = lines.length - 1;
-    const base = lines[lastIdx].replace(/[.,;:\s]+$/, '');
-    lines[lastIdx] = `${base}...`;
+    let base = lines[lastIdx].replace(/[.,;:\s]+$/, '');
+    const baseGraphemes = segmentGraphemes(base);
+    while (baseGraphemes.length > 0 && !fits(`${baseGraphemes.join('')}${ellipsis}`)) {
+      baseGraphemes.pop();
+    }
+    base = baseGraphemes.join('').replace(/[.,;:\s]+$/, '');
+    lines[lastIdx] = base
+      ? `${base}${ellipsis}`
+      : fits(ellipsis)
+        ? ellipsis
+        : segmentGraphemes(ellipsis).slice(0, 1).join('');
   }
 
-  return lines.slice(0, maxLines);
+  return Number.isFinite(safeMaxLines) ? lines.slice(0, safeMaxLines) : lines;
+}
+
+export function wrapCanvasTextLines(
+  rawText,
+  { maxCharsPerLine = 34, maxLines = 4, measureFn = null, maxWidthPx = null } = {}
+) {
+  if (typeof measureFn === 'function' && Number(maxWidthPx) > 0) {
+    return wrapText(measureFn, rawText, maxWidthPx, { maxLines });
+  }
+  return wrapText((s) => segmentGraphemes(s).length, rawText, maxCharsPerLine, {
+    maxLines,
+  });
 }
 
 export function buildShareCardSpec(
@@ -710,6 +792,322 @@ export function renderWorkShareCardToCanvas(
   ctx.restore();
 
   return spec;
+}
+
+function releaseDrawable(drawable) {
+  if (drawable && typeof drawable.close === 'function') {
+    try {
+      drawable.close();
+    } catch {
+      // ImageBitmap já fechado
+    }
+  }
+}
+
+async function decodeBlobResized(blob, { maxWidth = 600, maxHeight = 900 } = {}) {
+  if (!blob) return null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const probe = await createImageBitmap(blob);
+      const srcW = probe.width || 0;
+      const srcH = probe.height || 0;
+      if (srcW <= 0 || srcH <= 0) {
+        probe.close?.();
+        return null;
+      }
+      const scale = Math.min(1, maxWidth / srcW, maxHeight / srcH);
+      if (scale >= 0.98) {
+        return { image: probe, release: () => releaseDrawable(probe) };
+      }
+      const resizeWidth = Math.max(1, Math.round(srcW * scale));
+      const resizeHeight = Math.max(1, Math.round(srcH * scale));
+      probe.close?.();
+      const resized = await createImageBitmap(blob, {
+        resizeWidth,
+        resizeHeight,
+        resizeQuality: 'high',
+      });
+      return { image: resized, release: () => releaseDrawable(resized) };
+    } catch {
+      // Fallback para HTMLImageElement via ObjectURL (revogado imediatamente após carga)
+    }
+  }
+
+  if (
+    typeof Image === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return null;
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve) => {
+      const el = new Image();
+      el.decoding = 'async';
+      el.onload = () =>
+        resolve((el.naturalWidth || 0) > 0 && (el.naturalHeight || 0) > 0 ? el : null);
+      el.onerror = () => resolve(null);
+      el.src = objectUrl;
+    });
+    return img ? { image: img, release: () => {} } : null;
+  } finally {
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // URL já revogada
+    }
+  }
+}
+
+async function decodeDataOrLocalUrl(url, resizeOpts = {}) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) return null;
+
+  if (typeof fetch === 'function' && (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:'))) {
+    try {
+      const res = await fetch(cleanUrl);
+      if (res.ok) {
+        const blob = await res.blob();
+        const decoded = await decodeBlobResized(blob, resizeOpts);
+        if (decoded) return decoded;
+      }
+    } catch {
+      // Fallback via Image direto
+    }
+  }
+
+  const direct = await loadSafeCorsCoverImage(cleanUrl);
+  return direct.image ? { image: direct.image, release: () => {} } : null;
+}
+
+async function loadNetworkCorsCover(
+  url,
+  { timeoutMs = 4500, fetchImpl = null, maxWidth = 600, maxHeight = 900 } = {}
+) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+    return { image: null, corsBlocked: false, release: () => {} };
+  }
+
+  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  if (doFetch) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => controller?.abort(), timeoutMs);
+    try {
+      // mode: 'cors' garante que o Service Worker acione a rota CORS (status 200),
+      // evitando respostas opacas (status 0) guardadas para <img> sem CORS.
+      const res = await doFetch(cleanUrl, {
+        mode: 'cors',
+        credentials: 'omit',
+        signal: controller?.signal,
+      });
+      clearTimeout(timer);
+      if (res && res.ok && res.type !== 'opaque') {
+        const blob = await res.blob();
+        if (blob && blob.size > 0) {
+          const decoded = await decodeBlobResized(blob, { maxWidth, maxHeight });
+          if (decoded) {
+            return { image: decoded.image, corsBlocked: false, release: decoded.release };
+          }
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  const fallback = await loadSafeCorsCoverImage(cleanUrl, { timeoutMs });
+  return {
+    image: fallback.image,
+    corsBlocked: Boolean(fallback.corsBlocked),
+    release: () => {},
+  };
+}
+
+function collectCandidateHttpUrls(work = {}) {
+  const rawList = [
+    work?.coverUrl,
+    ...(Array.isArray(work?.coverSources) ? work.coverSources : []),
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    const clean = String(raw || '').trim();
+    if (!clean || !/^https?:\/\//i.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Resolve a capa real de uma obra para desenho seguro em Canvas 2D (sem taint),
+ * seguindo estritamente a ordem:
+ *   1) manual_covers (IndexedDB)
+ *   2) manualCoverDataUrl / coverDataUrl
+ *   3) codice_image_cache_v1 (thumbnails)
+ *   4) blob / objectURL local
+ *   5) rede com crossOrigin anonymous / mode: 'cors'
+ *   6) só então fallback tipográfico (image: null, source: 'fallback')
+ */
+export async function resolveWorkShareCoverImage(
+  work = {},
+  {
+    maxWidth = 600,
+    maxHeight = 900,
+    timeoutMs = 4500,
+    idbFactory = null,
+    getManualCover = null,
+    getCachedThumb = null,
+    fetchImpl = null,
+    decodeSource = null,
+  } = {}
+) {
+  if (!work || typeof work !== 'object') {
+    return { image: null, source: 'fallback', corsBlocked: false, release: () => {} };
+  }
+
+  const tryDecode = async (input, sourceLabel) => {
+    if (!input) return null;
+    if (typeof decodeSource === 'function') {
+      const custom = await decodeSource(input, sourceLabel, { maxWidth, maxHeight });
+      if (custom) {
+        return {
+          image: custom.image || custom,
+          source: sourceLabel,
+          corsBlocked: false,
+          release: typeof custom.release === 'function' ? custom.release : () => {},
+        };
+      }
+      return null;
+    }
+    if (typeof Blob !== 'undefined' && input instanceof Blob) {
+      const decoded = await decodeBlobResized(input, { maxWidth, maxHeight });
+      return decoded
+        ? { image: decoded.image, source: sourceLabel, corsBlocked: false, release: decoded.release }
+        : null;
+    }
+    if (typeof input === 'string') {
+      const decoded = await decodeDataOrLocalUrl(input, { maxWidth, maxHeight });
+      return decoded
+        ? { image: decoded.image, source: sourceLabel, corsBlocked: false, release: decoded.release }
+        : null;
+    }
+    return null;
+  };
+
+  // 1. manual_covers (IndexedDB)
+  const readManualCover =
+    typeof getManualCover === 'function'
+      ? getManualCover
+      : (id) => getManualCoverFromIdb(id, { idbFactory });
+  if (work.id) {
+    try {
+      const manualIdbDataUrl = await readManualCover(work.id);
+      if (manualIdbDataUrl) {
+        const res = await tryDecode(manualIdbDataUrl, 'manual_covers');
+        if (res) return res;
+      }
+    } catch {
+      // Continua na cascata
+    }
+  }
+
+  // 2. manualCoverDataUrl / coverDataUrl
+  const inlineDataUrl =
+    (typeof work.manualCoverDataUrl === 'string' &&
+      work.manualCoverDataUrl.trim().startsWith('data:image/') &&
+      work.manualCoverDataUrl.trim()) ||
+    (typeof work.coverDataUrl === 'string' &&
+      work.coverDataUrl.trim().startsWith('data:image/') &&
+      work.coverDataUrl.trim()) ||
+    (typeof work.coverUrl === 'string' &&
+      work.coverUrl.trim().startsWith('data:image/') &&
+      work.coverUrl.trim()) ||
+    '';
+  if (inlineDataUrl) {
+    const res = await tryDecode(inlineDataUrl, 'coverDataUrl');
+    if (res) return res;
+  }
+
+  const httpCandidates = collectCandidateHttpUrls(work);
+
+  // 3. codice_image_cache_v1 (thumbnails)
+  const readCachedThumb =
+    typeof getCachedThumb === 'function'
+      ? getCachedThumb
+      : (u) => getAnyCachedThumbnailForUrl(u, { idbFactory });
+  for (const url of httpCandidates) {
+    try {
+      const cachedDataUrl = await readCachedThumb(url);
+      if (cachedDataUrl) {
+        const res = await tryDecode(cachedDataUrl, 'codice_image_cache_v1');
+        if (res) return res;
+      }
+    } catch {
+      // Continua para próximo candidato
+    }
+  }
+
+  // 4. blob / objectURL local
+  const localBlobOrUrl =
+    (work.coverBlob && typeof work.coverBlob === 'object' ? work.coverBlob : null) ||
+    (typeof work.coverUrl === 'string' && work.coverUrl.trim().startsWith('blob:')
+      ? work.coverUrl.trim()
+      : null);
+  if (localBlobOrUrl) {
+    const res = await tryDecode(localBlobOrUrl, 'local_blob');
+    if (res) return res;
+  }
+
+  // 5. Rede com crossOrigin="anonymous" / fetch mode: 'cors' (uma por vez)
+  let anyCorsBlocked = false;
+  for (const url of httpCandidates) {
+    if (typeof decodeSource === 'function') {
+      const customNet = await decodeSource(url, 'network_cors', {
+        maxWidth,
+        maxHeight,
+        fetchImpl,
+      });
+      if (customNet) {
+        return {
+          image: customNet.image || customNet,
+          source: 'network_cors',
+          corsBlocked: false,
+          release: typeof customNet.release === 'function' ? customNet.release : () => {},
+        };
+      }
+      anyCorsBlocked = true;
+      continue;
+    }
+
+    const net = await loadNetworkCorsCover(url, {
+      timeoutMs,
+      fetchImpl,
+      maxWidth,
+      maxHeight,
+    });
+    if (net.image) {
+      return {
+        image: net.image,
+        source: 'network_cors',
+        corsBlocked: false,
+        release: net.release,
+      };
+    }
+    if (net.corsBlocked) anyCorsBlocked = true;
+  }
+
+  // 6. Fallback tipográfico apenas para esta capa
+  return {
+    image: null,
+    source: 'fallback',
+    corsBlocked: anyCorsBlocked,
+    release: () => {},
+  };
 }
 
 export function loadSafeCorsCoverImage(url, { timeoutMs = 4500 } = {}) {

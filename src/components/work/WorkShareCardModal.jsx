@@ -10,9 +10,9 @@ import {
   countShareReviewChars,
   exportShareCardPngBlob,
   getDefaultShareReview,
-  loadSafeCorsCoverImage,
   renderWorkShareCardToCanvas,
   resolveShareCardColors,
+  resolveWorkShareCoverImage,
 } from '../../lib/workShareCard.js';
 import { NativeSegmentedControl } from '../native/NativeSegmentedControl.jsx';
 import { NativeSheet } from '../native/NativeSheet.jsx';
@@ -54,27 +54,27 @@ export function WorkShareCardModal({
     setReviewText(getDefaultShareReview(item));
   }, [isOpen, item?.id]);
 
-  // Carrega capa com crossOrigin="anonymous" e fallback editorial seguro sem CORS taint
+  // Carrega capa real na ordem segura (manual_covers -> coverDataUrl -> codice_image_cache_v1 -> blob -> CORS -> fallback)
   useEffect(() => {
     if (!isOpen || !item) return undefined;
     let cancelled = false;
-    const coverSource = item.manualCoverDataUrl || item.coverUrl || '';
-    if (!coverSource) {
-      setCoverImage(null);
-      setCorsFallbackActive(false);
-      return undefined;
-    }
+    let releaseCover = () => {};
 
-    loadSafeCorsCoverImage(coverSource).then((res) => {
-      if (cancelled) return;
+    resolveWorkShareCoverImage(item, { maxWidth: 600, maxHeight: 900 }).then((res) => {
+      if (cancelled) {
+        res.release?.();
+        return;
+      }
+      releaseCover = res.release || (() => {});
       setCoverImage(res.image);
       setCorsFallbackActive(Boolean(res.corsBlocked));
     });
 
     return () => {
       cancelled = true;
+      releaseCover();
     };
-  }, [isOpen, item?.id, item?.coverUrl, item?.manualCoverDataUrl]);
+  }, [isOpen, item]);
 
   // Pré-visualização ao vivo no Canvas 2D
   useEffect(() => {

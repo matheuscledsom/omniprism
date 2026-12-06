@@ -111,6 +111,30 @@ export default defineConfig({
         ],
         runtimeCaching: [
           {
+            // Isola requisições CORS (ex.: Canvas 2D do Share Studio) para NUNCA servir respostas
+            // opacas (status 0) guardadas por <img> sem CORS em cine-codice-posters-lru-80mb.
+            urlPattern: ({ request, url }) =>
+              request.mode === 'cors' &&
+              (/^https:\/\/(image\.tmdb\.org|s4\.anilist\.co|img\.anili\.st|cdn\.myanimelist\.net|static\.tvmaze\.com|m\.media-amazon\.com|img\.omdbapi\.com|commons\.wikimedia\.org|upload\.wikimedia\.org|books\.google\.com|books\.googleusercontent\.com|covers\.openlibrary\.org|images\.igdb\.com|media\.rawg\.io|shared\.fastly\.steamstatic\.com|cdn\.akamai\.steamstatic\.com|cdn\.cloudflare\.steamstatic\.com|coverartarchive\.org|(?:[a-z0-9-]+\.)*archive\.org|(?:[a-z0-9-]+\.)*mzstatic\.com)\/.*/i.test(
+                url.href
+              ) ||
+                /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/covers\/.*/i.test(
+                  url.href
+                )),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'cine-codice-posters-cors-lru-40mb',
+              expiration: {
+                maxEntries: 160,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: {
+                statuses: [200],
+              },
+            },
+          },
+          {
             urlPattern: PWA_EXTERNAL_COVER_URL_PATTERN,
             handler: 'CacheFirst',
             options: {
