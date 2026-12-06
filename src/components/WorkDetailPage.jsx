@@ -179,6 +179,7 @@ export function WorkDetailPage({
   onCreateCollection,
   onRemoveItem,
   onOpenJournal = null,
+  onSavedProfilePost = null,
   onOpenGeminiSettings,
 }) {
   ensureWorkDetailSectionsRegistered();
@@ -1193,12 +1194,6 @@ export function WorkDetailPage({
           },
         ]
       : []),
-    {
-      id: 'ctx-share-card',
-      label: 'Compartilhar nota',
-      icon: Share2,
-      onSelect: () => openShareCardModal(),
-    },
     ...(typeof onOpenJournal === 'function'
       ? [
           {
@@ -1647,6 +1642,16 @@ export function WorkDetailPage({
                   <span>{primaryActionLabel}</span>
                 </button>
 
+                <button
+                  type="button"
+                  data-testid="work-top-share-btn"
+                  onClick={openShareCardModal}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[12px] border border-line bg-card px-3.5 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                >
+                  <Share2 className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} />
+                  <span>Compartilhar nota</span>
+                </button>
+
                 {isManualWork(item) && (
                   <button
                     type="button"
@@ -1883,13 +1888,6 @@ export function WorkDetailPage({
             {/* Ações Secundárias em Linhas Agrupadas (NativeGroupedList) */}
             <NativeGroupedList header="Ações da obra">
               <NativeRow
-                icon={Share2}
-                title="Compartilhar nota"
-                detail="Gerar cartão editorial (Story ou Post) em PNG"
-                showChevron
-                onClick={openShareCardModal}
-              />
-              <NativeRow
                 icon={Award}
                 title={
                   currentFavRank
@@ -2103,14 +2101,17 @@ export function WorkDetailPage({
         </Suspense>
       )}
 
-      {/* Folha sob demanda: Cartão editorial de compartilhamento (Canvas 2D local, lazy-load) */}
+      {/* Folha sob demanda: Cartão editorial de compartilhamento (Share Studio unificado, lazy-load) */}
       {shareCardModalOpen && (
         <Suspense fallback={null}>
           <WorkShareCardModal
             isOpen={shareCardModalOpen}
             onClose={() => setShareCardModalOpen(false)}
             item={item}
+            allItems={allItems}
+            collections={collections}
             workDomain={workDomain}
+            onSavedProfilePost={onSavedProfilePost}
             showToast={showToast}
           />
         </Suspense>

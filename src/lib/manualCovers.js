@@ -7,13 +7,20 @@
  * - Grava no IndexedDB (`codice_image_cache_v1` -> store `manual_covers`) + espelho em memória para testes.
  */
 
+import {
+  IMAGE_CACHE_DB_NAME,
+  IMAGE_CACHE_DB_VERSION,
+  IMAGE_CACHE_STORES,
+  openImageCacheDb,
+} from './imageCacheSchema.js';
+
 export const MANUAL_COVER_MAX_DIMENSION = 600;
 export const MANUAL_COVER_MAX_BYTES = 300 * 1024; // 300 KB
 export const MANUAL_COVER_MAX_DATAURL_CHARS = 420_000;
 
-export const MANUAL_COVER_DB_NAME = 'codice_image_cache_v1';
-export const MANUAL_COVER_DB_VERSION = 2;
-export const MANUAL_COVER_STORE = 'manual_covers';
+export const MANUAL_COVER_DB_NAME = IMAGE_CACHE_DB_NAME;
+export const MANUAL_COVER_DB_VERSION = IMAGE_CACHE_DB_VERSION;
+export const MANUAL_COVER_STORE = IMAGE_CACHE_STORES.manualCovers;
 
 const memoryManualCovers = new Map();
 
@@ -36,28 +43,7 @@ export function isCompressedManualCoverDataUrl(raw = '') {
 }
 
 function openManualCoverDb(idbFactory = null) {
-  const factory =
-    idbFactory || (typeof indexedDB !== 'undefined' ? indexedDB : null);
-  if (!factory) return Promise.resolve(null);
-
-  return new Promise((resolve) => {
-    try {
-      const req = factory.open(MANUAL_COVER_DB_NAME, MANUAL_COVER_DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains('thumbnails')) {
-          db.createObjectStore('thumbnails', { keyPath: 'cacheKey' });
-        }
-        if (!db.objectStoreNames.contains(MANUAL_COVER_STORE)) {
-          db.createObjectStore(MANUAL_COVER_STORE, { keyPath: 'workId' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+  return openImageCacheDb(idbFactory);
 }
 
 export async function saveManualCoverInIdb(

@@ -69,6 +69,12 @@ import {
   SESSION_AUTOSAVE_INTERVAL_MS,
 } from '../lib/readerSessionTracker.js';
 import {
+  buildReaderLayoutCacheKey,
+  createDebouncedHandler,
+  createReaderLayoutCache,
+  READER_RESIZE_DEBOUNCE_MS,
+} from '../lib/readerLayoutCache.js';
+import {
   computeReadingDatesPatch,
   SESSION_IDLE_TIMEOUT_MS,
 } from '../lib/readingTime.js';
@@ -616,7 +622,20 @@ function EinkReaderModalInner({
   const progressThrottleRef = useRef(null);
   const latestProgressPayloadRef = useRef(null);
 
-  // Mede viewport responsivo com ResizeObserver + orientationchange + visualViewport
+  // Cache de layout de paginação do capítulo (chave estrita: livro, capítulo, tipografia, margens, viewport, orientação, modo)
+  const layoutCacheRef = useRef(null);
+  if (!layoutCacheRef.current) {
+    layoutCacheRef.current = createReaderLayoutCache();
+  }
+
+  useEffect(() => {
+    const cache = layoutCacheRef.current;
+    return () => {
+      cache?.invalidateBook?.(bookId);
+    };
+  }, [bookId]);
+
+  // Mede viewport responsivo com ResizeObserver + orientationchange + visualViewport (debounce em resize)
   useEffect(() => {
     let orientationTimer = null;
     let rafId = null;
@@ -644,7 +663,10 @@ function EinkReaderModalInner({
       realignPaginatedIframeRef.current?.(nextW, nextH);
     };
 
+    const debouncedMeasure = createDebouncedHandler(measureAndSync, READER_RESIZE_DEBOUNCE_MS);
+
     const scheduleOrientationResync = () => {
+      debouncedMeasure.cancel();
       measureAndSync();
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId);
@@ -667,24 +689,25 @@ function EinkReaderModalInner({
     let resizeObserver = null;
     if (typeof ResizeObserver !== 'undefined' && stageRef.current) {
       resizeObserver = new ResizeObserver(() => {
-        measureAndSync();
+        debouncedMeasure();
       });
       resizeObserver.observe(stageRef.current);
     }
 
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', measureAndSync);
+      window.addEventListener('resize', debouncedMeasure);
       window.addEventListener('orientationchange', scheduleOrientationResync);
-      vv?.addEventListener?.('resize', measureAndSync);
+      vv?.addEventListener?.('resize', debouncedMeasure);
     }
 
     return () => {
+      debouncedMeasure.cancel();
       resizeObserver?.disconnect?.();
       if (typeof window !== 'undefined') {
-        window.removeEventListener('resize', measureAndSync);
+        window.removeEventListener('resize', debouncedMeasure);
         window.removeEventListener('orientationchange', scheduleOrientationResync);
-        vv?.removeEventListener?.('resize', measureAndSync);
+        vv?.removeEventListener?.('resize', debouncedMeasure);
       }
       if (orientationTimer) clearTimeout(orientationTimer);
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
@@ -2181,11 +2204,33 @@ function EinkReaderModalInner({
       track.style.width = `${layout.pageStride}px`;
     }
 
-    const measuredScrollW = Math.max(layout.pageStride, flow.scrollWidth || layout.pageStride);
-    const computedPages = computeColumnPageCount({
-      scrollWidth: measuredScrollW,
-      pageStride: layout.pageStride,
+    const cacheKey = buildReaderLayoutCacheKey({
+      bookId,
+      chapterIndex: currentChapterIndexRef.current,
+      fontSize: prefsRef.current.fontSize,
+      fontFamily: prefsRef.current.fontFamily,
+      lineHeight: prefsRef.current.lineHeight,
+      marginPreset: prefsRef.current.marginPreset,
+      paddingX: padX,
+      viewportWidth: exactW,
+      viewportHeight: exactH,
+      readingMode: prefsRef.current.readingMode,
+      twoPageSpread: Boolean(prefsRef.current.twoPageSpread),
     });
+    const cachedLayout = layoutCacheRef.current?.get?.(cacheKey) || null;
+    let computedPages = cachedLayout?.pageCount || 0;
+    if (!computedPages) {
+      const measuredScrollW = Math.max(layout.pageStride, flow.scrollWidth || layout.pageStride);
+      computedPages = computeColumnPageCount({
+        scrollWidth: measuredScrollW,
+        pageStride: layout.pageStride,
+      });
+      layoutCacheRef.current?.set?.(cacheKey, {
+        pageCount: computedPages,
+        pageStride: layout.pageStride,
+        scrollWidth: measuredScrollW,
+      });
+    }
     const domAnchorX = findDomAnchorXForCharOffset(doc, flow, currentCharOffsetRef.current);
     const anchored = resolveAnchorPageOnResize({
       charOffset: currentCharOffsetRef.current,

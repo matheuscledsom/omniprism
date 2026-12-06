@@ -524,7 +524,7 @@ describe('OmniPrism v2.8.0 — Fase 6A: Minha Biblioteca estilo leitor + Cartão
     assert.equal(SHARE_CARD_RATIOS.story.height, 1920);
     assert.equal(SHARE_CARD_RATIOS.post.width, 1080);
     assert.equal(SHARE_CARD_RATIOS.post.height, 1350);
-    assert.equal(SHARE_CARD_PALETTES.length, 3);
+    assert.equal(SHARE_CARD_PALETTES.length, 4);
 
     assert.equal(resolveShareCardColors('paper', 'cinema').bg, '#F4F3EE');
     assert.equal(resolveShareCardColors('night', 'games').bg, '#121214');

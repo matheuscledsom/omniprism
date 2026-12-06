@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   SlidersHorizontal,
   Trash2,
   Unlink,
@@ -160,6 +161,7 @@ export function MyLibrarySection({
   onUpdateItem = null,
   onSelectItem = null,
   onOpenBackupModal = null,
+  onOpenShareStudio = null,
   mode = 'compact',
   onOpenDedicatedLibrary = null,
   onCloseDedicated = null,
@@ -173,11 +175,14 @@ export function MyLibrarySection({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // Filtros, busca interna e alternância Lista/Grade (Fase 6A)
+  // Filtros, busca interna e alternância Lista/Grade (Fase 6A) + janela incremental (Fase 6)
+  const LIBRARY_WINDOW_BATCH = 24;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedCollectionId, setSelectedCollectionId] = useState('all');
   const [viewMode, setViewMode] = useState(loadSavedLibraryViewMode);
+  const [bookRenderLimit, setBookRenderLimit] = useState(LIBRARY_WINDOW_BATCH);
+  const libraryLoadMoreSentinelRef = useRef(null);
 
   // Coleções locais (`library_collections`)
   const [collectionsStripOpen, setCollectionsStripOpen] = useState(false);
@@ -363,10 +368,40 @@ export function MyLibrarySection({
     [books, searchQuery, statusFilter, selectedCollectionId, libraryCollections]
   );
 
-  const visibleBooks = useMemo(
-    () => (isDedicated || !onOpenDedicatedLibrary ? filteredBooks : filteredBooks.slice(0, 4)),
-    [isDedicated, onOpenDedicatedLibrary, filteredBooks]
-  );
+  const visibleBooks = useMemo(() => {
+    if (!isDedicated && onOpenDedicatedLibrary) {
+      return filteredBooks.slice(0, 4);
+    }
+    return filteredBooks.slice(0, bookRenderLimit);
+  }, [isDedicated, onOpenDedicatedLibrary, filteredBooks, bookRenderLimit]);
+
+  const hasMoreWindowedBooks =
+    (isDedicated || !onOpenDedicatedLibrary) && filteredBooks.length > visibleBooks.length;
+
+  // Reinicia janela incremental quando filtros/busca mudam
+  useEffect(() => {
+    setBookRenderLimit(LIBRARY_WINDOW_BATCH);
+  }, [searchQuery, statusFilter, selectedCollectionId]);
+
+  // Expansão automática leve por IntersectionObserver para bibliotecas grandes
+  useEffect(() => {
+    if (!hasMoreWindowedBooks) return undefined;
+    const sentinel = libraryLoadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setBookRenderLimit((prev) =>
+            Math.min(filteredBooks.length, prev + LIBRARY_WINDOW_BATCH)
+          );
+        }
+      },
+      { rootMargin: '280px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreWindowedBooks, filteredBooks.length]);
 
   const collectionPickerBook = useMemo(
     () => books.find((b) => b.id === collectionPickerBookId) || null,
@@ -1496,6 +1531,7 @@ export function MyLibrarySection({
               <div
                 key={book.id}
                 data-testid={`library-book-card-${book.id}`}
+                style={{ contain: 'layout paint' }}
                 className="flex flex-col overflow-hidden rounded-[12px] border border-line bg-card"
               >
                 <button
@@ -1617,6 +1653,7 @@ export function MyLibrarySection({
               <article
                 key={book.id}
                 data-testid={`library-book-card-${book.id}`}
+                style={{ contain: 'layout paint' }}
                 className="overflow-hidden rounded-[12px] border border-line bg-card"
               >
                 <div className="space-y-3 p-3.5">
@@ -1899,6 +1936,27 @@ export function MyLibrarySection({
               <span>Ver todos os {filteredBooks.length} livros na Minha Biblioteca</span>
             </button>
           )}
+        </div>
+      )}
+
+      {hasMoreWindowedBooks && (
+        <div
+          ref={libraryLoadMoreSentinelRef}
+          data-testid="library-window-sentinel"
+          className="flex justify-center pt-1"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap();
+              setBookRenderLimit((prev) =>
+                Math.min(filteredBooks.length, prev + LIBRARY_WINDOW_BATCH)
+              );
+            }}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-line bg-card px-4 text-xs font-semibold tabular-nums text-ink hover:border-accent"
+          >
+            Mostrar mais ({visibleBooks.length} de {filteredBooks.length})
+          </button>
         </div>
       )}
 
@@ -2586,6 +2644,27 @@ export function MyLibrarySection({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          {typeof onOpenShareStudio === 'function' && (
+                            <button
+                              type="button"
+                              data-testid={`library-collection-share-${col.id}`}
+                              onClick={() => {
+                                hapticTap();
+                                setCollectionsSheetOpen(false);
+                                onOpenShareStudio({
+                                  origin: 'collection',
+                                  collectionId: col.id,
+                                  collectionKind: 'library',
+                                  domain: 'reading',
+                                });
+                              }}
+                              aria-label={`Compartilhar coleção ${col.name}`}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20"
+                            >
+                              <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              <span>Compartilhar coleção</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {

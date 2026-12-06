@@ -1,7 +1,14 @@
 import { hashFallbackPalette } from '../graphics/dominantColor.js';
+import {
+  IMAGE_CACHE_DB_NAME,
+  IMAGE_CACHE_DB_VERSION,
+  IMAGE_CACHE_STORES,
+  openImageCacheDb,
+} from '../lib/imageCacheSchema.js';
 
-export const IMAGE_PIPELINE_DB = 'codice_image_cache_v1';
-export const IMAGE_PIPELINE_STORE = 'thumbnails';
+export const IMAGE_PIPELINE_DB = IMAGE_CACHE_DB_NAME;
+export const IMAGE_PIPELINE_DB_VERSION = IMAGE_CACHE_DB_VERSION;
+export const IMAGE_PIPELINE_STORE = IMAGE_CACHE_STORES.thumbnails;
 export const MAX_LRU_THUMBNAILS = 180;
 
 export const THUMB_SIZES = {
@@ -36,26 +43,11 @@ export function pruneLruEntries(entries = [], maxEntries = MAX_LRU_THUMBNAILS) {
   };
 }
 
-function openImageDb() {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(IMAGE_PIPELINE_DB, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IMAGE_PIPELINE_STORE)) {
-          db.createObjectStore(IMAGE_PIPELINE_STORE, { keyPath: 'cacheKey' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+function openImageDb(idbFactory = null) {
+  return openImageCacheDb(idbFactory);
 }
 
-export async function getCachedThumbnail(url, sizeKey = 'md') {
+export async function getCachedThumbnail(url, sizeKey = 'md', { idbFactory = null } = {}) {
   if (!url) return null;
   const cacheKey = buildThumbCacheKey(url, sizeKey);
   if (memoryThumbCache.has(cacheKey)) {
@@ -64,7 +56,7 @@ export async function getCachedThumbnail(url, sizeKey = 'md') {
     return entry.dataUrl || null;
   }
 
-  const db = await openImageDb();
+  const db = await openImageDb(idbFactory);
   if (!db) return null;
   return new Promise((resolve) => {
     try {
@@ -78,17 +70,32 @@ export async function getCachedThumbnail(url, sizeKey = 'md') {
         } else {
           resolve(null);
         }
+        db.close?.();
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        db.close?.();
+        resolve(null);
+      };
     } catch {
+      db.close?.();
       resolve(null);
     }
   });
 }
 
-async function storeThumbnailInDb(record) {
+export async function getAnyCachedThumbnailForUrl(url, { idbFactory = null } = {}) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) return null;
+  for (const sizeKey of ['lg', 'md', 'sm']) {
+    const hit = await getCachedThumbnail(cleanUrl, sizeKey, { idbFactory });
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function storeThumbnailInDb(record, { idbFactory = null } = {}) {
   memoryThumbCache.set(record.cacheKey, record);
-  const db = await openImageDb();
+  const db = await openImageDb(idbFactory);
   if (!db) return;
 
   try {
@@ -106,8 +113,11 @@ async function storeThumbnailInDb(record) {
         });
       }
     };
+    tx.oncomplete = () => db.close?.();
+    tx.onerror = () => db.close?.();
+    tx.onabort = () => db.close?.();
   } catch {
-    // Cache LRU opcional
+    db.close?.();
   }
 }
 
