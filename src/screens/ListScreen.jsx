@@ -65,6 +65,10 @@ import { hasPhysicalOwnership } from '../lib/akashicFields';
 import { buildEditionLinkPatch } from '../lib/bookEditions';
 import { computeOneTapCardProgressPatch } from '../lib/quickProgress';
 import {
+  buildWorldContextualFilters,
+  matchesWorldContextualFilter,
+} from '../lib/worldExperienceHelpers';
+import {
   CATALOG_PAGE_BATCH_SIZE,
   computeCatalogVisibleSlice,
 } from '../lib/catalogPagination';
@@ -230,7 +234,29 @@ export function ListScreen({
   useEffect(() => {
     setSelectedDomain(normalizeDomainId(activeDomain));
     setSelectedWorkType('all');
+    setSelectedWorldContextFilter('');
   }, [activeDomain]);
+
+  useEffect(() => {
+    setSelectedWorldContextFilter('');
+    if (selectedDomain !== 'reading') return undefined;
+    let cancelled = false;
+    import('../services/bookStorage')
+      .then((mod) => mod.listBookFiles({ includeBlob: false }))
+      .then((books) => {
+        if (cancelled) return;
+        const ids = new Set(
+          (Array.isArray(books) ? books : [])
+            .filter((b) => b && b.workId && b.format === 'epub')
+            .map((b) => String(b.workId))
+        );
+        setLinkedEpubWorkIds(ids);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDomain]);
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -242,6 +268,8 @@ export function ListScreen({
   const [selectedFormat, setSelectedFormat] = useState('all');
   const [selectedAudioFormat, setSelectedAudioFormat] = useState('all');
   const [onlyPhysical, setOnlyPhysical] = useState(false);
+  const [selectedWorldContextFilter, setSelectedWorldContextFilter] = useState('');
+  const [linkedEpubWorkIds, setLinkedEpubWorkIds] = useState(() => new Set());
   const [shelfGroupByTheme, setShelfGroupByTheme] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
@@ -490,6 +518,14 @@ export function ListScreen({
       if (onlyPhysical && !hasPhysicalOwnership(item)) {
         return false;
       }
+      if (
+        selectedWorldContextFilter &&
+        !matchesWorldContextualFilter(item, selectedWorldContextFilter, {
+          linkedEpubWorkIds,
+        })
+      ) {
+        return false;
+      }
       if (!q) return true;
 
       const inTitle = String(item.title || '').toLowerCase().includes(q);
@@ -580,10 +616,17 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    selectedWorldContextFilter,
+    linkedEpubWorkIds,
     deferredQuery,
     sortBy,
     cardFields.rating,
   ]);
+
+  const worldContextualPills = useMemo(
+    () => buildWorldContextualFilters(selectedDomain, domainScopedItems),
+    [selectedDomain, domainScopedItems]
+  );
 
   const physicalCount = useMemo(
     () => domainScopedItems.filter((item) => hasPhysicalOwnership(item)).length,
@@ -595,7 +638,8 @@ export function ListScreen({
       domainScopedItems.length <= WORKER_ITEM_THRESHOLD ||
       selectedWorkType.startsWith('domain:') ||
       selectedDomain !== 'cinema' ||
-      onlyPhysical
+      onlyPhysical ||
+      Boolean(selectedWorldContextFilter)
     ) {
       setWorkerResult(null);
       return undefined;
@@ -1451,6 +1495,40 @@ export function ListScreen({
           items={backlogItems}
           themeMode={themeMode}
         />
+
+        {/* Pílulas contextuais inteligentes apenas quando um mundo específico está selecionado */}
+        {selectedDomain !== 'all' && worldContextualPills.length > 0 && (
+          <div
+            data-testid="estante-world-contextual-filters"
+            role="group"
+            aria-label="Filtros contextuais do mundo"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {worldContextualPills.map((pill) => {
+              const active = selectedWorldContextFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    hapticTap();
+                    setSelectedWorldContextFilter((curr) =>
+                      curr === pill.id ? '' : pill.id
+                    );
+                  }}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-accent bg-accent text-accent-ink'
+                      : 'border-line bg-card text-muted hover:text-ink'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Elemento 2: Busca integrada + 1 ação secundária (Filtrar) + Seletor Grade/Lista/Estante */}
         <div className="flex items-center gap-2">

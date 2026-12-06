@@ -1,11 +1,13 @@
 import {
   Check,
+  Clock,
   Edit3,
   Plus,
   RefreshCw,
   SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
+import { Suspense, lazy, useState } from 'react';
 import {
   GAME_COMPLETION_TYPES,
   GAME_EDITION_TYPES,
@@ -20,9 +22,20 @@ import {
   formatGameAchievementsSummary,
 } from '../../../lib/gameDepth';
 import { hapticSuccess, hapticTap } from '../../../lib/haptics';
+import {
+  GAME_ACTIVE_PLATFORMS,
+  GAME_GOAL_OPTIONS,
+  GAME_STORE_ORIGINS,
+  getGameGoalLabel,
+} from '../../../lib/worldExperienceHelpers';
 import { getTodayLocalISO } from '../../../utils/backlogHelpers';
 import { playTactileSound } from '../../../utils/soundEffects';
+import { NativeGroupedList } from '../../native/NativeGroupedList';
 import { NativeStepper } from '../../native/NativeStepper';
+
+const GameSessionSheet = lazy(() =>
+  import('../GameSessionSheet').then((m) => ({ default: m.GameSessionSheet }))
+);
 
 export const WORK_GAMES_PROGRESS_SECTION_ID = 'games-campaign-and-achievements';
 
@@ -45,7 +58,14 @@ export function WorkGamesProgressSection({
   onOpenEditDrawer,
   showToast,
 }) {
+  const [sessionSheetOpen, setSessionSheetOpen] = useState(false);
+
   if (!item) return null;
+
+  const activePlatformLabel = item.gamePlatform || item.platform || GAME_PLATFORM_UNSET_LABEL;
+  const activeGoalLabel =
+    getGameGoalLabel(item.gameGoal) || item.completionType || 'História Principal';
+  const playSessions = Array.isArray(item.playSessions) ? item.playSessions : [];
 
   const achSummary = formatGameAchievementsSummary(item.achievements);
   const achUpdatedLabel = item.achievements?.updated_at
@@ -83,14 +103,14 @@ export function WorkGamesProgressSection({
           <h2 className="text-sm font-semibold text-ink">
             Plataforma &amp; Campanha ·{' '}
             <span className="tabular-nums text-accent">
-              {item.platform || GAME_PLATFORM_UNSET_LABEL} ·{' '}
-              {Number(item.hoursPlayed || 0)}h
+              {activePlatformLabel} · {Number(item.hoursPlayed || 0)}h
             </span>
           </h2>
           <p className="mt-0.5 text-xs text-muted">
             {[
+              item.gameStore || '',
               item.editionType || GAME_EDITION_TYPES[0],
-              item.completionType || 'História Principal',
+              activeGoalLabel,
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -100,19 +120,15 @@ export function WorkGamesProgressSection({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => runDomainQuickAction('games_30m')}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-[12px] border border-line bg-app px-3.5 py-2 text-xs font-semibold tabular-nums text-ink hover:border-accent"
+            data-testid="game-log-session-btn"
+            onClick={() => {
+              hapticTap();
+              setSessionSheetOpen(true);
+            }}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] border border-accent/40 bg-accent/10 px-3.5 py-2 text-xs font-semibold text-ink hover:bg-accent hover:text-accent-ink"
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>30 min</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => runDomainQuickAction('games_1h')}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-[12px] border border-line bg-app px-3.5 py-2 text-xs font-semibold tabular-nums text-ink hover:border-accent"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>1 h</span>
+            <Clock className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+            <span>Registrar sessão</span>
           </button>
           <button
             type="button"
@@ -149,6 +165,26 @@ export function WorkGamesProgressSection({
         </div>
       </div>
 
+      {/* Atalhos rápidos de tempo (+30 min · +1h) */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => runDomainQuickAction('games_30m')}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[12px] border border-line bg-app px-3.5 py-2 text-xs font-semibold tabular-nums text-ink hover:border-accent"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <span>30 min</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => runDomainQuickAction('games_1h')}
+          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[12px] border border-line bg-app px-3.5 py-2 text-xs font-semibold tabular-nums text-ink hover:border-accent"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <span>1 h</span>
+        </button>
+      </div>
+
       <div className="space-y-3 border-t border-line pt-4">
         <div>
           <span className="mb-1.5 block text-[11px] font-medium text-muted">
@@ -175,22 +211,24 @@ export function WorkGamesProgressSection({
                 ...(Array.isArray(item.originalPlatforms)
                   ? item.originalPlatforms
                   : []),
+                ...GAME_ACTIVE_PLATFORMS,
                 ...GAME_PLATFORMS,
               ])
             ).map((p) => {
               const isOriginal =
                 Array.isArray(item.originalPlatforms) &&
                 item.originalPlatforms.includes(p);
+              const isSelected = (item.gamePlatform || item.platform) === p;
               return (
                 <button
                   key={p}
                   type="button"
                   onClick={() => {
                     hapticTap();
-                    onUpdateItem(item.id, { platform: p });
+                    onUpdateItem(item.id, { platform: p, gamePlatform: p });
                   }}
                   className={`inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border px-3 text-xs font-medium transition-colors ${
-                    item.platform === p
+                    isSelected
                       ? 'border-accent bg-accent/15 text-accent'
                       : isOriginal
                         ? 'border-accent/50 bg-app text-ink hover:border-accent'
@@ -442,6 +480,101 @@ export function WorkGamesProgressSection({
           )}
         </div>
 
+        {/* Loja / Origem + Objetivo atual */}
+        <div className="space-y-3 border-t border-line pt-3">
+          <div>
+            <span className="mb-1.5 block text-[11px] font-medium text-muted">
+              Loja / Origem
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {GAME_STORE_ORIGINS.map((st) => {
+                const active = item.gameStore === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      onUpdateItem(item.id, { gameStore: active ? '' : st });
+                    }}
+                    className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-accent bg-accent/15 text-accent'
+                        : 'border-line bg-app text-muted hover:text-ink'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-[11px] font-medium text-muted">
+              Objetivo Atual
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {GAME_GOAL_OPTIONS.map((opt) => {
+                const active = item.gameGoal === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      onUpdateItem(item.id, {
+                        gameGoal: active ? '' : opt.id,
+                        ...(opt.id === 'platinum_100' ? { completionType: '100% / Platina' } : {}),
+                      });
+                    }}
+                    className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-accent bg-accent/15 text-accent'
+                        : 'border-line bg-app text-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Diário de Jogatina (sessões registradas) */}
+        {playSessions.length > 0 && (
+          <div data-testid="game-play-sessions-timeline" className="border-t border-line pt-3">
+            <NativeGroupedList header={`Sessões recentes (${playSessions.length})`}>
+              {playSessions.slice(0, 6).map((sess) => (
+                <div
+                  key={sess.id}
+                  className="flex items-start justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="font-semibold tabular-nums text-ink">
+                      {sess.minutes >= 60
+                        ? `${Math.floor(sess.minutes / 60)}h${sess.minutes % 60 > 0 ? ` ${sess.minutes % 60}m` : ''}`
+                        : `${sess.minutes} min`}
+                      {sess.platform ? ` · ${sess.platform}` : ''}
+                    </p>
+                    {sess.note && (
+                      <p className="leading-relaxed text-muted">{sess.note}</p>
+                    )}
+                  </div>
+                  {sess.date && (
+                    <span className="shrink-0 text-[11px] tabular-nums text-subtle">
+                      {sess.date}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </NativeGroupedList>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {GAME_COMPLETION_TYPES.map((ct) => (
@@ -476,6 +609,18 @@ export function WorkGamesProgressSection({
           </button>
         </div>
       </div>
+
+      <Suspense fallback={null}>
+        {sessionSheetOpen && (
+          <GameSessionSheet
+            isOpen={sessionSheetOpen}
+            onClose={() => setSessionSheetOpen(false)}
+            item={item}
+            onUpdateItem={onUpdateItem}
+            showToast={showToast}
+          />
+        )}
+      </Suspense>
     </section>
   );
 }
