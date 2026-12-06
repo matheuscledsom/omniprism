@@ -3,6 +3,15 @@ import { buildPublicProfileLink, domainConfig } from '../config/domainConfig';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog';
 import { normalizeViewerFocusList } from '../lib/migrations';
+import {
+  loadStoredProfilePins,
+  normalizeProfilePins,
+  saveStoredProfilePins,
+} from '../lib/profilePinsMeta';
+import {
+  POSTS_MIGRATED_FLAG_KEY,
+  sanitizePostForMetadataOnly,
+} from '../lib/profilePostMeta';
 import { loadEmergencyMirror } from '../services/backupEngine';
 import {
   normalizePreferredCriteria,
@@ -50,6 +59,7 @@ function getDefaultProfile() {
     gamificationEnabled: true,
     calmMode: false,
     activeTitleBadge: '',
+    profilePins: [],
     onboardingCompleted: false,
   };
 }
@@ -132,6 +142,9 @@ function normalizeProfileObject(rawProfile, fallback) {
       typeof (parsed.collectorTitle ?? parsed.collector_title) === 'string'
         ? String(parsed.collectorTitle ?? parsed.collector_title).trim()
         : base.collectorTitle,
+    profilePins: normalizeProfilePins(
+      parsed.profilePins ?? parsed.profile_pins ?? loadStoredProfilePins()
+    ),
     onboardingCompleted:
       parsed.onboardingCompleted !== undefined
         ? Boolean(parsed.onboardingCompleted)
@@ -192,8 +205,16 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
 
   useEffect(() => {
     if (migrationLocked) return;
+    // Proteção de migração (Fase 4): nunca sobrescreve `cine_codice_posts_v1` antes da
+    // migração verificada (`omniprism_posts_migrated_v280`) para preservar posts Base64 originais.
     try {
-      localStorage.setItem(POSTS_KEY, JSON.stringify(posts));
+      if (localStorage.getItem(POSTS_MIGRATED_FLAG_KEY) !== 'true') {
+        return;
+      }
+      const metadataOnly = (Array.isArray(posts) ? posts : [])
+        .map(sanitizePostForMetadataOnly)
+        .filter(Boolean);
+      localStorage.setItem(POSTS_KEY, JSON.stringify(metadataOnly));
     } catch {
       // Ignora erro caso quota de storage esteja cheia
     }
@@ -270,28 +291,52 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
       if (updates.calmMode !== undefined) {
         next.calmMode = Boolean(updates.calmMode);
       }
+      if (updates.profilePins !== undefined) {
+        next.profilePins = normalizeProfilePins(updates.profilePins);
+        saveStoredProfilePins(next.profilePins);
+      }
       return next;
     });
   }, []);
 
   const addPost = useCallback((postData) => {
+    const resolvedWorkId = postData.workId ?? postData.itemId ?? null;
+    const nowIso = postData.createdAt || new Date().toISOString();
     const newPost = {
-      id: `post-${Date.now()}`,
-      itemId: postData.itemId || null,
+      id: postData.id || `post-${Date.now()}`,
+      workId: resolvedWorkId,
+      itemId: resolvedWorkId,
       itemTitle: postData.itemTitle || '',
       itemSnapshot: postData.itemSnapshot || null,
       progressMarker: String(postData.progressMarker || '').trim(),
       title: String(postData.title || '').trim(),
       caption: String(postData.caption || '').trim(),
       media: Array.isArray(postData.media) ? postData.media : [],
+      mediaCount: Math.max(
+        Array.isArray(postData.media) ? postData.media.length : 0,
+        Math.max(0, Number(postData.mediaCount) || 0)
+      ),
+      missingLocalMedia: Boolean(postData.missingLocalMedia),
       visibility: postData.visibility || 'inherit',
       highlightColor: postData.highlightColor || '',
-      comments: [],
-      createdAt: new Date().toISOString(),
+      comments: Array.isArray(postData.comments) ? postData.comments : [],
+      createdAt: nowIso,
+      updatedAt: postData.updatedAt || nowIso,
     };
 
-    setPosts((prev) => [newPost, ...prev]);
+    setPosts((prev) => [newPost, ...prev.filter((p) => p.id !== newPost.id)]);
     return newPost;
+  }, []);
+
+  const updatePost = useCallback((postId, updatedRecord) => {
+    if (!postId || !updatedRecord) return;
+    setPosts((prev) =>
+      prev.map((post) => (post.id === postId ? { ...post, ...updatedRecord } : post))
+    );
+  }, []);
+
+  const replacePosts = useCallback((nextPosts = []) => {
+    setPosts(Array.isArray(nextPosts) ? nextPosts : []);
   }, []);
 
   const deletePost = useCallback((postId) => {
@@ -345,6 +390,9 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
           defaultFallback
         );
         setProfile(normalized);
+        if (savedProfile.profilePins !== undefined || savedProfile.profile_pins !== undefined) {
+          saveStoredProfilePins(normalized.profilePins);
+        }
       } else {
         setProfile((prev) => ({ ...prev, onboardingCompleted: true }));
       }
@@ -360,6 +408,8 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
     posts,
     updateProfile,
     addPost,
+    updatePost,
+    replacePosts,
     deletePost,
     addPostComment,
     deletePostComment,

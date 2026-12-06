@@ -4,7 +4,10 @@ import {
   inferDomainFromWork,
   normalizeDomainId,
 } from '../config/domainConfig.js';
-import { resolveGameRating11 } from '../lib/profileMetrics.js';
+import {
+  computeDomainTopRatedWorks,
+  resolveGameRating11,
+} from '../lib/profileMetrics.js';
 import { isConfirmedUserRating } from '../lib/ratings.js';
 import { getWatchedEpisodesCount, getWatchedMinutes } from './backlogHelpers.js';
 
@@ -112,20 +115,11 @@ export function buildWrappedSummary({
     Array.from(creatorCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
     defaultCreatorFallback;
 
-  const ratedPositive = scopedItems
-    .filter((i) => {
-      if (cleanDomain === 'games') {
-        const g11 = resolveGameRating11(i);
-        return g11 !== null && g11 > 0;
-      }
-      return isConfirmedUserRating(i) && Number(i.rating) > 0;
-    })
-    .sort((a, b) => {
-      if (cleanDomain === 'games') {
-        return (resolveGameRating11(b) || 0) - (resolveGameRating11(a) || 0);
-      }
-      return (Number(b.rating) || 0) - (Number(a.rating) || 0);
-    });
+  const ratedPositive = isGlobal
+    ? scopedItems
+        .filter((i) => isConfirmedUserRating(i) && Number(i.rating) > 0)
+        .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0))
+    : computeDomainTopRatedWorks(scopedItems, cleanDomain, scopedItems.length || 1);
 
   const topWork = ratedPositive[0] || completed[0] || scopedItems[0] || null;
 

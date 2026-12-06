@@ -1,6 +1,7 @@
 import { domainConfig, inferDomainFromWork } from '../config/domainConfig.js';
 import { APP_BUILD_VERSION } from '../config/versioning.js';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
+import { normalizeProfilePins } from '../lib/profilePinsMeta.js';
 import { migrateProfileData, migrateWorkItem } from '../lib/migrations.js';
 import { getTodayLocalISO } from '../utils/backlogHelpers.js';
 import { normalizeCollectionList } from '../utils/collections.js';
@@ -1361,6 +1362,7 @@ function compactMirrorProfile(profile) {
     readerDna: profile.readerDna || null,
     onboardingCompleted: Boolean(profile.onboardingCompleted),
     annualGoal: normalizeAnnualGoalValue(profile.annualGoal, 24),
+    profilePins: normalizeProfilePins(profile.profilePins),
     preferredFormat: profile.preferredFormat || 'Streaming',
     privacyLevel: profile.privacyLevel || 'private',
     gamificationEnabled:

@@ -231,12 +231,13 @@ describe('OmniPrism v2.8.0 — Fase 6A: Minha Biblioteca estilo leitor + Cartão
         [RELATIONAL_STORES.dictionaryCache]: {},
       },
     });
-    assert.equal(RELATIONAL_DB_VERSION, 5);
+    assert.equal(RELATIONAL_DB_VERSION, 6);
     const db = await openRelationalDb(mockIdb);
     assert.ok(db);
     db.close();
-    assert.equal(mockIdb.getVersion(), 5);
+    assert.equal(mockIdb.getVersion(), 6);
     assert.ok(mockIdb.getStoreNames().includes(RELATIONAL_STORES.libraryCollections));
+    assert.ok(mockIdb.getStoreNames().includes(RELATIONAL_STORES.profilePosts));
     assert.ok(mockIdb.getStoreNames().includes(RELATIONAL_STORES.works));
 
     // 2B. Salva livro com blob local e garante que CRUD de coleções nunca altera o arquivo original

@@ -59,12 +59,26 @@ function createEmptyMemoryDb() {
     [RELATIONAL_STORES.readingSessions]: new Map(),
     [RELATIONAL_STORES.dictionaryCache]: new Map(),
     [RELATIONAL_STORES.libraryCollections]: new Map(),
+    [RELATIONAL_STORES.profilePosts]: new Map(),
   };
 }
 
 const memDb = createEmptyMemoryDb();
+const activeRelationalConnections = new Set();
+
+export function closeActiveRelationalConnections() {
+  for (const conn of Array.from(activeRelationalConnections)) {
+    try {
+      conn?.close?.();
+    } catch {
+      // Conexão já fechada
+    }
+    activeRelationalConnections.delete(conn);
+  }
+}
 
 export function clearRelationalMemoryForTests() {
+  closeActiveRelationalConnections();
   for (const map of Object.values(memDb)) {
     map.clear();
   }
@@ -88,7 +102,7 @@ function normalizeFranchiseTierValue(raw) {
   return VALID_FRANCHISE_TIERS.has(clean) ? clean : '';
 }
 
-export function openRelationalDb(idbFactory = null) {
+export function openRelationalDb(idbFactory = null, { onBlocked = null } = {}) {
   const factory =
     idbFactory || (typeof indexedDB !== 'undefined' ? indexedDB : null);
   if (!factory || typeof factory.open !== 'function') {
@@ -96,6 +110,13 @@ export function openRelationalDb(idbFactory = null) {
   }
 
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+
     try {
       const req = factory.open(RELATIONAL_DB_NAME, RELATIONAL_DB_VERSION);
       req.onupgradeneeded = (event) => {
@@ -184,15 +205,60 @@ export function openRelationalDb(idbFactory = null) {
               lcStore.createIndex('by_updatedAt', 'updatedAt', { unique: false });
             }
           }
+          // v5 -> v6 adiciona apenas `profile_posts` (imagens como Blob + miniatura 360 px)
+          // preservando todas as 9 stores anteriores sem apagar nem alterar registros existentes.
+          if (oldVersion < 6) {
+            if (!db.objectStoreNames.contains(RELATIONAL_STORES.profilePosts)) {
+              const ppStore = db.createObjectStore(RELATIONAL_STORES.profilePosts, {
+                keyPath: 'id',
+              });
+              ppStore.createIndex('by_createdAt', 'createdAt', { unique: false });
+              ppStore.createIndex('by_workId', 'workId', { unique: false });
+            }
+          }
         } catch {
           // Modo privado pode restringir schema IndexedDB
         }
       };
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result || null;
+        if (db) {
+          activeRelationalConnections.add(db);
+          const originalClose =
+            typeof db.close === 'function' ? db.close.bind(db) : null;
+          if (originalClose) {
+            db.close = () => {
+              activeRelationalConnections.delete(db);
+              return originalClose();
+            };
+          }
+          // Fecha conexões antigas de forma cooperativa quando outra aba ou upgrade solicitar nova versão
+          db.onversionchange = () => {
+            try {
+              db.close?.();
+            } catch {
+              // Ignora conexão já encerrada
+            }
+            activeRelationalConnections.delete(db);
+          };
+        }
+        finish(db);
+      };
+      req.onerror = () => finish(null);
+      req.onblocked = (event) => {
+        // Fecha conexões locais remanescentes para destravar o upgrade de schema
+        closeActiveRelationalConnections();
+        if (typeof onBlocked === 'function') {
+          try {
+            onBlocked(event);
+          } catch {
+            // Não impede fallback
+          }
+        }
+        finish(null);
+      };
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }

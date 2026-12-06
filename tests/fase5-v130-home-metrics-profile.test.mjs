@@ -141,21 +141,20 @@ describe('FASE 5 (v1.3.0) — Métricas Zero-Scroll, Início Refinada & Perfil E
   it('4. ProfileScreen preserva integrações de compatibilidade e adota estética Letterboxd/Serializd', () => {
     const profileSrc = readSrc('src/screens/ProfileScreen.jsx');
 
-    // Estética enxuta (v2.8.0 Fase 3B): sem histograma duplicado no Perfil (vive em Métricas)
+    // Estética limpa estilo feed (v2.8.0 Fase 4): cabeçalho com 3 números discretos e 3 abas por ícone
     assert.match(profileSrc, /rounded-2xl/); // avatar quadrado arredondado
     assert.match(profileSrc, /Atividade Recente/);
     assert.equal(profileSrc.includes('Histograma de Notas (0–100)'), false);
     assert.match(profileSrc, /data-testid="profile-library-summary-row"/);
     assert.match(profileSrc, /data-testid="profile-achievements-section"/);
+    assert.match(profileSrc, /data-testid="profile-header-stats"/);
+    assert.match(profileSrc, /profile-tab-posts/);
+    assert.match(profileSrc, /profile-tab-collection/);
+    assert.match(profileSrc, /profile-tab-achievements/);
 
     // Compatibilidade com testes anteriores + v2.3.0 multi-domínio
-    assert.match(profileSrc, /resolveProfileHeroBackdrop/);
     assert.match(profileSrc, /computeProfileMetrics/);
-    assert.match(profileSrc, /rgba\(10,12,16,0\.72\)/);
-    assert.match(profileSrc, /heroBanner\.statusLabel/);
-    assert.match(profileSrc, /Episódios \/ Horas/);
-    assert.match(profileSrc, /Média Geral/);
-    assert.match(profileSrc, /sem duração excluída/);
+    assert.match(profileSrc, /computeProfileHeaderStats/);
     assert.match(profileSrc, /favoritesVocab\.favoritesTitle/);
   });
 });
