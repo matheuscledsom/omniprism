@@ -76,7 +76,6 @@ import {
   getTodayLocalISO,
   isEpisodicWork,
 } from './utils/backlogHelpers';
-import { computeDomainQuickActionPatch } from './utils/catalogDraftHelpers';
 import { HomeScreen } from './screens/HomeScreen';
 
 let _omniSyncModPromise = null;
@@ -269,6 +268,7 @@ export function App() {
     selectedIds: [],
     collectionId: '',
     collectionKind: 'catalog',
+    initialCaption: '',
   });
   const [aboutCreditsOpen, setAboutCreditsOpen] = useState(false);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
@@ -313,6 +313,7 @@ export function App() {
   const [journalComposer, setJournalComposer] = useState({
     open: false,
     itemId: null,
+    initialCaption: '',
     editingPost: null,
   });
   const [postsReadyForMirror, setPostsReadyForMirror] = useState(false);
@@ -1797,8 +1798,13 @@ export function App() {
     });
   };
 
-  const handleOpenJournalComposer = (itemId = null) => {
-    setJournalComposer({ open: true, itemId, editingPost: null });
+  const handleOpenJournalComposer = (itemId = null, options = null) => {
+    setJournalComposer({
+      open: true,
+      itemId,
+      initialCaption: typeof options?.initialCaption === 'string' ? options.initialCaption : '',
+      editingPost: null,
+    });
   };
 
   const handleOpenEditPost = (post) => {
@@ -2364,6 +2370,30 @@ export function App() {
     (work, options = {}) => {
       if (!work?.id) return;
       const { allowCompletion = true, actionType = null } = options || {};
+
+      if (typeof actionType === 'string' && actionType.startsWith('card_')) {
+        import('./lib/quickProgress')
+          .then(({ computeOneTapCardProgressPatch }) => {
+            const plan = computeOneTapCardProgressPatch(work, { allowCompletion });
+            if (!plan) return;
+            updateItem(work.id, plan.patch);
+            registerToday?.();
+            showToast({
+              message: plan.toastMessage,
+              type: 'success',
+              duration: 6000,
+              action: {
+                label: 'Desfazer',
+                onClick: () => {
+                  updateItem(work.id, plan.undoSnapshot);
+                },
+              },
+            });
+          })
+          .catch(() => {});
+        return;
+      }
+
       const workDomain = inferDomainFromWork(work);
 
       if (workDomain === 'reading' || workDomain === 'games' || workDomain === 'music') {
@@ -2374,23 +2404,27 @@ export function App() {
             : workDomain === 'games'
               ? 'games_1h'
               : 'music_listen');
-        const plan = computeDomainQuickActionPatch(work, resolvedAction, {
-          allowCompletion,
-        });
-        if (!plan) return;
-        updateItem(work.id, plan.patch);
-        registerToday?.();
-        showToast({
-          message: plan.toastMessage,
-          type: 'success',
-          duration: 6000,
-          action: {
-            label: 'Desfazer',
-            onClick: () => {
-              updateItem(work.id, plan.undoSnapshot);
-            },
-          },
-        });
+        import('./utils/catalogDraftHelpers')
+          .then(({ computeDomainQuickActionPatch }) => {
+            const plan = computeDomainQuickActionPatch(work, resolvedAction, {
+              allowCompletion,
+            });
+            if (!plan) return;
+            updateItem(work.id, plan.patch);
+            registerToday?.();
+            showToast({
+              message: plan.toastMessage,
+              type: 'success',
+              duration: 6000,
+              action: {
+                label: 'Desfazer',
+                onClick: () => {
+                  updateItem(work.id, plan.undoSnapshot);
+                },
+              },
+            });
+          })
+          .catch(() => {});
         return;
       }
 
@@ -2978,6 +3012,7 @@ export function App() {
                       selectedIds: Array.isArray(config.selectedIds) ? config.selectedIds : [],
                       collectionId: config.collectionId || '',
                       collectionKind: config.collectionKind || 'library',
+                      initialCaption: config.initialCaption || '',
                     })
                   }
                 />
@@ -3276,12 +3311,30 @@ export function App() {
             <JournalComposerModal
               isOpen={journalComposer.open}
               onClose={() =>
-                setJournalComposer({ open: false, itemId: null, editingPost: null })
+                setJournalComposer({
+                  open: false,
+                  itemId: null,
+                  initialCaption: '',
+                  editingPost: null,
+                })
               }
               items={items}
               initialItemId={journalComposer.itemId}
+              initialCaption={journalComposer.initialCaption}
               editingPost={journalComposer.editingPost}
               onPublish={handlePublishPost}
+              onOpenShareStudio={(config = {}) =>
+                setShareStudio({
+                  open: true,
+                  origin: config.origin || 'work',
+                  domain: config.domain || activeDomain,
+                  workId: config.workId || null,
+                  selectedIds: [],
+                  collectionId: '',
+                  collectionKind: 'catalog',
+                  initialCaption: config.initialCaption || '',
+                })
+              }
             />
           )}
 
@@ -3407,6 +3460,7 @@ export function App() {
               initialSelectedIds={shareStudio.selectedIds}
               initialCollectionId={shareStudio.collectionId}
               initialCollectionKind={shareStudio.collectionKind}
+              initialCaption={shareStudio.initialCaption}
               onSavedProfilePost={addPost}
               showToast={showToast}
             />

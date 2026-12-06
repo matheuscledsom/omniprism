@@ -63,6 +63,7 @@ import { isFlagEnabled } from '../config/flags';
 import { useToast } from '../context/ToastContext';
 import { hasPhysicalOwnership } from '../lib/akashicFields';
 import { buildEditionLinkPatch } from '../lib/bookEditions';
+import { computeOneTapCardProgressPatch } from '../lib/quickProgress';
 import {
   CATALOG_PAGE_BATCH_SIZE,
   computeCatalogVisibleSlice,
@@ -770,6 +771,27 @@ export function ListScreen({
         action: {
           label: 'Desfazer',
           onClick: () => onUpdateItem(work.id, prev),
+        },
+      });
+    },
+    [onUpdateItem, showToast]
+  );
+
+  const handleCardQuickTapProgress = useCallback(
+    (work) => {
+      if (!work?.id || !onUpdateItem) return;
+      const plan = computeOneTapCardProgressPatch(work, { allowCompletion: true });
+      if (!plan) return;
+      onUpdateItem(work.id, plan.patch);
+      if (plan.completed) hapticSuccess();
+      else hapticTap();
+      showToast?.({
+        message: plan.toastMessage,
+        type: 'success',
+        duration: 6000,
+        action: {
+          label: 'Desfazer',
+          onClick: () => onUpdateItem(work.id, plan.undoSnapshot),
         },
       });
     },
@@ -2063,6 +2085,7 @@ export function ListScreen({
                   selected={selectedIds.includes(String(item.id))}
                   onSelectItem={handleWorkCardClick}
                   onLongPressItem={handleLongPressWork}
+                  onQuickTapProgress={handleCardQuickTapProgress}
                 />
               </div>
             ))}

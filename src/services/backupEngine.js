@@ -1,6 +1,7 @@
 import { domainConfig, inferDomainFromWork } from '../config/domainConfig.js';
 import { APP_BUILD_VERSION } from '../config/versioning.js';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
+import { normalizeEinkDevicesList } from '../lib/einkDevicesMeta.js';
 import { normalizeProfilePins } from '../lib/profilePinsMeta.js';
 import { migrateProfileData, migrateWorkItem } from '../lib/migrations.js';
 import { getTodayLocalISO } from '../utils/backlogHelpers.js';
@@ -31,8 +32,11 @@ export const AUTO_SNAPSHOT_STORE_NAME = 'snapshots';
 export const MAX_AUTO_SNAPSHOTS = 5;
 export const EMERGENCY_MIRROR_KEY = 'cine_codice_emergency_mirror_v1';
 export const LAST_BACKUP_EXPORT_KEY = 'cine_codice_last_backup_exported_at';
+export const OMNIPRISM_LAST_BACKUP_AT_KEY = 'omniprism_last_backup_at';
 export const FIRST_ACTIVITY_SEEN_KEY = 'cine_codice_first_activity_seen_at';
 export const BACKUP_REMINDER_DAYS = 7;
+export const BACKUP_REMINDER_DAYS_14D = 14;
+export const BACKUP_REMINDER_MIN_ITEMS_14D = 10;
 
 const BACKUP_SECRET_KEY_RE =
   /^(api_?key|apikey|tmdb_?key|omdb_?key|gemini_?key|groq_?key|openrouter_?key|rawg_?key|lastfm_?key|google_?books_?key|twitch_?client_?(?:id|secret)|access_?token|refresh_?token|auth_?token|bearer_?token|token|secret|password|authorization|service_?role|supabase_?anon_?key)$/i;
@@ -1275,6 +1279,22 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'startedReadingAt',
   'firstCompletedAt',
   'rereads',
+  'versionType',
+  'medium',
+  'audioMode',
+  'physicalFormat',
+  'region',
+  'playMethod',
+  'binding',
+  'reexperiences',
+  'ownershipStatus',
+  'condition',
+  'locationOrBorrower',
+  'lentDate',
+  'universeId',
+  'universeName',
+  'universeOrder',
+  'universeCanonType',
   'completedDate',
   'completedYear',
   'dropDate',
@@ -1363,6 +1383,7 @@ function compactMirrorProfile(profile) {
     onboardingCompleted: Boolean(profile.onboardingCompleted),
     annualGoal: normalizeAnnualGoalValue(profile.annualGoal, 24),
     profilePins: normalizeProfilePins(profile.profilePins),
+    einkDevices: normalizeEinkDevicesList(profile.einkDevices),
     preferredFormat: profile.preferredFormat || 'Streaming',
     privacyLevel: profile.privacyLevel || 'private',
     gamificationEnabled:
@@ -1475,10 +1496,19 @@ export function loadEmergencyMirror() {
   }
 }
 
+function parseBackupTimestampMs(raw) {
+  if (raw === null || raw === undefined || raw === '') return 0;
+  const asNum = Number(raw);
+  if (Number.isFinite(asNum) && asNum > 0) return asNum;
+  const parsed = Date.parse(String(raw));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 export function recordBackupExportTimestamp(nowMs = Date.now()) {
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(LAST_BACKUP_EXPORT_KEY, String(nowMs));
+    localStorage.setItem(OMNIPRISM_LAST_BACKUP_AT_KEY, new Date(nowMs).toISOString());
   } catch {
     // Silencioso
   }
@@ -1497,8 +1527,11 @@ export function getBackupReminderStatus({
     if (typeof localStorage === 'undefined') {
       return { shouldRemind: false, daysWithoutBackup: 0 };
     }
-    const lastExportMs = Number(localStorage.getItem(LAST_BACKUP_EXPORT_KEY)) || 0;
-    const firstSeenMs = Number(localStorage.getItem(FIRST_ACTIVITY_SEEN_KEY)) || 0;
+    const lastExportMs = Math.max(
+      parseBackupTimestampMs(localStorage.getItem(OMNIPRISM_LAST_BACKUP_AT_KEY)),
+      parseBackupTimestampMs(localStorage.getItem(LAST_BACKUP_EXPORT_KEY))
+    );
+    const firstSeenMs = parseBackupTimestampMs(localStorage.getItem(FIRST_ACTIVITY_SEEN_KEY));
     const anchorMs = lastExportMs || firstSeenMs;
     if (!anchorMs) {
       localStorage.setItem(FIRST_ACTIVITY_SEEN_KEY, String(nowMs));
@@ -1511,6 +1544,50 @@ export function getBackupReminderStatus({
     };
   } catch {
     return { shouldRemind: false, daysWithoutBackup: 0 };
+  }
+}
+
+/**
+ * Lembrete discreto de backup local em Configuracoes > Sync e Backup (Fase 8B):
+ * usa `omniprism_last_backup_at` e dispara somente quando ha > 10 obras e >= 14 dias sem backup.
+ */
+export function getLocalBackup14DayStatus({
+  nowMs = Date.now(),
+  itemCount = 0,
+  minItems = BACKUP_REMINDER_MIN_ITEMS_14D,
+  reminderDays = BACKUP_REMINDER_DAYS_14D,
+  storage = null,
+} = {}) {
+  const count = Number(itemCount) || 0;
+  if (count <= minItems) {
+    return { shouldRemind: false, daysWithoutBackup: 0, lastBackupAt: null };
+  }
+  try {
+    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!store) {
+      return { shouldRemind: false, daysWithoutBackup: 0, lastBackupAt: null };
+    }
+    const rawOmni = store.getItem(OMNIPRISM_LAST_BACKUP_AT_KEY);
+    const rawLegacy = store.getItem(LAST_BACKUP_EXPORT_KEY);
+    const lastMs = Math.max(parseBackupTimestampMs(rawOmni), parseBackupTimestampMs(rawLegacy));
+    const firstSeenMs = parseBackupTimestampMs(store.getItem(FIRST_ACTIVITY_SEEN_KEY));
+    const anchorMs = lastMs || firstSeenMs;
+    if (!anchorMs) {
+      try {
+        store.setItem(FIRST_ACTIVITY_SEEN_KEY, String(nowMs));
+      } catch {
+        // Silencioso
+      }
+      return { shouldRemind: false, daysWithoutBackup: 0, lastBackupAt: null };
+    }
+    const diffDays = Math.max(0, Math.floor((nowMs - anchorMs) / 86400000));
+    return {
+      shouldRemind: diffDays >= reminderDays,
+      daysWithoutBackup: diffDays,
+      lastBackupAt: lastMs > 0 ? new Date(lastMs).toISOString() : null,
+    };
+  } catch {
+    return { shouldRemind: false, daysWithoutBackup: 0, lastBackupAt: null };
   }
 }
 

@@ -6,7 +6,12 @@ const QuotesVaultTab = lazy(() =>
 
 export const WORK_DIARY_SECTION_ID = 'work-diary-and-quotes';
 
-export function WorkDiarySection({ item, onUpdateItem }) {
+export function WorkDiarySection({
+  item,
+  onUpdateItem,
+  onOpenJournal = null,
+  onOpenShareReview = null,
+}) {
   if (!item) return null;
 
   return (
@@ -17,6 +22,8 @@ export function WorkDiarySection({ item, onUpdateItem }) {
         <QuotesVaultTab
           item={item}
           onUpdate={(updates) => onUpdateItem?.(item.id, updates)}
+          onOpenJournal={onOpenJournal}
+          onOpenShareReview={onOpenShareReview}
         />
       </Suspense>
     </div>

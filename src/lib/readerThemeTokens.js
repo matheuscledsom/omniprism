@@ -89,6 +89,8 @@ export const DEFAULT_READER_PREFS = Object.freeze({
   epubEngine: EPUB_ENGINE_OMNIPRISM, // 'omniprism' | 'foliate'
 });
 
+export const OLED_EINK_SURFACE_HEX = '#050505';
+
 const BASE_PALETTES = Object.freeze({
   white: Object.freeze({
     isDark: false,
@@ -124,9 +126,9 @@ const BASE_PALETTES = Object.freeze({
     isDark: true,
     keepPureBlackBg: true,
     bg: [0, 0, 0],
-    surface: [16, 16, 18],
-    text: [198, 198, 204],
-    muted: [132, 132, 140],
+    surface: [5, 5, 5],
+    text: [214, 214, 220],
+    muted: [142, 142, 150],
     border: [34, 34, 38],
     accent: [144, 184, 248],
   }),

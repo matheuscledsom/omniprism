@@ -571,7 +571,7 @@ describe('v2.8.0 Fase 5B — Web Share API, Salvar no Perfil, 4 paletas e contra
     assert.ok(wrappedSrc.includes('ShareStudioModal'));
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.7.4');
+    assert.equal(pkg.version, '2.8.0');
     assert.equal(RELATIONAL_DB_VERSION, 6);
   });
 });

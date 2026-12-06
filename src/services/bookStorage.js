@@ -147,6 +147,7 @@ export function normalizeHighlightEntry(entry = {}, fallbackNow = new Date().toI
     style: String(entry.style || 'amber').trim() || 'amber',
     source: String(entry.source || 'reader').trim() || 'reader',
     engine: normalizeBookPreferredEngine(entry.engine) || '',
+    clippingHash: entry.clippingHash ? String(entry.clippingHash).trim() : '',
     createdAt: entry.createdAt || fallbackNow,
     updatedAt: entry.updatedAt || entry.createdAt || fallbackNow,
   };
@@ -204,6 +205,12 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     locator: raw.locator ?? null,
     currentPage,
     totalPages,
+    ...(Number(raw.totalLocations) > 0
+      ? { totalLocations: Math.round(Number(raw.totalLocations)) }
+      : {}),
+    ...(raw.lastExternalLocation
+      ? { lastExternalLocation: String(raw.lastExternalLocation).trim() }
+      : {}),
     progressPct,
     status,
     bookmarks,
@@ -808,6 +815,9 @@ export async function listBookReadingSessions({ idbFactory = null, bookId = null
 // =============================================================================
 
 function highlightDedupKey(h) {
+  if (h?.clippingHash) {
+    return `hash::${String(h.clippingHash).trim().toLowerCase()}`;
+  }
   const normText = String(h?.text || '')
     .trim()
     .toLowerCase()
@@ -822,17 +832,34 @@ function highlightDedupKey(h) {
 
 export function mergeBookHighlights(existingList = [], incomingList = []) {
   const map = new Map();
+  const contentKeys = new Set();
+  const contentFingerprint = (h) => {
+    const normText = String(h?.text || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    const normNote = String(h?.note || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    const loc = String(h?.location || h?.page || '').trim().toLowerCase();
+    return `${h?.type || 'highlight'}::${loc}::${normText}::${normNote}`;
+  };
+
   for (const h of Array.isArray(existingList) ? existingList : []) {
     const norm = normalizeHighlightEntry(h);
     if (!norm) continue;
     map.set(highlightDedupKey(norm), norm);
+    contentKeys.add(contentFingerprint(norm));
   }
   for (const h of Array.isArray(incomingList) ? incomingList : []) {
     const norm = normalizeHighlightEntry(h);
     if (!norm) continue;
     const key = highlightDedupKey(norm);
-    if (!map.has(key)) {
+    const cKey = contentFingerprint(norm);
+    if (!map.has(key) && !contentKeys.has(cKey)) {
       map.set(key, norm);
+      contentKeys.add(cKey);
     }
   }
   return Array.from(map.values()).sort(

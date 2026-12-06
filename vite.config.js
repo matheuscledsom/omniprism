@@ -102,6 +102,7 @@ export default defineConfig({
           '**/xteinkOptimizer-*.js',
           '**/epubValidator-*.js',
           '**/epubInspector-*.js',
+          '**/kindleVocabImporter-*.js',
           '**/bookCoverLayout-*.js',
           '**/BookCoverStudioModal-*.js',
           '**/LibraryToolsSheets-*.js',
@@ -115,6 +116,10 @@ export default defineConfig({
           '**/DiagnosticsPanel-*.js',
           '**/OracleWidget-*.js',
           '**/ImportCatalogModal-*.js',
+          '**/WorkTransmediaSection-*.js',
+          '**/transmediaGraph-*.js',
+          '**/entityDiscoveryService-*.js',
+          '**/VocabularyFlashcardsSheet-*.js',
         ],
         runtimeCaching: [
           {

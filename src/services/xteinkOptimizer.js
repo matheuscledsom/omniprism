@@ -15,6 +15,7 @@
 
 import {
   DEFAULT_XTEINK_OPTIONS,
+  resolveEinkOptimizerProfile,
   XTEINK_DEVICE_PROFILE,
 } from '../config/xteinkProfile.js';
 import {
@@ -52,13 +53,95 @@ function throwIfAborted(signal) {
   }
 }
 
-export function buildXteinkOutputFileName(originalName = 'livro.epub') {
+const FAT32_ILLEGAL_RE = /[<>:"/\\|?*\u0000-\u001F]/g;
+const FAT32_RESERVED_BASENAMES = new Set([
+  'con', 'prn', 'aux', 'nul',
+  'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
+  'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9',
+]);
+
+/**
+ * Sanitiza nomes de arquivo para cartões SD / FAT32:
+ * - Remove caracteres inválidos `/ \ : * ? " < > |` e controle.
+ * - Opcionalmente remove acentos e caracteres não-ASCII (`asciiOnly: true`).
+ * - Evita nomes reservados de FAT32/Windows e pontos/espaços no final.
+ */
+export function sanitizeFat32Filename(
+  rawName = 'livro',
+  { asciiOnly = false, maxLength = 96 } = {}
+) {
+  let name = String(rawName || '').normalize('NFC').trim();
+  if (asciiOnly) {
+    name = name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\x20-\x7E]/g, ' ');
+  }
+  name = name
+    .replace(FAT32_ILLEGAL_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+
+  if (!name) name = 'livro';
+  if (FAT32_RESERVED_BASENAMES.has(name.toLowerCase())) {
+    name = `${name}_book`;
+  }
+  const limit = Math.max(12, Math.floor(Number(maxLength) || 96));
+  if (name.length > limit) {
+    name = name.slice(0, limit).replace(/[.\s]+$/g, '') || 'livro';
+  }
+  return name;
+}
+
+export function buildXteinkOutputFileName(
+  originalName = 'livro.epub',
+  { profileId = 'xteink', fat32Safe = false } = {}
+) {
+  const profile = resolveEinkOptimizerProfile(profileId);
   const clean = String(originalName || 'livro.epub').trim();
-  const base = clean
-    .replace(/\.xteink\.epub$/i, '')
-    .replace(/\.epub$/i, '')
-    .trim() || 'livro';
-  return `${base}${XTEINK_DEVICE_PROFILE.outputSuffix}`;
+  const rawBase =
+    clean
+      .replace(/\.(?:xteink|kindle|eink)\.epub$/i, '')
+      .replace(/\.epub$/i, '')
+      .trim() || 'livro';
+  const safeBase = sanitizeFat32Filename(rawBase, {
+    asciiOnly: Boolean(fat32Safe),
+    maxLength: 80,
+  });
+  return `${safeBase}${profile.outputSuffix}`;
+}
+
+/**
+ * Normaliza caminhos internos de recursos dentro do EPUB para leitores compactos (ex.: Xteink):
+ * preserva estrutura de pastas, mas remove espaços, acentos e símbolos problemáticos dos nomes.
+ */
+export function normalizeInternalEpubPath(zipPath = '') {
+  const clean = String(zipPath || '').replace(/^\/+/, '');
+  if (!clean) return '';
+  const parts = clean.split('/').filter(Boolean);
+  const lastIdx = parts.length - 1;
+  const normalizedParts = parts.map((seg, idx) => {
+    if (idx < lastIdx) {
+      return seg
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'dir';
+    }
+    const dotIdx = seg.lastIndexOf('.');
+    const stem = dotIdx > 0 ? seg.slice(0, dotIdx) : seg;
+    const ext = dotIdx > 0 ? seg.slice(dotIdx).toLowerCase() : '';
+    const safeStem =
+      stem
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/-{2,}/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toLowerCase() || 'item';
+    return `${safeStem}${ext}`;
+  });
+  return normalizedParts.join('/');
 }
 
 /**
@@ -130,12 +213,47 @@ const SAFE_CSS_PROPERTIES = new Set([
 const HEADING_SELECTOR_RE = /(?:^|[\s,>+~])h[1-6](?:$|[\s,>+~.:#[])/i;
 const IMG_SELECTOR_RE = /(?:^|[\s,>+~])img(?:$|[\s,>+~.:#[])/i;
 
+const KINDLE_BROKEN_CSS_PROP_RE = /^(?:-webkit-|-moz-|-ms-|-o-|-epub-|mso-|adobe-|behavior$|filter$|backdrop-filter$|clip-path$|grid-|flex)/i;
+const KINDLE_UNSAFE_LAYOUT_VAL_RE = /\b(?:fixed|sticky|grid|inline-grid|flex|inline-flex)\b/i;
+const BALANCED_SAFE_CSS_PROPERTIES = new Set([
+  'font-weight',
+  'font-style',
+  'text-align',
+  'text-indent',
+  'text-decoration',
+  'font-size',
+  'line-height',
+  'margin',
+  'margin-top',
+  'margin-bottom',
+  'margin-left',
+  'margin-right',
+  'padding',
+  'padding-top',
+  'padding-bottom',
+  'padding-left',
+  'padding-right',
+  'page-break-before',
+  'page-break-after',
+  'break-before',
+  'break-after',
+  'widows',
+  'orphans',
+  'list-style-type',
+  'vertical-align',
+]);
+
 /**
- * Limpa CSS mantendo apenas propriedades essenciais para E-ink:
- * negrito, itálico, títulos, alinhamento e tamanho de imagem.
- * Também bloqueia `@import` e URLs remotas (`http(s)://`).
+ * Limpa CSS conforme o perfil de dispositivo:
+ * - `strict` (Xteink X4 Pro): mantém apenas negrito/itálico (`em`/`strong`), títulos `h1-h3`, alinhamento e imagens.
+ * - `kindle` (Kindle Paperwhite/Basic): remove CSS proprietário quebrado (`-webkit-*`, `mso-*`, `position: fixed`, URLs remotas) mantendo tipografia e capítulos.
+ * - `balanced` (Kobo / E-ink geral): tipografia limpa e espaçamento seguro sem layouts complexos nem URLs remotas.
  */
-export function cleanEpubCssForEink(rawCss = '', { removeFontFace = true } = {}) {
+export function cleanEpubCssForEink(
+  rawCss = '',
+  { removeFontFace = true, mode = 'strict' } = {}
+) {
+  const cleanMode = mode === 'kindle' || mode === 'balanced' ? mode : 'strict';
   let css = String(rawCss || '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/@import\b[^;]+;/gi, '');
@@ -171,18 +289,37 @@ export function cleanEpubCssForEink(rawCss = '', { removeFontFace = true } = {})
       if (!prop || !val) continue;
       if (/expression\(|javascript:|https?:\/\//i.test(val)) continue;
 
-      if (SAFE_CSS_PROPERTIES.has(prop)) {
-        keptDecls.push(`${prop}: ${val}`);
-      } else if (
-        isHeading &&
-        ['font-size', 'margin', 'margin-top', 'margin-bottom', 'line-height', 'page-break-after'].includes(prop)
-      ) {
-        keptDecls.push(`${prop}: ${val}`);
-      } else if (
-        isImage &&
-        ['width', 'max-width', 'height', 'max-height', 'display', 'margin', 'margin-left', 'margin-right'].includes(prop)
-      ) {
-        keptDecls.push(`${prop}: ${val}`);
+      if (cleanMode === 'strict') {
+        if (SAFE_CSS_PROPERTIES.has(prop)) {
+          keptDecls.push(`${prop}: ${val}`);
+        } else if (
+          isHeading &&
+          ['font-size', 'margin', 'margin-top', 'margin-bottom', 'line-height', 'page-break-after'].includes(prop)
+        ) {
+          keptDecls.push(`${prop}: ${val}`);
+        } else if (
+          isImage &&
+          ['width', 'max-width', 'height', 'max-height', 'display', 'margin', 'margin-left', 'margin-right'].includes(prop)
+        ) {
+          keptDecls.push(`${prop}: ${val}`);
+        }
+      } else {
+        // Modos `kindle` e `balanced`
+        if (KINDLE_BROKEN_CSS_PROP_RE.test(prop)) continue;
+        if (prop === 'position' && KINDLE_UNSAFE_LAYOUT_VAL_RE.test(val)) continue;
+        if (prop === 'display' && KINDLE_UNSAFE_LAYOUT_VAL_RE.test(val)) continue;
+        if (prop === 'float' && cleanMode === 'kindle') continue;
+
+        if (BALANCED_SAFE_CSS_PROPERTIES.has(prop)) {
+          keptDecls.push(`${prop}: ${val}`);
+        } else if (
+          isImage &&
+          ['width', 'max-width', 'height', 'max-height', 'display', 'margin'].includes(prop)
+        ) {
+          keptDecls.push(`${prop}: ${val}`);
+        } else if (prop === 'font-family' && !removeFontFace) {
+          keptDecls.push(`${prop}: ${val}`);
+        }
       }
     }
 
@@ -526,21 +663,83 @@ function findZipPathCaseInsensitive(zip, targetPath) {
 }
 
 /**
- * Otimiza um EPUB gerando um NOVO arquivo `<nome>.xteink.epub` sem alterar o original.
+ * Garante compatibilidade de sumário NCX + NAV para Send-to-Kindle:
+ * - Preserva tanto `<item properties="nav">` (EPUB 3) quanto `application/x-dtbncx+xml` (EPUB 2).
+ * - Se um EPUB 3 não possuir `toc.ncx`, sintetiza um `toc.ncx` mínimo válido a partir do spine.
+ */
+function ensureKindleTocCompatibility({ opfXml, manifestItems, opfDir, replacedFiles, fallbackTitle }) {
+  const hasNcx = manifestItems.some(
+    (it) =>
+      String(it.attrs['media-type'] || '').toLowerCase() === 'application/x-dtbncx+xml' ||
+      /\.ncx$/i.test(it.attrs.href || '')
+  );
+  const hasNav = manifestItems.some((it) => /\bnav\b/i.test(it.attrs.properties || ''));
+
+  if (hasNcx) {
+    return { opfXml, tocPreserved: true, generatedNcx: false, hasNav, hasNcx: true };
+  }
+
+  const spineIdMatches = [...opfXml.matchAll(/<itemref\b[^>]*\bidref\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(
+    (match) => match[1]
+  );
+  const byId = new Map(manifestItems.map((it) => [it.attrs.id, it]));
+  const navPoints = spineIdMatches
+    .map((idref, idx) => {
+      const item = byId.get(idref);
+      if (!item?.attrs?.href) return null;
+      return `    <navPoint id="navPoint-${idx + 1}" playOrder="${idx + 1}">\n      <navLabel><text>Capítulo ${idx + 1}</text></navLabel>\n      <content src="${escapeXmlText(item.nextHref || item.attrs.href)}" />\n    </navPoint>`;
+    })
+    .filter(Boolean);
+
+  if (navPoints.length === 0) {
+    return { opfXml, tocPreserved: hasNav, generatedNcx: false, hasNav, hasNcx: false };
+  }
+
+  const ncxZipPath = opfDir ? `${opfDir}/toc.ncx` : 'toc.ncx';
+  const ncxXml = `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n  <head>\n    <meta name="dtb:uid" content="omniprism-kindle-ncx" />\n    <meta name="dtb:depth" content="1" />\n  </head>\n  <docTitle><text>${escapeXmlText(fallbackTitle || 'Livro')}</text></docTitle>\n  <navMap>\n${navPoints.join('\n')}\n  </navMap>\n</ncx>\n`;
+
+  replacedFiles.set(ncxZipPath, ncxXml);
+  let nextOpf = opfXml.replace(
+    /(<\/manifest>)/i,
+    '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />\n  $1'
+  );
+  if (!/<spine\b[^>]*\btoc\s*=/i.test(nextOpf)) {
+    nextOpf = nextOpf.replace(/<spine\b/i, '<spine toc="ncx"');
+  }
+
+  return { opfXml: nextOpf, tocPreserved: true, generatedNcx: true, hasNav, hasNcx: true };
+}
+
+/**
+ * Otimiza um EPUB gerando um NOVO arquivo conforme o perfil escolhido (`xteink`, `kindle` ou `kobo`)
+ * sem alterar o arquivo original.
  */
 export async function optimizeEpubForXteink(
   epubInput,
   {
     fileName = 'livro.epub',
-    options = DEFAULT_XTEINK_OPTIONS,
+    profileId = 'xteink',
+    options = null,
+    maxMbThreshold = null,
+    fat32Safe = false,
     signal = null,
     onProgress = null,
     imageProcessor = processRasterImageInBrowserCanvas,
   } = {}
 ) {
   throwIfAborted(signal);
+  const profile = resolveEinkOptimizerProfile(profileId);
+  const profileDefaults = {
+    cleanCss: profile.cleanCss,
+    removeEmbeddedFonts: profile.removeEmbeddedFonts,
+    resizeImages: profile.resizeImages,
+    grayscaleImages: profile.grayscale,
+    normalizeInternalPaths: profile.normalizeInternalPaths,
+    preserveKindleToc: profile.preserveKindleToc,
+  };
   const opts = {
     ...DEFAULT_XTEINK_OPTIONS,
+    ...profileDefaults,
     ...(options || {}),
   };
 
@@ -625,6 +824,7 @@ export async function optimizeEpubForXteink(
   let removedFontFaceBlocksCount = 0;
   let processedImagesCount = 0;
   let keptSvgCount = 0;
+  let normalizedPathsCount = 0;
 
   // 4. Remover fontes embutidas (arquivos, manifest, @font-face)
   if (opts.removeEmbeddedFonts) {
@@ -652,7 +852,31 @@ export async function optimizeEpubForXteink(
     }
   }
 
-  // 5. Redimensionar e/ou converter imagens raster para escala de cinza JPEG (mantendo SVG intacto)
+  // 4B. Normaliza nomes de arquivos internos problemáticos (perfil Xteink)
+  if (opts.normalizeInternalPaths) {
+    const usedNormalized = new Set(Object.keys(sourceZip.files).map((k) => k.toLowerCase()));
+    for (const item of manifestItems) {
+      if (removedManifestIds.has(item.attrs.id) || !item.fullPath) continue;
+      if (item.fullPath === opfZipPath) continue;
+      const normalized = normalizeInternalEpubPath(item.fullPath);
+      if (normalized && normalized !== item.fullPath && !usedNormalized.has(normalized.toLowerCase())) {
+        usedNormalized.add(normalized.toLowerCase());
+        const fileObj = sourceZip.file(item.fullPath);
+        if (fileObj) {
+          const rawBuf = await fileObj.async('uint8array');
+          removedZipPaths.add(item.fullPath);
+          renameMap.set(item.fullPath, normalized);
+          renameMap.set(item.fullPath.toLowerCase(), normalized);
+          replacedFiles.set(normalized, rawBuf);
+          item.fullPath = normalized;
+          item.nextHref = getRelativePath(opfDir, normalized);
+          normalizedPathsCount += 1;
+        }
+      }
+    }
+  }
+
+  // 5. Redimensionar e/ou converter imagens raster conforme perfil (mantendo SVG intacto)
   const shouldTransformImages = Boolean(opts.resizeImages || opts.grayscaleImages);
   const imageItems = manifestItems.filter((item) => {
     const href = item.attrs.href || '';
@@ -674,16 +898,18 @@ export async function optimizeEpubForXteink(
         pct,
       });
 
-      if (!item.fullPath || !sourceZip.file(item.fullPath)) continue;
-      const rawImgBytes = await sourceZip.file(item.fullPath).async('uint8array');
+      const rawImgBytes = replacedFiles.has(item.fullPath)
+        ? replacedFiles.get(item.fullPath)
+        : item.fullPath && sourceZip.file(item.fullPath)
+          ? await sourceZip.file(item.fullPath).async('uint8array')
+          : null;
+      if (!rawImgBytes) continue;
       const isCover = /\bcover-image\b/i.test(item.attrs.properties || '');
       const result = await imageProcessor(rawImgBytes, item.attrs['media-type'] || 'image/jpeg', {
-        maxWidth: XTEINK_DEVICE_PROFILE.width,
+        maxWidth: profile.width,
         resize: Boolean(opts.resizeImages),
         grayscale: Boolean(opts.grayscaleImages),
-        quality: isCover
-          ? XTEINK_DEVICE_PROFILE.coverJpegQuality
-          : XTEINK_DEVICE_PROFILE.jpegQuality,
+        quality: isCover ? profile.coverJpegQuality : profile.jpegQuality,
       });
 
       if (result?.processed && result.bytes) {
@@ -691,10 +917,16 @@ export async function optimizeEpubForXteink(
         const newPath = oldPath.replace(/\.(?:png|webp|gif|bmp|jpeg|jpg)$/i, '.jpg');
         if (newPath !== oldPath) {
           removedZipPaths.add(oldPath);
+          replacedFiles.delete(oldPath);
           renameMap.set(oldPath, newPath);
           renameMap.set(oldPath.toLowerCase(), newPath);
+          // Preserva cadeias de renomeação (ex.: normalizado -> .jpg)
+          for (const [k, v] of Array.from(renameMap.entries())) {
+            if (v === oldPath) renameMap.set(k, newPath);
+          }
         }
         replacedFiles.set(newPath, result.bytes);
+        item.fullPath = newPath;
         item.nextHref = getRelativePath(opfDir, newPath);
         item.nextMediaType = 'image/jpeg';
         processedImagesCount += 1;
@@ -706,38 +938,69 @@ export async function optimizeEpubForXteink(
   onProgress?.({ stage: 'Limpando CSS e atualizando referências...', pct: 74 });
 
   // 6. Limpar CSS e atualizar referências de imagens no CSS
-  for (const entryName of Object.keys(sourceZip.files)) {
-    if (sourceZip.files[entryName].dir || removedZipPaths.has(entryName)) continue;
-    if (/\.css$/i.test(entryName)) {
-      let cssText = await sourceZip.file(entryName).async('string');
-      cssText = rewriteResourceReferences(cssText, entryName, renameMap);
-
-      if (opts.cleanCss) {
-        const cleaned = cleanEpubCssForEink(cssText, {
-          removeFontFace: Boolean(opts.removeEmbeddedFonts),
-        });
-        cssText = cleaned.css;
-        removedFontFaceBlocksCount += cleaned.removedFontFaces;
-        cleanedCssFilesCount += 1;
-      } else if (opts.removeEmbeddedFonts) {
-        const ff = stripFontFaceRules(cssText);
-        cssText = ff.css;
-        removedFontFaceBlocksCount += ff.removedFontFaces;
-      }
-
-      replacedFiles.set(entryName, cssText);
+  const cssEntriesToProcess = new Set(
+    [...Object.keys(sourceZip.files), ...replacedFiles.keys()].filter(
+      (entryName) =>
+        /\.css$/i.test(entryName) &&
+        !removedZipPaths.has(entryName) &&
+        !sourceZip.files[entryName]?.dir
+    )
+  );
+  for (const entryName of cssEntriesToProcess) {
+    let cssText;
+    if (replacedFiles.has(entryName)) {
+      const raw = replacedFiles.get(entryName);
+      cssText =
+        typeof raw === 'string'
+          ? raw
+          : new TextDecoder('utf-8').decode(raw);
+    } else {
+      cssText = await sourceZip.file(entryName).async('string');
     }
+    cssText = rewriteResourceReferences(cssText, entryName, renameMap);
+
+    if (opts.cleanCss) {
+      const cleaned = cleanEpubCssForEink(cssText, {
+        removeFontFace: Boolean(opts.removeEmbeddedFonts),
+        mode: profile.cleanCssMode,
+      });
+      cssText = cleaned.css;
+      removedFontFaceBlocksCount += cleaned.removedFontFaces;
+      cleanedCssFilesCount += 1;
+    } else if (opts.removeEmbeddedFonts) {
+      const ff = stripFontFaceRules(cssText);
+      cssText = ff.css;
+      removedFontFaceBlocksCount += ff.removedFontFaces;
+    }
+
+    replacedFiles.set(entryName, cssText);
   }
 
-  // 7. Atualizar referências e sanitizar XHTML/HTML (zero scripts e zero rede)
-  for (const entryName of Object.keys(sourceZip.files)) {
-    if (sourceZip.files[entryName].dir || removedZipPaths.has(entryName)) continue;
-    if (/\.(?:xhtml|html|htm)$/i.test(entryName)) {
-      let htmlText = await sourceZip.file(entryName).async('string');
-      htmlText = rewriteResourceReferences(htmlText, entryName, renameMap);
-      htmlText = sanitizeFullXhtmlDocument(htmlText);
-      replacedFiles.set(entryName, htmlText);
+  // 7. Atualizar referências e sanitizar XHTML/HTML e NCX (zero scripts e zero rede)
+  const markupEntriesToProcess = new Set(
+    [...Object.keys(sourceZip.files), ...replacedFiles.keys()].filter(
+      (entryName) =>
+        /\.(?:xhtml|html|htm|ncx)$/i.test(entryName) &&
+        !removedZipPaths.has(entryName) &&
+        !sourceZip.files[entryName]?.dir
+    )
+  );
+  for (const entryName of markupEntriesToProcess) {
+    let text;
+    if (replacedFiles.has(entryName)) {
+      const raw = replacedFiles.get(entryName);
+      text =
+        typeof raw === 'string'
+          ? raw
+          : new TextDecoder('utf-8').decode(raw);
+    } else {
+      text = await sourceZip.file(entryName).async('string');
     }
+    text = rewriteResourceReferences(text, entryName, renameMap);
+    if (!/\.ncx$/i.test(entryName)) {
+      text = sanitizeFullXhtmlDocument(text);
+    }
+    replacedFiles.set(entryName, text);
   }
 
   // 8. Atualizar manifest + normalizar título/autor + garantir capa válida no OPF
@@ -761,6 +1024,20 @@ export async function optimizeEpubForXteink(
     fallbackTitle: cleanFileTitle(fileName),
     fallbackAuthor: 'Autor desconhecido',
   });
+
+  let tocPreserved = true;
+  if (opts.preserveKindleToc) {
+    const tocOutcome = ensureKindleTocCompatibility({
+      opfXml,
+      manifestItems,
+      opfDir,
+      replacedFiles,
+      fallbackTitle: cleanFileTitle(fileName),
+    });
+    opfXml = tocOutcome.opfXml;
+    tocPreserved = tocOutcome.tocPreserved;
+  }
+
   replacedFiles.set(opfZipPath, opfXml);
 
   throwIfAborted(signal);
@@ -788,7 +1065,7 @@ export async function optimizeEpubForXteink(
     }
   }
 
-  // Escreve arquivos renomeados (ex.: `.png` -> `.jpg`)
+  // Escreve arquivos renomeados/sintetizados (ex.: `.png` -> `.jpg`, `toc.ncx`)
   for (const [pathKey, content] of replacedFiles.entries()) {
     if (!writtenPaths.has(pathKey)) {
       outZip.file(pathKey, content, { compression: 'DEFLATE' });
@@ -808,6 +1085,18 @@ export async function optimizeEpubForXteink(
   const savedPct =
     originalSize > 0 ? Math.round(((originalSize - optimizedSize) / originalSize) * 100) : 0;
 
+  const resolvedMaxMb =
+    maxMbThreshold !== null && maxMbThreshold !== undefined && Number(maxMbThreshold) > 0
+      ? Number(maxMbThreshold)
+      : profile.defaultMaxMb;
+  const exceedsSizeLimit =
+    Number.isFinite(resolvedMaxMb) &&
+    resolvedMaxMb > 0 &&
+    optimizedSize > resolvedMaxMb * 1024 * 1024;
+  const sizeWarningMessage = exceedsSizeLimit
+    ? `O arquivo otimizado (${(optimizedSize / (1024 * 1024)).toFixed(2)} MB) ultrapassa o teto de ${resolvedMaxMb} MB configurado para ${profile.label}.`
+    : '';
+
   onProgress?.({ stage: 'Concluído', pct: 100 });
 
   const blob =
@@ -820,9 +1109,14 @@ export async function optimizeEpubForXteink(
     drmProtected: false,
     bytes: optimizedBytes,
     blob,
-    fileName: buildXteinkOutputFileName(fileName),
+    fileName: buildXteinkOutputFileName(fileName, {
+      profileId: profile.id,
+      fat32Safe: Boolean(fat32Safe),
+    }),
     validation,
     report: {
+      profileId: profile.id,
+      profileLabel: profile.label,
       originalBytes: originalSize,
       optimizedBytes: optimizedSize,
       savedBytes,
@@ -832,8 +1126,140 @@ export async function optimizeEpubForXteink(
       cleanedCssFilesCount,
       processedImagesCount,
       keptSvgCount,
-      profileWidth: XTEINK_DEVICE_PROFILE.width,
-      profileHeight: XTEINK_DEVICE_PROFILE.height,
+      normalizedPathsCount,
+      tocPreserved,
+      maxWidth: profile.width,
+      profileWidth: profile.width,
+      profileHeight: profile.height,
+      maxMbThreshold: resolvedMaxMb,
+      exceedsSizeLimit,
+      sizeWarningMessage,
     },
+  };
+}
+
+/**
+ * Otimiza múltiplos EPUBs (ex.: uma coleção inteira) e empacota em um único `.zip`
+ * com nomes seguros para cartão SD (FAT32).
+ */
+export async function optimizeCollectionEpubsToZip(
+  entries = [],
+  {
+    collectionName = 'colecao',
+    profileId = 'xteink',
+    options = null,
+    maxMbThreshold = null,
+    fat32Safe = true,
+    signal = null,
+    onProgress = null,
+    imageProcessor = processRasterImageInBrowserCanvas,
+  } = {}
+) {
+  throwIfAborted(signal);
+  const list = (Array.isArray(entries) ? entries : []).filter((e) => e && (e.bytes || e.blob));
+  if (list.length === 0) {
+    return {
+      ok: false,
+      error: 'Nenhum arquivo EPUB disponível nesta coleção para exportar.',
+    };
+  }
+
+  const JSZip = await loadJsZip();
+  const bundleZip = new JSZip();
+  const usedNames = new Set();
+  const failedItems = [];
+  const exportedFiles = [];
+  let totalOriginalBytes = 0;
+  let totalOptimizedBytes = 0;
+
+  for (let i = 0; i < list.length; i += 1) {
+    throwIfAborted(signal);
+    const entry = list[i];
+    const pct = Math.min(92, Math.round(((i + 0.2) / list.length) * 90));
+    onProgress?.({
+      stage: `Otimizando ${i + 1}/${list.length}: ${entry.title || entry.fileName || 'EPUB'}`,
+      pct,
+    });
+
+    const outcome = await optimizeEpubForXteink(entry.bytes || entry.blob, {
+      fileName: entry.fileName || `${entry.title || `livro-${i + 1}`}.epub`,
+      profileId,
+      options,
+      maxMbThreshold,
+      fat32Safe,
+      signal,
+      imageProcessor,
+    });
+
+    if (!outcome.ok || !outcome.bytes) {
+      failedItems.push({
+        title: entry.title || entry.fileName || `Item ${i + 1}`,
+        error: outcome.error || 'Falha ao otimizar EPUB.',
+      });
+      continue;
+    }
+
+    let finalName = outcome.fileName;
+    let suffix = 2;
+    while (usedNames.has(finalName.toLowerCase())) {
+      finalName = outcome.fileName.replace(/(\.[^.]+)$/, `-${suffix}$1`);
+      suffix += 1;
+    }
+    usedNames.add(finalName.toLowerCase());
+
+    bundleZip.file(finalName, outcome.bytes, { compression: 'STORE' });
+    exportedFiles.push({
+      fileName: finalName,
+      originalBytes: outcome.report.originalBytes,
+      optimizedBytes: outcome.report.optimizedBytes,
+      exceedsSizeLimit: outcome.report.exceedsSizeLimit,
+    });
+    totalOriginalBytes += outcome.report.originalBytes;
+    totalOptimizedBytes += outcome.report.optimizedBytes;
+  }
+
+  if (exportedFiles.length === 0) {
+    return {
+      ok: false,
+      error: failedItems[0]?.error || 'Nenhum EPUB pôde ser otimizado para o pacote.',
+      failedItems,
+    };
+  }
+
+  onProgress?.({ stage: 'Gerando pacote .zip para cartão SD...', pct: 95 });
+  const zipBytes = await bundleZip.generateAsync({
+    type: 'uint8array',
+    mimeType: 'application/zip',
+    compression: 'DEFLATE',
+  });
+  const profile = resolveEinkOptimizerProfile(profileId);
+  const safeCol = sanitizeFat32Filename(collectionName || 'colecao', {
+    asciiOnly: Boolean(fat32Safe),
+    maxLength: 60,
+  });
+  const zipFileName = `${safeCol}-${profile.id}.zip`;
+  const blob =
+    typeof Blob !== 'undefined'
+      ? new Blob([zipBytes], { type: 'application/zip' })
+      : null;
+
+  onProgress?.({ stage: 'Concluído', pct: 100 });
+
+  return {
+    ok: true,
+    bytes: zipBytes,
+    blob,
+    fileName: zipFileName,
+    profileId: profile.id,
+    profileLabel: profile.label,
+    succeededCount: exportedFiles.length,
+    failedItems,
+    exportedFiles,
+    totalOriginalBytes,
+    totalOptimizedBytes,
+    savedPct:
+      totalOriginalBytes > 0
+        ? Math.max(0, Math.round(((totalOriginalBytes - totalOptimizedBytes) / totalOriginalBytes) * 100))
+        : 0,
   };
 }

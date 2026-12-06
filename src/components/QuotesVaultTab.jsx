@@ -1,4 +1,4 @@
-import { Check, Edit3, ImageDown, Plus, Quote, Trash2, X } from 'lucide-react';
+import { Check, Edit3, ImageDown, Plus, Quote, Send, Share2, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useToast } from '../context/ToastContext';
 import {
@@ -18,7 +18,12 @@ function formatQuoteDate(iso) {
   }
 }
 
-export function QuotesVaultTab({ item, onUpdate }) {
+export function QuotesVaultTab({
+  item,
+  onUpdate,
+  onOpenJournal = null,
+  onOpenShareReview = null,
+}) {
   const { showToast } = useToast();
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingSceneOpen, setEditingSceneOpen] = useState(false);
@@ -138,7 +143,7 @@ export function QuotesVaultTab({ item, onUpdate }) {
                 <button
                   type="button"
                   onClick={() => setEditingSceneOpen(false)}
-                  className="min-h-[38px] rounded-xl border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
+                  className="min-h-[44px] rounded-xl border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
                 >
                   Cancelar
                 </button>
@@ -149,7 +154,7 @@ export function QuotesVaultTab({ item, onUpdate }) {
                     setEditingSceneOpen(false);
                     showToast({ message: 'Cena favorita atualizada', type: 'success' });
                   }}
-                  className="min-h-[38px] rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-ink"
+                  className="min-h-[44px] rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-ink"
                 >
                   Salvar Cena
                 </button>
@@ -368,12 +373,49 @@ export function QuotesVaultTab({ item, onUpdate }) {
         </div>
 
         {item.notes || item.fichamento ? (
-          <div className="space-y-2 text-xs leading-relaxed text-ink max-w-[68ch]">
-            {item.notes && <p className="whitespace-pre-line">{item.notes}</p>}
-            {item.fichamento && item.fichamento !== item.notes && (
-              <p className="whitespace-pre-line text-muted border-t border-line pt-2">
-                {item.fichamento}
-              </p>
+          <div className="space-y-3">
+            <div className="space-y-2 text-xs leading-relaxed text-ink max-w-[68ch]">
+              {item.notes && <p className="whitespace-pre-line">{item.notes}</p>}
+              {item.fichamento && item.fichamento !== item.notes && (
+                <p className="whitespace-pre-line text-muted border-t border-line pt-2">
+                  {item.fichamento}
+                </p>
+              )}
+            </div>
+            {(onOpenJournal || onOpenShareReview) && (
+              <div
+                data-testid="review-publish-share-actions"
+                className="grid grid-cols-1 gap-2 border-t border-line pt-3 sm:grid-cols-2"
+              >
+                {onOpenJournal && (
+                  <button
+                    type="button"
+                    data-testid="review-publish-profile-btn"
+                    onClick={() => {
+                      const reviewText = String(item.notes || item.fichamento || '').trim();
+                      onOpenJournal(item.id, { initialCaption: reviewText });
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-app px-3 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                  >
+                    <Send className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+                    <span>Publicar no Perfil</span>
+                  </button>
+                )}
+                {onOpenShareReview && (
+                  <button
+                    type="button"
+                    data-testid="review-share-card-btn"
+                    onClick={() => {
+                      const reviewText = String(item.notes || item.fichamento || '').trim();
+                      onOpenShareReview(reviewText);
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                  >
+                    <Share2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    <span>Cartão de Review</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         ) : (
@@ -395,7 +437,7 @@ export function QuotesVaultTab({ item, onUpdate }) {
               <button
                 type="button"
                 onClick={() => setEditingNotesOpen(false)}
-                className="min-h-[38px] rounded-xl border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
+                className="min-h-[44px] rounded-xl border border-line bg-app px-3 text-xs font-medium text-muted hover:text-ink"
               >
                 Cancelar
               </button>
@@ -406,7 +448,7 @@ export function QuotesVaultTab({ item, onUpdate }) {
                   setEditingNotesOpen(false);
                   showToast({ message: 'Crítica salva na ficha da obra', type: 'success' });
                 }}
-                className="min-h-[38px] rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-ink"
+                className="min-h-[44px] rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-ink"
               >
                 Salvar Crítica
               </button>

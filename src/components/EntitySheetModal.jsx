@@ -24,7 +24,12 @@ import { findCatalogDuplicate } from '../utils/catalogDraftHelpers';
 import { CoverArt } from './CoverArt';
 import { ResponsiveSheet } from './ResponsiveSheet';
 import { StarRatingDisplay } from './StarRatingPicker';
+import { NativeGroupedList } from './native/NativeGroupedList';
 import { NativeStepper } from './native/NativeStepper';
+import {
+  computeEntityPersonalMetrics,
+  discoverEntityCatalogWorks,
+} from '../services/entityDiscoveryService';
 
 const ENTITY_DEFAULT_WORK_TYPE = {
   reading: 'book',
@@ -203,6 +208,14 @@ export function EntitySheetModal({
       return undefined;
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setExternalResults([]);
+      setLoadingExternal(false);
+      setExternalError(false);
+      setExternalSourceMeta({ label: 'Modo offline', isComplete: false });
+      return undefined;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -254,6 +267,31 @@ export function EntitySheetModal({
             });
           }
         } else if (entityDomain === 'cinema') {
+          if (entityRole === 'director' || entityRole === 'studio') {
+            const discovered = await discoverEntityCatalogWorks({
+              name: entityName,
+              role: entityRole,
+              domain: entityDomain,
+              tmdbKey,
+              signal: controller.signal,
+            });
+            if (!controller.signal.aborted && discovered.ok && discovered.results.length > 0) {
+              setExternalResults(discovered.results.slice(0, 24));
+              setExternalSourceMeta({
+                label: discovered.sourceLabel || 'TMDB / AniList',
+                isComplete: Boolean(discovered.isComplete),
+              });
+              return;
+            }
+            if (!controller.signal.aborted && discovered.disabled) {
+              setExternalResults([]);
+              setExternalSourceMeta({
+                label: discovered.sourceLabel ? `${discovered.sourceLabel} (desativada)` : null,
+                isComplete: false,
+              });
+              return;
+            }
+          }
           const res = await searchCinemaMedia(entityName, {
             filter: 'all',
             tmdbApiKey: tmdbKey,
@@ -313,66 +351,105 @@ export function EntitySheetModal({
     [externalResults, allItems]
   );
 
+  const personalMetrics = useMemo(
+    () =>
+      computeEntityPersonalMetrics(localData.works, {
+        totalKnown:
+          completeness.mainline.total ??
+          (externalSourceMeta.isComplete
+            ? localData.works.length + uncatalogedExternal.length
+            : null),
+      }),
+    [localData.works, completeness.mainline.total, externalSourceMeta.isComplete, uncatalogedExternal.length]
+  );
+
   return (
     <ResponsiveSheet
       isOpen={isOpen}
       onClose={onClose}
       title={entityName}
       subtitle={`${roleLabel} · ${localData.stats.total} no catálogo · ${localData.stats.completed} concluída(s)${
-        localData.stats.averageStars !== null
-          ? ` · média ${formatStarsNumber(localData.stats.averageStars)}`
+        personalMetrics.averageStarsPtBr
+          ? ` · média ${personalMetrics.averageStarsPtBr}`
           : ''
       }`}
       icon={User}
       ariaLabel={`Página da entidade ${entityName}`}
     >
       <div className="space-y-5 p-1" data-testid="entity-sheet-modal">
-        {/* Obras já catalogadas no acervo local */}
-        <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-            No seu catálogo ({localData.works.length})
-          </h3>
+        {/* Métricas pessoais da Entidade (Diretor / Estúdio / Autor) em tabular-nums */}
+        <section
+          data-testid="entity-personal-metrics"
+          aria-label={`Métricas pessoais para ${entityName}`}
+          className="grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4"
+        >
+          <div className="rounded-[10px] border border-line bg-card p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-subtle">No catálogo</p>
+            <p className="mt-0.5 text-base font-semibold text-ink">
+              {personalMetrics.totalCataloged}
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-line bg-card p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-subtle">Concluídos</p>
+            <p className="mt-0.5 text-base font-semibold text-ink">
+              {personalMetrics.completedCount}
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-line bg-card p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-subtle">Completude</p>
+            <p className="mt-0.5 text-base font-semibold text-accent">
+              {personalMetrics.completenessPct}%
+            </p>
+          </div>
+          <div className="rounded-[10px] border border-line bg-card p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-subtle">Nota média</p>
+            <p className="mt-0.5 text-base font-semibold text-ink">
+              {personalMetrics.averageStarsPtBr || '—'}
+            </p>
+          </div>
+        </section>
+
+        {/* Obras já catalogadas no acervo local (NativeGroupedList) */}
+        <NativeGroupedList header={`No seu catálogo (${localData.works.length})`}>
           {localData.works.length === 0 ? (
-            <p className="text-xs text-muted">
+            <p className="px-3.5 py-3 text-xs text-muted">
               Nenhuma obra associada a {entityName} no seu catálogo ainda.
             </p>
           ) : (
-            <div className="divide-y divide-line border-y border-line">
-              {localData.works.map((work) => {
-                const wDomain = inferDomainFromWork(work);
-                const st = getStatusConfigForDomain(work.status, wDomain);
-                return (
-                  <button
-                    key={work.id}
-                    type="button"
-                    onClick={() => {
-                      onClose?.();
-                      onSelectWork?.(work);
-                    }}
-                    className="flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left hover:opacity-90"
-                  >
-                    <CoverArt
-                      item={work}
-                      compact
-                      className={`w-10 shrink-0 rounded-[6px] ${
-                        wDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-editorial truncate text-sm font-semibold text-ink">
-                        {work.title}
-                      </p>
-                      <p className="text-xs tabular-nums text-muted">
-                        {[work.releaseYear || null, st?.label || null].filter(Boolean).join(' · ')}
-                      </p>
-                    </div>
-                    <StarRatingDisplay work={work} size="sm" showNumeric />
-                  </button>
-                );
-              })}
-            </div>
+            localData.works.map((work) => {
+              const wDomain = inferDomainFromWork(work);
+              const st = getStatusConfigForDomain(work.status, wDomain);
+              return (
+                <button
+                  key={work.id}
+                  type="button"
+                  onClick={() => {
+                    onClose?.();
+                    onSelectWork?.(work);
+                  }}
+                  className="flex min-h-[60px] w-full items-center gap-3 px-3.5 py-2.5 text-left hover:opacity-90"
+                >
+                  <CoverArt
+                    item={work}
+                    compact
+                    className={`w-10 shrink-0 rounded-[6px] ${
+                      wDomain === 'music' ? 'aspect-square' : 'aspect-[2/3]'
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-editorial truncate text-sm font-semibold text-ink">
+                      {work.title}
+                    </p>
+                    <p className="text-xs tabular-nums text-muted">
+                      {[work.releaseYear || null, st?.label || null].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <StarRatingDisplay work={work} size="sm" showNumeric />
+                </button>
+              );
+            })
           )}
-        </section>
+        </NativeGroupedList>
 
         {/* Painel de Completude unificado (Linha Principal + Universo Completo somente quando o total é conhecido) */}
         <section
@@ -705,13 +782,13 @@ export function EntitySheetModal({
               Ficha alimentada pelo seu catálogo local — nenhum título adicional encontrado nas fontes externas para {entityName}.
             </p>
           ) : (
-            <div className="divide-y divide-line border-y border-line">
+            <NativeGroupedList header={`Obras faltantes (${uncatalogedExternal.length})`}>
               {uncatalogedExternal.map((cand) => {
                 const cDomain = normalizeDomainId(cand.domain || entityDomain);
                 return (
                   <div
                     key={cand.id}
-                    className="flex items-center justify-between gap-3 py-2.5"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <CoverArt
@@ -726,7 +803,7 @@ export function EntitySheetModal({
                           {cand.title}
                         </p>
                         <p className="truncate text-xs tabular-nums text-muted">
-                          {[cand.creator || cand.director, cand.releaseYear, cand.sourceBadge]
+                          {[cand.creator || cand.director || cand.studio, cand.releaseYear, cand.sourceBadge]
                             .filter(Boolean)
                             .join(' · ')}
                         </p>
@@ -735,17 +812,31 @@ export function EntitySheetModal({
                     {onQuickCatalogCandidate && (
                       <button
                         type="button"
-                        onClick={() => onQuickCatalogCandidate(cand)}
-                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[6px] border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-muted"
+                        data-testid={`entity-quick-catalog-${cand.id}`}
+                        onClick={() =>
+                          onQuickCatalogCandidate({
+                            ...cand,
+                            domain: cDomain,
+                            director:
+                              entityRole === 'director' ? cand.director || entityName : cand.director,
+                            studio:
+                              entityRole === 'studio' ? cand.studio || entityName : cand.studio,
+                            creator: cand.creator || entityName,
+                            status: 'queued',
+                            isWishlist: true,
+                            inBacklog: true,
+                          })
+                        }
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[8px] border border-accent bg-accent/15 px-3 text-xs font-semibold text-accent hover:bg-accent hover:text-on-accent"
                       >
-                        <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Adicionar</span>
+                        <Plus className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        <span>+ Catalogar</span>
                       </button>
                     )}
                   </div>
                 );
               })}
-            </div>
+            </NativeGroupedList>
           )}
         </section>
       </div>

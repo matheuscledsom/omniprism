@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Highlighter,
@@ -14,13 +15,18 @@ import {
   Lock,
   RefreshCw,
   Search,
+  Share2,
   SlidersHorizontal,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../context/ToastContext.jsx';
+import {
+  exportBookClippingsFormat,
+  exportBookHighlightsToMarkdown,
+} from '../lib/einkSyncSeeds.js';
 import { hapticSuccess, hapticTap } from '../lib/haptics.js';
 import {
   EPUB_ENGINE_FOLIATE,
@@ -117,6 +123,12 @@ import {
 } from '../services/epubEngine.js';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
+
+const VocabularyFlashcardsSheet = lazy(() =>
+  import('./VocabularyFlashcardsSheet.jsx').then((m) => ({
+    default: m.VocabularyFlashcardsSheet,
+  }))
+);
 import { NativeSkeleton } from './native/NativeSkeleton.jsx';
 
 const THEME_OPTIONS = Object.freeze([
@@ -428,6 +440,7 @@ function EinkReaderModalInner({
   onSyncLinkedWork = null,
   onBookUpdated = null,
   onOpenLibrarySettings = null,
+  onShareExcerpt = null,
 }) {
   const { showToast } = useToast();
 
@@ -534,6 +547,7 @@ function EinkReaderModalInner({
   const [hudOpen, setHudOpen] = useState(false);
   const [activeSheet, setActiveSheet] = useState(null); // null | 'appearance' | 'toc' | 'search' | 'notes'
   const [notesTab, setNotesTab] = useState('highlights'); // 'highlights' | 'bookmarks' | 'vocabulary'
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
 
   // Busca interna com debounce
   const [searchQuery, setSearchQuery] = useState('');
@@ -1511,12 +1525,21 @@ function EinkReaderModalInner({
     }
 
     const loadImgUrl = async (idx) => {
-      if (idx < 0 || idx >= paths.length) return '';
+      if (cancelled || idx < 0 || idx >= paths.length) return '';
       if (cbzUrlsRef.current.has(idx)) return cbzUrlsRef.current.get(idx);
       const entry = zip.file(paths[idx]);
       if (!entry) return '';
       const blob = await entry.async('blob');
+      if (cancelled) return '';
       const url = URL.createObjectURL(blob);
+      if (cancelled) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Silencioso
+        }
+        return '';
+      }
       cbzUrlsRef.current.set(idx, url);
       return url;
     };
@@ -1872,8 +1895,9 @@ function EinkReaderModalInner({
     }
   }, []);
 
-  // Navegação de página (EPUB colunas CSS, PDF, CBZ)
+  // Navegação de página (EPUB colunas CSS, PDF, CBZ) — auto-oculta HUD para leitura sem obstrução
   const goForwardPage = useCallback(() => {
+    setHudOpen(false);
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
       if (prefsRef.current.readingMode === 'scroll') {
@@ -1907,6 +1931,7 @@ function EinkReaderModalInner({
   }, [book?.format, loadEpubChapter, fixedTotalPages, updateCharOffsetForPage]);
 
   const goBackwardPage = useCallback(() => {
+    setHudOpen(false);
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
       if (prefsRef.current.readingMode === 'scroll') {
@@ -2548,9 +2573,15 @@ function EinkReaderModalInner({
       }
     }
 
+    let lastHudScrollY = Number(win.scrollY) || 0;
     const onScroll = () => {
       sessionTrackerRef.current?.recordInteraction({ position: latestPositionRef.current });
       if (prefsRef.current.readingMode !== 'scroll') return;
+      const curScrollY = Number(win.scrollY) || 0;
+      if (Math.abs(curScrollY - lastHudScrollY) > 12) {
+        lastHudScrollY = curScrollY;
+        setHudOpen(false);
+      }
       const sectionNodes = Array.from(doc.querySelectorAll('section.omniprism-chapter'));
       if (sectionNodes.length > 0) {
         const sectionsMeta = sectionNodes.map((sec) => ({
@@ -2928,7 +2959,20 @@ function EinkReaderModalInner({
 
   const handleExportBookHighlights = async (mode = 'copy') => {
     if (!book) return;
-    const text = formatHighlightsForExport(book);
+    if (mode === 'clippings') {
+      const clippingsText = exportBookClippingsFormat(book);
+      if (!clippingsText) return;
+      triggerFileDownload(
+        clippingsText,
+        `${book.title || 'livro'}-clippings.txt`,
+        'text/plain;charset=utf-8'
+      );
+      hapticSuccess();
+      showToast({ message: 'Destaques exportados em Clippings (.txt).', type: 'success' });
+      return;
+    }
+
+    const text = exportBookHighlightsToMarkdown(book) || formatHighlightsForExport(book);
     if (mode === 'copy') {
       try {
         if (navigator?.clipboard?.writeText) {
@@ -2943,7 +2987,7 @@ function EinkReaderModalInner({
     }
     triggerFileDownload(text, `${book.title || 'livro'}-destaques.md`, 'text/markdown;charset=utf-8');
     hapticSuccess();
-    showToast({ message: 'Destaques exportados em .md.', type: 'success' });
+    showToast({ message: 'Destaques e vocabulário exportados em .md.', type: 'success' });
   };
 
   const commitScrubProgress = (pctVal, explicitOrigin = null) => {
@@ -3052,7 +3096,7 @@ function EinkReaderModalInner({
       {hudOpen && (
         <header
           data-testid="reader-top-hud"
-          className="fixed left-0 right-0 top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2"
+          className="fixed left-0 right-0 top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2 transition-opacity duration-150 motion-reduce:transition-none"
           style={{
             backgroundColor: themeTokens.surface,
             borderColor: themeTokens.border,
@@ -3714,6 +3758,83 @@ function EinkReaderModalInner({
                 Destacar
               </button>
             </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <button
+                type="button"
+                data-testid="reader-selection-vocab-btn"
+                onClick={async () => {
+                  if (dictState?.result?.ok) {
+                    await handleSaveVocabularyWord();
+                    return;
+                  }
+                  if (!book || !selectionState?.text) return;
+                  const cleanTerm = String(selectionState.text).trim().slice(0, 80);
+                  const outcome = addWordToVocabularyList(book.vocabulary, {
+                    word: cleanTerm,
+                    definition: '',
+                    context: selectionState.context || selectionState.text,
+                    lang: resolveDictionaryLanguage(book),
+                  });
+                  const res = await updateBookFileMetadata(book.id, {
+                    vocabulary: outcome.vocabulary,
+                  });
+                  if (res?.ok) {
+                    setBook((prev) =>
+                      prev ? { ...prev, vocabulary: outcome.vocabulary } : prev
+                    );
+                    hapticSuccess();
+                    showToast({
+                      message: outcome.added
+                        ? `“${cleanTerm}” salva no vocabulário.`
+                        : `“${cleanTerm}” já estava no vocabulário.`,
+                      type: 'success',
+                    });
+                    onBookUpdated?.();
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                <span>Vocabulário</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="reader-selection-share-btn"
+                onClick={async () => {
+                  if (!selectionState?.text) return;
+                  hapticTap();
+                  const excerpt = String(selectionState.text).trim();
+                  const attribution = [book?.title, book?.author].filter(Boolean).join(' · ');
+                  const formatted = attribution ? `“${excerpt}” — ${attribution}` : `“${excerpt}”`;
+                  setSelectionState(null);
+                  setDictState(null);
+                  if (typeof onShareExcerpt === 'function') {
+                    await flushProgressNow().catch(() => {});
+                    onShareExcerpt({
+                      text: excerpt,
+                      formatted,
+                      book,
+                      catalogWork,
+                    });
+                    return;
+                  }
+                  try {
+                    await navigator?.clipboard?.writeText?.(formatted);
+                    showToast({ message: 'Citação copiada para compartilhar.', type: 'success' });
+                  } catch {
+                    showToast({ message: 'Não foi possível copiar a citação.', type: 'info' });
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+              >
+                <Share2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                <span>Compartilhar</span>
+              </button>
+            </div>
           </div>
         </aside>
       )}
@@ -3722,7 +3843,7 @@ function EinkReaderModalInner({
       {hudOpen && !loading && !loadError && (
         <div
           data-testid="reader-bottom-hud"
-          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-2.5 space-y-2"
+          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-2.5 space-y-2 transition-opacity duration-150 motion-reduce:transition-none"
           style={{
             backgroundColor: themeTokens.surface,
             borderColor: themeTokens.border,
@@ -4335,22 +4456,33 @@ function EinkReaderModalInner({
               )}
 
               {(book?.highlights?.length || 0) > 0 && (
-                <div className="flex gap-2">
+                <div className="space-y-1.5">
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExportBookHighlights('copy')}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Copiar para ficha</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportBookHighlights('download')}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    >
+                      <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Exportar .md</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleExportBookHighlights('copy')}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
+                    data-testid="reader-export-clippings-btn"
+                    onClick={() => handleExportBookHighlights('clippings')}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-2 text-xs font-medium text-muted hover:text-ink"
                   >
-                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    <span>Copiar para ficha</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleExportBookHighlights('download')}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border border-line bg-app px-3 text-xs font-semibold text-ink"
-                  >
-                    <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    <span>Exportar .md</span>
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span>Exportar Clippings (.txt)</span>
                   </button>
                 </div>
               )}
@@ -4494,29 +4626,74 @@ function EinkReaderModalInner({
           )}
 
           {notesTab === 'vocabulary' && (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {!book?.vocabulary || book.vocabulary.length === 0 ? (
                 <p className="py-3 text-xs text-muted">
                   Selecione uma palavra durante a leitura para abrir o dicionário e salvar no seu
                   vocabulário.
                 </p>
               ) : (
-                <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
-                  {book.vocabulary.map((entry) => (
-                    <article key={entry.id || entry.word} className="space-y-1 p-3">
-                      <p className="text-xs font-semibold text-ink">{entry.word}</p>
-                      <p className="text-xs leading-relaxed text-muted">{entry.definition}</p>
-                      {entry.context && (
-                        <p className="text-[11px] italic text-subtle">“{entry.context}”</p>
-                      )}
-                    </article>
-                  ))}
-                </div>
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted tabular-nums">
+                      {book.vocabulary.filter((w) => w?.mastered).length}/{book.vocabulary.length}{' '}
+                      dominadas
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reader-vocab-review-btn"
+                      onClick={() => {
+                        hapticTap();
+                        setFlashcardsOpen(true);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:opacity-90"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Revisar palavras</span>
+                    </button>
+                  </div>
+                  <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-[12px] border border-line bg-card">
+                    {book.vocabulary.map((entry) => (
+                      <article key={entry.id || entry.word} className="space-y-1 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-ink">{entry.word}</p>
+                          {entry.mastered && (
+                            <span className="rounded-[6px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                              Dominada
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted">{entry.definition}</p>
+                        {entry.context && (
+                          <p className="text-[11px] italic text-subtle">“{entry.context}”</p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </>
               )}
             </div>
           )}
         </div>
       </NativeSheet>
+
+      <Suspense fallback={null}>
+        {flashcardsOpen && book && (
+          <VocabularyFlashcardsSheet
+            isOpen={flashcardsOpen}
+            onClose={() => setFlashcardsOpen(false)}
+            bookTitle={book.title}
+            vocabulary={book.vocabulary || []}
+            onUpdateVocabulary={async (nextVocab) => {
+              const res = await updateBookFileMetadata(book.id, { vocabulary: nextVocab });
+              if (res?.ok) {
+                setBook((prev) => (prev ? { ...prev, vocabulary: nextVocab } : prev));
+                onBookUpdated?.();
+              }
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

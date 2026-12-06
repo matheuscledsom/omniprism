@@ -315,6 +315,15 @@ export function StatsScreen({
             icon={BarChart2}
             title={copy.emptyTitle}
             description={copy.emptyDescription}
+            actionLabel={viewScope !== 'global' ? 'Ver visão global' : undefined}
+            onAction={
+              viewScope !== 'global'
+                ? () => {
+                    hapticTap();
+                    setViewScope('global');
+                  }
+                : undefined
+            }
           />
         </div>
       )}

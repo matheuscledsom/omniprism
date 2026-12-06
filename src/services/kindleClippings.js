@@ -116,6 +116,60 @@ function normalizeTextForComparison(text = '') {
     .trim();
 }
 
+function fnv1a32(str, seed = 0x811c9dc5) {
+  let h = seed >>> 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * Gera hash determinístico idempotente por (título normalizado + localização + trecho/nota),
+ * garantindo que reimportar `My Clippings.txt` atualizado meses depois importe APENAS novos itens.
+ */
+export function computeKindleClippingHash({
+  normalizedTitle = '',
+  bookTitle = '',
+  type = 'highlight',
+  location = '',
+  text = '',
+  note = '',
+} = {}) {
+  const titlePart = normalizedTitle
+    ? String(normalizedTitle).trim().toLowerCase()
+    : normalizeClippingsBookTitle(bookTitle || '');
+  const typePart = String(type || 'highlight').trim().toLowerCase();
+  const locPart = String(location || '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+  const snippetPart = normalizeTextForComparison(text || note || '');
+  const payload = `${titlePart}|${typePart}|${locPart}|${snippetPart}`;
+  return `kc_${fnv1a32(payload, 0x811c9dc5)}${fnv1a32(payload, 0x9e3779b9)}`;
+}
+
+function stripThousandsSep(rawNum = '') {
+  return String(rawNum || '').replace(/[.,](?=\d{3}\b)/g, '');
+}
+
+/**
+ * Extrai número de página explícito da linha de metadados do Kindle (quando presente),
+ * suportando separadores de milhar (`pág. 1.042`, `page 1,042`) e intervalos (`pág. 42-43`),
+ * SEM jamais converter `location` em página.
+ */
+function extractKindleExplicitPage(metaLine = '') {
+  const norm = stripAccents(metaLine);
+  const pageMatch = norm.match(
+    /\b(?:pagina|pag\.?|page|p\.)\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s*-\s*(\d{1,3}(?:[.,]\d{3})+|\d+))?\b/i
+  );
+  if (!pageMatch) return null;
+  const endOrStart = pageMatch[2] || pageMatch[1];
+  const num = Number(stripThousandsSep(endOrStart));
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
 export function parseKindleDateString(rawMetaLine = '') {
   const clean = stripBom(rawMetaLine).trim();
   if (!clean) return null;
@@ -195,15 +249,18 @@ function detectClippingType(metaLine = '') {
 }
 
 /**
- * Extrai a posição do Kindle como string (`location`), NUNCA convertendo para página.
+ * Extrai a posição do Kindle como string (`location`), suportando separadores de milhar
+ * (`Location 1,234-1,240`, `posição 1.234-1.240`, `Loc. 123-125`), NUNCA convertendo para página.
  */
 function extractKindleLocation(metaLine = '') {
   const norm = stripAccents(metaLine);
   const locMatch = norm.match(
-    /\b(?:posicao|pos\.?|location|loc\.?)\s*(\d+(?:\s*-\s*\d+)?)\b/i
+    /\b(?:posicao|pos\.?|location|loc\.?)\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s*-\s*(\d{1,3}(?:[.,]\d{3})+|\d+))?\b/i
   );
   if (locMatch) {
-    return locMatch[1].replace(/\s+/g, '');
+    const start = stripThousandsSep(locMatch[1]);
+    const end = locMatch[2] ? stripThousandsSep(locMatch[2]) : '';
+    return end ? `${start}-${end}` : start;
   }
   return '';
 }
@@ -211,7 +268,9 @@ function extractKindleLocation(metaLine = '') {
 function parseLocationRange(locationStr = '') {
   const clean = String(locationStr || '').trim();
   if (!clean) return null;
-  const parts = clean.split('-').map((n) => Number(n));
+  const parts = clean
+    .split('-')
+    .map((n) => Number(stripThousandsSep(n.trim())));
   if (parts.length === 1 && Number.isFinite(parts[0])) {
     return [parts[0], parts[0]];
   }
@@ -365,6 +424,7 @@ export function parseKindleClippings(rawText = '') {
     }
 
     const location = extractKindleLocation(metaLine);
+    const metaPage = extractKindleExplicitPage(metaLine);
     const createdAt = parseKindleDateString(metaLine) || new Date().toISOString();
     const bodyText = lines
       .slice(2)
@@ -376,16 +436,28 @@ export function parseKindleClippings(rawText = '') {
       continue;
     }
 
+    const entryText = type === 'note' ? '' : bodyText;
+    const entryNote = type === 'note' ? bodyText : '';
+    const clippingHash = computeKindleClippingHash({
+      normalizedTitle,
+      type,
+      location,
+      text: entryText,
+      note: entryNote,
+    });
+
     const entry = {
       id: createUuid(),
       type,
-      text: type === 'note' ? '' : bodyText,
-      note: type === 'note' ? bodyText : '',
+      text: entryText,
+      note: entryNote,
       location,
       page: null, // Posição do Kindle NUNCA é convertida para página
+      metaPage,
       locator: null,
       style: 'amber',
       source: 'kindle',
+      clippingHash,
       createdAt,
       updatedAt: createdAt,
     };
@@ -415,6 +487,26 @@ export function parseKindleClippings(rawText = '') {
     duplicatesDiscarded += stats.duplicatesDiscarded;
     overlapsMerged += stats.overlapsMerged;
 
+    let maxLocation = null;
+    let maxPage = null;
+    let lastActivityAt = null;
+    for (const rawE of group.rawEntries) {
+      const range = parseLocationRange(rawE.location);
+      if (range && (maxLocation === null || range[1] > maxLocation)) {
+        maxLocation = range[1];
+      }
+      if (Number.isFinite(rawE.metaPage) && (maxPage === null || rawE.metaPage > maxPage)) {
+        maxPage = rawE.metaPage;
+      }
+      if (rawE.createdAt) {
+        const ts = Date.parse(rawE.createdAt);
+        const prevTs = lastActivityAt ? Date.parse(lastActivityAt) : 0;
+        if (Number.isFinite(ts) && ts >= prevTs) {
+          lastActivityAt = rawE.createdAt;
+        }
+      }
+    }
+
     for (const e of entries) {
       if (e.type === 'highlight') highlightsCount += 1;
       else if (e.type === 'note') notesCount += 1;
@@ -433,6 +525,11 @@ export function parseKindleClippings(rawText = '') {
       title: group.title,
       author: group.author,
       entries,
+      progressSignal: {
+        maxLocation,
+        maxPage,
+        lastActivityAt,
+      },
     });
   }
 
@@ -529,4 +626,224 @@ export function isKindleClippingsFile(fileName = '', sampleText = '') {
     if (CLIPPING_SEPARATOR_RE.test(sampleText)) return true;
   }
   return false;
+}
+
+/**
+ * Mescla destaques/notas importados do Kindle com a lista existente do livro usando
+ * deduplicação idempotente por `clippingHash` (recalculando para itens antigos sem hash).
+ */
+export function mergeKindleClippingsIdempotent(
+  existingHighlights = [],
+  incomingEntries = [],
+  { normalizedTitle = '', bookTitle = '' } = {}
+) {
+  const safeNormTitle = normalizedTitle || normalizeClippingsBookTitle(bookTitle || '');
+  const existing = Array.isArray(existingHighlights) ? existingHighlights.filter(Boolean) : [];
+  const incoming = Array.isArray(incomingEntries) ? incomingEntries.filter(Boolean) : [];
+
+  const seenHashes = new Set();
+  const seenFallback = new Set();
+
+  const buildFallbackKey = (entry) =>
+    `${entry?.type || 'highlight'}::${String(entry?.location || '').replace(/\s+/g, '').toLowerCase()}::${normalizeTextForComparison(entry?.text || '')}::${normalizeTextForComparison(entry?.note || '')}`;
+
+  for (const h of existing) {
+    const hash =
+      h.clippingHash ||
+      computeKindleClippingHash({
+        normalizedTitle: safeNormTitle,
+        type: h.type,
+        location: h.location,
+        text: h.text,
+        note: h.note,
+      });
+    seenHashes.add(hash);
+    seenFallback.add(buildFallbackKey(h));
+  }
+
+  const addedEntries = [];
+  let skippedDuplicatesCount = 0;
+
+  for (const rawEntry of incoming) {
+    const hash =
+      rawEntry.clippingHash ||
+      computeKindleClippingHash({
+        normalizedTitle: safeNormTitle,
+        type: rawEntry.type,
+        location: rawEntry.location,
+        text: rawEntry.text,
+        note: rawEntry.note,
+      });
+    const fKey = buildFallbackKey(rawEntry);
+    if (seenHashes.has(hash) || seenFallback.has(fKey)) {
+      skippedDuplicatesCount += 1;
+      continue;
+    }
+    seenHashes.add(hash);
+    seenFallback.add(fKey);
+    addedEntries.push({
+      ...rawEntry,
+      clippingHash: hash,
+    });
+  }
+
+  const merged = [...existing, ...addedEntries].sort(
+    (a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0)
+  );
+
+  return {
+    merged,
+    addedEntries,
+    addedCount: addedEntries.length,
+    skippedDuplicatesCount,
+  };
+}
+
+const DEFAULT_KINDLE_LOCATIONS_PER_PAGE = 16;
+
+/**
+ * Estima o progresso de leitura a partir da última localização (`Loc. X`) ou página explícita
+ * encontrada no `My Clippings.txt` e gera patches prontos para o livro da Biblioteca e obra do Catálogo.
+ *
+ * - Usa `totalLocations` (quando conhecido) para `% = maxLocation / totalLocations`.
+ * - Ou `maxPage` + `totalPages` para `% = maxPage / totalPages`.
+ * - Ou `maxLocation` + `totalPages` com estimativa de ~16 posições por página (marcado como `estimatedFromPages`).
+ * - Marca status como `completed` quando `progressPct >= 98`, caso contrário `reading` (`playing` no catálogo).
+ */
+export function computeKindleProgressPatch(
+  group = {},
+  book = null,
+  { totalLocations = null, linkedWork = null, onlyAdvance = true, nowIso = new Date().toISOString() } = {}
+) {
+  const signal = group?.progressSignal || {};
+  let maxLocation =
+    signal.maxLocation !== null && signal.maxLocation !== undefined && Number(signal.maxLocation) > 0
+      ? Number(signal.maxLocation)
+      : null;
+  let maxPage =
+    signal.maxPage !== null && signal.maxPage !== undefined && Number(signal.maxPage) > 0
+      ? Number(signal.maxPage)
+      : null;
+
+  // Fallback caso o grupo venha sem `progressSignal` pré-calculado
+  if (maxLocation === null && maxPage === null && Array.isArray(group?.entries)) {
+    for (const e of group.entries) {
+      const range = parseLocationRange(e?.location);
+      if (range && (maxLocation === null || range[1] > maxLocation)) maxLocation = range[1];
+      if (Number.isFinite(e?.metaPage) && (maxPage === null || e.metaPage > maxPage)) {
+        maxPage = e.metaPage;
+      }
+    }
+  }
+
+  if (maxLocation === null && maxPage === null) {
+    return { canUpdate: false, reason: 'no-position', progressPct: null };
+  }
+
+  const knownTotalLocations =
+    Number(totalLocations) > 0
+      ? Number(totalLocations)
+      : Number(book?.totalLocations) > 0
+        ? Number(book.totalLocations)
+        : Number(linkedWork?.totalLocations) > 0
+          ? Number(linkedWork.totalLocations)
+          : null;
+
+  const knownTotalPages =
+    Number(book?.totalPages) > 0
+      ? Math.round(Number(book.totalPages))
+      : Number(linkedWork?.totalPages) > 0
+        ? Math.round(Number(linkedWork.totalPages))
+        : null;
+
+  let progressPct = null;
+  let source = '';
+  let estimatedFromPages = false;
+  let computedPage = null;
+
+  if (maxLocation !== null && knownTotalLocations) {
+    progressPct = Math.max(1, Math.min(100, Math.round((maxLocation / knownTotalLocations) * 100)));
+    source = 'location-exact';
+    if (knownTotalPages) {
+      computedPage = Math.max(1, Math.min(knownTotalPages, Math.round((progressPct / 100) * knownTotalPages)));
+    }
+  } else if (maxPage !== null && knownTotalPages) {
+    progressPct = Math.max(1, Math.min(100, Math.round((maxPage / knownTotalPages) * 100)));
+    computedPage = Math.min(knownTotalPages, maxPage);
+    source = 'page-exact';
+  } else if (maxLocation !== null && knownTotalPages) {
+    const estTotalLoc = knownTotalPages * DEFAULT_KINDLE_LOCATIONS_PER_PAGE;
+    progressPct = Math.max(1, Math.min(100, Math.round((maxLocation / estTotalLoc) * 100)));
+    computedPage = Math.max(1, Math.min(knownTotalPages, Math.round((progressPct / 100) * knownTotalPages)));
+    source = 'location-via-pages';
+    estimatedFromPages = true;
+  }
+
+  if (progressPct === null) {
+    return {
+      canUpdate: false,
+      reason: 'unknown-total',
+      maxLocation,
+      maxPage,
+      progressPct: null,
+    };
+  }
+
+  const currentBookPct = Math.max(0, Math.min(100, Math.round(Number(book?.progressPct) || 0)));
+  if (onlyAdvance && progressPct <= currentBookPct && book?.status === 'completed') {
+    return {
+      canUpdate: false,
+      reason: 'already-ahead',
+      maxLocation,
+      maxPage,
+      progressPct,
+    };
+  }
+  if (onlyAdvance && progressPct <= currentBookPct && progressPct < 98) {
+    return {
+      canUpdate: false,
+      reason: 'already-ahead',
+      maxLocation,
+      maxPage,
+      progressPct,
+    };
+  }
+
+  const isCompleted = progressPct >= 98;
+  const finalPct = isCompleted ? 100 : progressPct;
+  const finalPage =
+    isCompleted && knownTotalPages
+      ? knownTotalPages
+      : computedPage ?? (maxPage !== null ? maxPage : book?.currentPage ?? null);
+
+  const bookPatch = {
+    progressPct: finalPct,
+    status: isCompleted ? 'completed' : 'reading',
+    ...(finalPage !== null && finalPage !== undefined ? { currentPage: finalPage } : {}),
+    ...(isCompleted && !book?.firstCompletedAt ? { firstCompletedAt: nowIso } : {}),
+    updatedAt: nowIso,
+  };
+
+  const workPatch = {
+    status: isCompleted ? 'completed' : 'playing',
+    ...(finalPage !== null && finalPage !== undefined
+      ? { pagesRead: finalPage, currentPage: finalPage }
+      : {}),
+    ...(knownTotalPages ? { totalPages: knownTotalPages } : {}),
+    ...(isCompleted && !linkedWork?.firstCompletedAt ? { firstCompletedAt: nowIso } : {}),
+    updatedAt: nowIso,
+    updated_at: nowIso,
+  };
+
+  return {
+    canUpdate: true,
+    maxLocation,
+    maxPage,
+    progressPct: finalPct,
+    isCompleted,
+    source,
+    estimatedFromPages,
+    bookPatch,
+    workPatch,
+  };
 }

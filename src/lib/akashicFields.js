@@ -75,6 +75,49 @@ export const OWNERSHIP_CONDITION_OPTIONS = Object.freeze([
   { id: 'fair', label: 'Regular' },
 ]);
 
+// 2.1 — Opções de Universo Transmídia (Akashic II — Fase 7)
+export const UNIVERSE_CANON_TYPE_OPTIONS = Object.freeze([
+  { id: '', label: 'Não definido' },
+  { id: 'canon', label: 'Canônico' },
+  { id: 'filler', label: 'Filler' },
+  { id: 'special', label: 'Especial' },
+]);
+
+const VALID_UNIVERSE_CANON_TYPES = new Set(['canon', 'filler', 'special']);
+const UNIVERSE_CANON_LABEL_MAP = new Map(
+  UNIVERSE_CANON_TYPE_OPTIONS.map((opt) => [opt.id, opt.label])
+);
+
+export function normalizeUniverseCanonType(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return '';
+  return VALID_UNIVERSE_CANON_TYPES.has(clean) ? clean : '';
+}
+
+export function getUniverseCanonLabel(type) {
+  const clean = normalizeUniverseCanonType(type);
+  if (!clean) return '';
+  return UNIVERSE_CANON_LABEL_MAP.get(clean) || '';
+}
+
+export function normalizeUniverseOrder(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.min(9999, Math.round(num * 10) / 10);
+}
+
+export function slugifyUniverseId(rawName = '') {
+  const slug = String(rawName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return slug ? `univ:${slug}` : '';
+}
+
 const VALID_OWNERSHIP_STATUSES = new Set(['none', 'owned', 'wishlist', 'lent', 'sold']);
 const VALID_OWNERSHIP_CONDITIONS = new Set(['sealed', 'like_new', 'good', 'fair']);
 
@@ -187,6 +230,19 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     .slice(0, 140);
   const lentDate = sanitizeShortIsoDate(pick('lentDate', 'lent_date'));
 
+  // Akashic II — Universo Transmídia (Fase 7, aditivos e opcionais no progress_data JSONB)
+  const universeName = String(pick('universeName', 'universe_name') || '')
+    .trim()
+    .slice(0, 120);
+  const rawUniverseId = String(pick('universeId', 'universe_id') || '')
+    .trim()
+    .slice(0, 80);
+  const universeId = rawUniverseId || (universeName ? slugifyUniverseId(universeName) : '');
+  const universeOrder = normalizeUniverseOrder(pick('universeOrder', 'universe_order'));
+  const universeCanonType = normalizeUniverseCanonType(
+    pick('universeCanonType', 'universe_canon_type')
+  );
+
   return {
     versionType,
     medium,
@@ -200,6 +256,10 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     condition,
     locationOrBorrower,
     lentDate,
+    universeId,
+    universeName,
+    universeOrder,
+    universeCanonType,
   };
 }
 

@@ -17,6 +17,18 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.8.0] - 2026-12-06
+
+**Resumo:** OmniPrism v2.8.0 — Akashic, Leitor E-ink, Share Studio, Review & Editorial UX:
+- **Leitor EPUB/PDF/CBZ polido:** paginação CSS em colunas sem vazamento lateral, medida máxima editorial (`<= 680 px` / `68ch`) em telas largas e paisagem, rolagem contínua real com carregamento adjacente, gestos com máquina pura, cache LRU de layout com debounce de resize, HUD auto-ocultável respeitando `prefers-reduced-motion`, tema OLED E-ink (`#000000` canvas + `#050505` superfície) com alto contraste e seleção rápida com **Destacar**, **Vocabulário** e **Compartilhar Citação**.
+- **Tempo de Leitura por livro e sessão:** rastreador com `activeMs`, `startPosition`, `endPosition` e `localDate` (fuso local), pausa em `blur` e ociosidade de `180 s`, descarte de sessões `< 10 s`, fusão de sessões separadas por `< 2 min`, divisão automática na meia-noite local, preservação de histórico legado (teto de `30 min` marcado como *estimado*), interruptor mestre sem perda de posição e propagação de datas (`startedReadingAt`, `firstCompletedAt`, `rereads`) para a obra vinculada.
+- **Navegação enxuta & Configurações centralizadas:** barra unificada de 5 abas (**Início · Estante · Biblioteca · Métricas · Perfil**) nos dois shells, Configurações em 6 grupos sem duplicatas (`settingsRegistry.js`), gaveta de Configurações da Biblioteca como alias único e Metas Anuais por mundo (`{ cinema, reading, games, music }`) seguras para o sync Supabase.
+- **Perfil estilo feed, Pins & Publicação/Review unificados:** posts locais com carrossel de 1 a 10 fotos em IndexedDB v6 (`profile_posts`), 4 Pins personalizáveis com carrossel, `JournalComposerModal` com prévia fiel na grade, contador `tabular-nums`, busca rápida de obras e atalho direto entre Crítica na Ficha, Publicar no Perfil e Cartão de Review.
+- **Share Studio & Fundo Personalizado:** cartões editoriais individuais e de coleção com `wrapText` por grafema, capa real antes do fallback, 4 paletas incluindo imagem personalizada salva em Cache API / `codice_image_cache_v1` com cálculo automático de véu e contraste WCAG AA (`>= 4.5:1`), e limpeza rigorosa de `ObjectURL` e `ImageBitmap`.
+- **Ecossistema Xteink X4 Pro / Kindle / Kobo & Sementes Cross-Device:** perfis de otimização de EPUB para e-readers, sanitização FAT32 e exportação em `.zip` por coleção, sincronia idempotente de `My Clippings.txt` (incluindo separadores de milhar) e importador puro-JS de `vocab.db` (SQLite 3), além de `src/lib/einkSyncSeeds.js` (`einkDevices` no backup v2, exportação `.md`/Clippings `.txt` e reconciliador `mergeExternalReadingProgress` com proteção contra regressão acidental).
+- **Akashic II — Universos Transmídia & Páginas de Entidades:** grafo cross-domain (`universeId`, `universeName`, `universeOrder`, `universeCanonType`) com progresso consolidado e ordem Cronológica/Lançamento, páginas de Diretores (TMDB) e Estúdios (AniList) com fallback gracioso offline e zero `<input>` em modo leitura na Ficha da Obra.
+- **Qualidade de Vida (QoL) & Integridade:** atalhos de 1 toque nos cartões em andamento (`+1 ep`, `+15 págs`/`+5%`, `+30 min`) concluindo automaticamente em 100%, chip único **Continuar Leitura** na Biblioteca, flashcards silenciosos de vocabulário (lazy-load), detecção inline de duplicatas e reconhecimento de URL/ISBN colado (Steam, IMDb, Letterboxd, Goodreads, Spotify e ISBN-10/13) no `+ Adicionar`, lembrete discreto de backup local de 14 dias (`omniprism_last_backup_at`) e auditoria completa de memória/sync/backup mantendo `RELATIONAL_DB_VERSION = 6` e zero SQL novo.
+
 ## [v2.7.4] — 2026-11
 
 **Resumo:**

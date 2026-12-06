@@ -24,10 +24,10 @@ export const CODICE_RELEASE = {
   version: OMNIPRISM_VERSION,
   codename: '',
   label: OMNIPRISM_VERSION_LABEL,
-  releaseType: 'patch',
-  date: '2026-11',
+  releaseType: 'minor',
+  date: '2026-12',
   summary:
-    'OmniPrism v2.7.4 (Fase 5A — Minha Biblioteca no Perfil e Importação): stores locais `book_files` e `reading_sessions` no IndexedDB v3 preservando todas as stores antigas, importação múltipla de `.epub`, `.pdf`, `.cbz` (com aviso para `.cbr`) e `My Clippings.txt` (PT-BR e EN), deduplicação/religação por SHA-256, backup `omniprism-backup-v2` apenas de metadados (`hasLocalFile`, zero binários), métricas puras de leitura/ritmo em 14 dias e vínculo bidirecional por `updated_at` com obras do Catálogo de Leitura.',
+    'OmniPrism v2.8.0 (Akashic, Leitor E-ink, Share Studio, Review & Editorial UX): Leitor EPUB polido com rolagem contínua real, colunas sem vazamento e HUD auto-ocultável; Tempo de Leitura por livro e sessão com pausa de ociosidade e divisão à meia-noite; navegação enxuta de 5 abas com Configurações centralizadas; Perfil estilo feed com carrossel 1–10 imagens, Pins e Composer com prévia; Share Studio & Review unificados com fundo personalizado; ecossistema Xteink X4 Pro/Kindle/Kobo com clippings idempotentes, vocab.db e sementes cross-device; Akashic II (Universos Transmídia e Páginas de Diretores/Estúdios); e melhorias de QoL (atalhos de 1 toque, Continuar Leitura, flashcards silenciosos, prevenção de duplicatas e colar link/ISBN).',
 };
 
 export const RELEASE_HISTORY = [
@@ -35,9 +35,26 @@ export const RELEASE_HISTORY = [
     version: OMNIPRISM_VERSION,
     codename: '',
     label: OMNIPRISM_VERSION_LABEL,
+    releaseType: 'minor',
+    date: '2026-12',
+    summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Leitor EPUB/PDF/CBZ polido: paginação exata sem vazamento lateral, medida máxima editorial em paisagem, rolagem contínua real com carregamento adjacente, HUD auto-ocultável, cache LRU de layout e seleção rápida com Destacar, Vocabulário e Compartilhar Citação.',
+      'Tempo de Leitura por livro e sessão: persistência de activeMs/localDate, ociosidade de 180 s, unificação de sessões < 2 min, divisão na meia-noite local, datas automáticas (início/conclusão/releituras) e preservação integral no backup v2.',
+      'Navegação enxuta de 5 abas (Início, Estante, Biblioteca, Métricas, Perfil) com Configurações centralizadas em 6 grupos sem duplicatas, Metas Anuais por mundo e Perfil estilo feed com carrossel 1–10 fotos, Pins e Composer com prévia na grade.',
+      'Share Studio & Review unificados: cartões individuais e de coleção com capa real, fundo personalizado com contraste WCAG AA, fluxo direto Crítica -> Publicar no Perfil ou Cartão de Review sem redigitar.',
+      'Ecossistema E-ink (Xteink X4 Pro / Kindle / Kobo) & Akashic II: perfis de otimização, exportação limpa FAT32/.zip, importação idempotente de My Clippings.txt e vocab.db, sementes cross-device (einkDevices, exportação .md/Clippings e merge sem regressão), Grafo de Universos Transmídia e Páginas de Diretores e Estúdios.',
+      'Qualidade de Vida (QoL): atalhos de 1 toque nos cartões em andamento (+1 ep, +15 págs/+5%, +30 min), chip Continuar Leitura na Biblioteca, flashcards silenciosos de vocabulário, detecção inline de duplicatas, colar URL/ISBN e lembrete discreto de backup de 14 dias.',
+    ],
+  },
+  {
+    version: '2.7.4',
+    codename: '',
+    label: 'v2.7.4',
     releaseType: 'patch',
     date: '2026-11',
-    summary: CODICE_RELEASE.summary,
+    summary:
+      'OmniPrism v2.7.4 (Fase 5A — Minha Biblioteca no Perfil e Importação): stores locais `book_files` e `reading_sessions` no IndexedDB v3 preservando todas as stores antigas, importação múltipla de `.epub`, `.pdf`, `.cbz` (com aviso para `.cbr`) e `My Clippings.txt` (PT-BR e EN), deduplicação/religação por SHA-256, backup `omniprism-backup-v2` apenas de metadados (`hasLocalFile`, zero binários), métricas puras de leitura/ritmo em 14 dias e vínculo bidirecional por `updated_at` com obras do Catálogo de Leitura.',
     highlights: [
       'IndexedDB v3 aditivo (`book_files` e `reading_sessions`) preservando integralmente as 5 stores anteriores, com `navigator.storage.persist()`, aviso acima de 200 MB e tratamento claro de cota cheia.',
       'Importação múltipla com progresso e cancelamento para `.epub` (OPF/capa), `.pdf` (páginas e capa da 1ª página), `.cbz` (ordem natural sem `__MACOSX`), aviso didático para `.cbr` e importador de `My Clippings.txt` (PT-BR e EN, BOM, dedupe e sobreposição).',

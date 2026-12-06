@@ -8,6 +8,7 @@ import {
 } from '../config/domainConfig.js';
 import { extractAkashicWorkFields } from '../lib/akashicFields.js';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
+import { normalizeEinkDevicesList } from '../lib/einkDevicesMeta.js';
 import { normalizeAchievementsModel } from '../lib/gameDepth.js';
 import { migrateFavoriteGenresToObjects } from '../lib/genreCatalog.js';
 import { isCompressedManualCoverDataUrl } from '../lib/manualCovers.js';
@@ -158,6 +159,9 @@ function buildDefaultUserProfile(profileData) {
     profilePins: normalizeProfilePins(
       profileData?.profilePins ?? profileData?.profile_pins
     ),
+    einkDevices: normalizeEinkDevicesList(
+      profileData?.einkDevices ?? profileData?.eink_devices
+    ),
     onboardingCompleted:
       profileData?.onboardingCompleted !== undefined
         ? Boolean(profileData.onboardingCompleted)
@@ -228,6 +232,12 @@ export function buildCodiceDatabase({
         b.totalPages !== null && b.totalPages !== undefined && Number(b.totalPages) > 0
           ? Math.round(Number(b.totalPages))
           : null,
+      ...(Number(b.totalLocations) > 0
+        ? { totalLocations: Math.round(Number(b.totalLocations)) }
+        : {}),
+      ...(b.lastExternalLocation
+        ? { lastExternalLocation: String(b.lastExternalLocation).trim() }
+        : {}),
       progressPct: Math.max(0, Math.min(100, Number(b.progressPct) || 0)),
       status: String(b.status || 'unread').trim().toLowerCase(),
       bookmarks: Array.isArray(b.bookmarks) ? b.bookmarks : [],
