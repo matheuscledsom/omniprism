@@ -150,15 +150,23 @@ export function computeKindleClippingHash({
   return `kc_${fnv1a32(payload, 0x811c9dc5)}${fnv1a32(payload, 0x9e3779b9)}`;
 }
 
+function stripThousandsSep(rawNum = '') {
+  return String(rawNum || '').replace(/[.,](?=\d{3}\b)/g, '');
+}
+
 /**
  * Extrai número de página explícito da linha de metadados do Kindle (quando presente),
+ * suportando separadores de milhar (`pág. 1.042`, `page 1,042`) e intervalos (`pág. 42-43`),
  * SEM jamais converter `location` em página.
  */
 function extractKindleExplicitPage(metaLine = '') {
   const norm = stripAccents(metaLine);
-  const pageMatch = norm.match(/\b(?:pagina|pag\.?|page|p\.)\s*(\d+)\b/i);
+  const pageMatch = norm.match(
+    /\b(?:pagina|pag\.?|page|p\.)\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s*-\s*(\d{1,3}(?:[.,]\d{3})+|\d+))?\b/i
+  );
   if (!pageMatch) return null;
-  const num = Number(pageMatch[1]);
+  const endOrStart = pageMatch[2] || pageMatch[1];
+  const num = Number(stripThousandsSep(endOrStart));
   return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
 }
 
@@ -241,15 +249,18 @@ function detectClippingType(metaLine = '') {
 }
 
 /**
- * Extrai a posição do Kindle como string (`location`), NUNCA convertendo para página.
+ * Extrai a posição do Kindle como string (`location`), suportando separadores de milhar
+ * (`Location 1,234-1,240`, `posição 1.234-1.240`, `Loc. 123-125`), NUNCA convertendo para página.
  */
 function extractKindleLocation(metaLine = '') {
   const norm = stripAccents(metaLine);
   const locMatch = norm.match(
-    /\b(?:posicao|pos\.?|location|loc\.?)\s*(\d+(?:\s*-\s*\d+)?)\b/i
+    /\b(?:posicao|pos\.?|location|loc\.?)\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s*-\s*(\d{1,3}(?:[.,]\d{3})+|\d+))?\b/i
   );
   if (locMatch) {
-    return locMatch[1].replace(/\s+/g, '');
+    const start = stripThousandsSep(locMatch[1]);
+    const end = locMatch[2] ? stripThousandsSep(locMatch[2]) : '';
+    return end ? `${start}-${end}` : start;
   }
   return '';
 }
@@ -257,7 +268,9 @@ function extractKindleLocation(metaLine = '') {
 function parseLocationRange(locationStr = '') {
   const clean = String(locationStr || '').trim();
   if (!clean) return null;
-  const parts = clean.split('-').map((n) => Number(n));
+  const parts = clean
+    .split('-')
+    .map((n) => Number(stripThousandsSep(n.trim())));
   if (parts.length === 1 && Number.isFinite(parts[0])) {
     return [parts[0], parts[0]];
   }

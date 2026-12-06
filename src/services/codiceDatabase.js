@@ -228,6 +228,12 @@ export function buildCodiceDatabase({
         b.totalPages !== null && b.totalPages !== undefined && Number(b.totalPages) > 0
           ? Math.round(Number(b.totalPages))
           : null,
+      ...(Number(b.totalLocations) > 0
+        ? { totalLocations: Math.round(Number(b.totalLocations)) }
+        : {}),
+      ...(b.lastExternalLocation
+        ? { lastExternalLocation: String(b.lastExternalLocation).trim() }
+        : {}),
       progressPct: Math.max(0, Math.min(100, Number(b.progressPct) || 0)),
       status: String(b.status || 'unread').trim().toLowerCase(),
       bookmarks: Array.isArray(b.bookmarks) ? b.bookmarks : [],

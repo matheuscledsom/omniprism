@@ -1511,12 +1511,21 @@ function EinkReaderModalInner({
     }
 
     const loadImgUrl = async (idx) => {
-      if (idx < 0 || idx >= paths.length) return '';
+      if (cancelled || idx < 0 || idx >= paths.length) return '';
       if (cbzUrlsRef.current.has(idx)) return cbzUrlsRef.current.get(idx);
       const entry = zip.file(paths[idx]);
       if (!entry) return '';
       const blob = await entry.async('blob');
+      if (cancelled) return '';
       const url = URL.createObjectURL(blob);
+      if (cancelled) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Silencioso
+        }
+        return '';
+      }
       cbzUrlsRef.current.set(idx, url);
       return url;
     };

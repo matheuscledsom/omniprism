@@ -205,6 +205,12 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     locator: raw.locator ?? null,
     currentPage,
     totalPages,
+    ...(Number(raw.totalLocations) > 0
+      ? { totalLocations: Math.round(Number(raw.totalLocations)) }
+      : {}),
+    ...(raw.lastExternalLocation
+      ? { lastExternalLocation: String(raw.lastExternalLocation).trim() }
+      : {}),
     progressPct,
     status,
     bookmarks,

@@ -159,6 +159,8 @@ export function ShareStudioModal({
   const bgInputRef = useRef(null);
   const bgReleaseRef = useRef(() => {});
   const coversReleaseRef = useRef([]);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   const backlogItems = useMemo(
     () => (Array.isArray(items) ? items : []).filter((w) => w && w.inBacklog !== false),
@@ -555,6 +557,10 @@ export function ShareStudioModal({
         veilIntensity,
       });
       const decoded = await decodeBgBlob(processed.blob);
+      if (!isOpenRef.current) {
+        decoded?.release?.();
+        return;
+      }
       bgReleaseRef.current?.();
       bgReleaseRef.current = decoded?.release || (() => {});
       setCustomBgMeta({ ...processed, veilIntensity });

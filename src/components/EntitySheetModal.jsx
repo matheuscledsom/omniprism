@@ -208,6 +208,14 @@ export function EntitySheetModal({
       return undefined;
     }
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setExternalResults([]);
+      setLoadingExternal(false);
+      setExternalError(false);
+      setExternalSourceMeta({ label: 'Modo offline', isComplete: false });
+      return undefined;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
