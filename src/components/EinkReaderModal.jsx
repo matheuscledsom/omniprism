@@ -440,6 +440,7 @@ function EinkReaderModalInner({
   onSyncLinkedWork = null,
   onBookUpdated = null,
   onOpenLibrarySettings = null,
+  onShareExcerpt = null,
 }) {
   const { showToast } = useToast();
 
@@ -1894,8 +1895,9 @@ function EinkReaderModalInner({
     }
   }, []);
 
-  // Navegação de página (EPUB colunas CSS, PDF, CBZ)
+  // Navegação de página (EPUB colunas CSS, PDF, CBZ) — auto-oculta HUD para leitura sem obstrução
   const goForwardPage = useCallback(() => {
+    setHudOpen(false);
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
       if (prefsRef.current.readingMode === 'scroll') {
@@ -1929,6 +1931,7 @@ function EinkReaderModalInner({
   }, [book?.format, loadEpubChapter, fixedTotalPages, updateCharOffsetForPage]);
 
   const goBackwardPage = useCallback(() => {
+    setHudOpen(false);
     triggerOptionalVibrate(8);
     if (book?.format === 'epub') {
       if (prefsRef.current.readingMode === 'scroll') {
@@ -2570,9 +2573,15 @@ function EinkReaderModalInner({
       }
     }
 
+    let lastHudScrollY = Number(win.scrollY) || 0;
     const onScroll = () => {
       sessionTrackerRef.current?.recordInteraction({ position: latestPositionRef.current });
       if (prefsRef.current.readingMode !== 'scroll') return;
+      const curScrollY = Number(win.scrollY) || 0;
+      if (Math.abs(curScrollY - lastHudScrollY) > 12) {
+        lastHudScrollY = curScrollY;
+        setHudOpen(false);
+      }
       const sectionNodes = Array.from(doc.querySelectorAll('section.omniprism-chapter'));
       if (sectionNodes.length > 0) {
         const sectionsMeta = sectionNodes.map((sec) => ({
@@ -3087,7 +3096,7 @@ function EinkReaderModalInner({
       {hudOpen && (
         <header
           data-testid="reader-top-hud"
-          className="fixed left-0 right-0 top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2"
+          className="fixed left-0 right-0 top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2 transition-opacity duration-150 motion-reduce:transition-none"
           style={{
             backgroundColor: themeTokens.surface,
             borderColor: themeTokens.border,
@@ -3749,6 +3758,83 @@ function EinkReaderModalInner({
                 Destacar
               </button>
             </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <button
+                type="button"
+                data-testid="reader-selection-vocab-btn"
+                onClick={async () => {
+                  if (dictState?.result?.ok) {
+                    await handleSaveVocabularyWord();
+                    return;
+                  }
+                  if (!book || !selectionState?.text) return;
+                  const cleanTerm = String(selectionState.text).trim().slice(0, 80);
+                  const outcome = addWordToVocabularyList(book.vocabulary, {
+                    word: cleanTerm,
+                    definition: '',
+                    context: selectionState.context || selectionState.text,
+                    lang: resolveDictionaryLanguage(book),
+                  });
+                  const res = await updateBookFileMetadata(book.id, {
+                    vocabulary: outcome.vocabulary,
+                  });
+                  if (res?.ok) {
+                    setBook((prev) =>
+                      prev ? { ...prev, vocabulary: outcome.vocabulary } : prev
+                    );
+                    hapticSuccess();
+                    showToast({
+                      message: outcome.added
+                        ? `“${cleanTerm}” salva no vocabulário.`
+                        : `“${cleanTerm}” já estava no vocabulário.`,
+                      type: 'success',
+                    });
+                    onBookUpdated?.();
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                <span>Vocabulário</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="reader-selection-share-btn"
+                onClick={async () => {
+                  if (!selectionState?.text) return;
+                  hapticTap();
+                  const excerpt = String(selectionState.text).trim();
+                  const attribution = [book?.title, book?.author].filter(Boolean).join(' · ');
+                  const formatted = attribution ? `“${excerpt}” — ${attribution}` : `“${excerpt}”`;
+                  setSelectionState(null);
+                  setDictState(null);
+                  if (typeof onShareExcerpt === 'function') {
+                    await flushProgressNow().catch(() => {});
+                    onShareExcerpt({
+                      text: excerpt,
+                      formatted,
+                      book,
+                      catalogWork,
+                    });
+                    return;
+                  }
+                  try {
+                    await navigator?.clipboard?.writeText?.(formatted);
+                    showToast({ message: 'Citação copiada para compartilhar.', type: 'success' });
+                  } catch {
+                    showToast({ message: 'Não foi possível copiar a citação.', type: 'info' });
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[6px] border px-3 text-xs font-semibold"
+                style={{ borderColor: themeTokens.border, color: themeTokens.text }}
+              >
+                <Share2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                <span>Compartilhar</span>
+              </button>
+            </div>
           </div>
         </aside>
       )}
@@ -3757,7 +3843,7 @@ function EinkReaderModalInner({
       {hudOpen && !loading && !loadError && (
         <div
           data-testid="reader-bottom-hud"
-          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-2.5 space-y-2"
+          className="fixed bottom-9 left-0 right-0 z-30 border-t px-4 py-2.5 space-y-2 transition-opacity duration-150 motion-reduce:transition-none"
           style={{
             backgroundColor: themeTokens.surface,
             borderColor: themeTokens.border,

@@ -44,6 +44,7 @@ import {
   SHARE_CARD_PALETTES,
   SHARE_CARD_RATIOS,
 } from '../lib/workShareCard.js';
+import { NativeEmptyState } from './native/NativeEmptyState.jsx';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 
@@ -119,6 +120,7 @@ export function ShareStudioModal({
   initialSelectedIds = [],
   initialCollectionId = '',
   initialCollectionKind = 'catalog',
+  initialCaption = '',
   onSavedProfilePost = null,
   showToast = null,
 }) {
@@ -187,13 +189,16 @@ export function ShareStudioModal({
     setPageIndex(0);
     setOnlyTop12(false);
     setBgError('');
-    if (initialOrigin === 'work' && initialWorkId && catalogById.has(initialWorkId)) {
+    const cleanInitialCaption = String(initialCaption || '').trim();
+    if (cleanInitialCaption) {
+      setCaption(cleanInitialCaption.slice(0, 140));
+    } else if (initialOrigin === 'work' && initialWorkId && catalogById.has(initialWorkId)) {
       setCaption(getDefaultShareReview(catalogById.get(initialWorkId)));
     } else {
       setCaption('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialOrigin, initialDomain, initialWorkId, initialCollectionId, initialCollectionKind]);
+  }, [isOpen, initialOrigin, initialDomain, initialWorkId, initialCollectionId, initialCollectionKind, initialCaption]);
 
   // Carrega coleções da Biblioteca, livros e sessões de leitura da Fase 2 sob demanda
   useEffect(() => {
@@ -904,16 +909,32 @@ export function ShareStudioModal({
         {/* 3. Pré-visualização ao vivo + paginação (1/2, 2/2) */}
         <div className="flex flex-col items-center gap-2 rounded-[12px] border border-line bg-app p-3">
           {isEmpty ? (
-            <div
-              data-testid="share-studio-empty"
-              className="flex min-h-[160px] flex-col items-center justify-center gap-1 px-4 text-center"
-            >
-              <p className="text-xs font-semibold text-ink">
-                Nenhuma obra encontrada para este recorte.
-              </p>
-              <p className="text-[11px] text-subtle">
-                Troque o período, o mundo ou a coleção para montar seu cartão.
-              </p>
+            <div data-testid="share-studio-empty" className="w-full">
+              <NativeEmptyState
+                icon={Share2}
+                title="Nenhuma obra neste recorte"
+                description="Troque o período, o mundo ou escolha uma obra individual para gerar seu cartão."
+                actionLabel={
+                  worldFilter !== 'all'
+                    ? 'Mostrar todos os mundos'
+                    : origin !== 'work' && backlogItems.length > 0
+                      ? 'Escolher uma obra'
+                      : undefined
+                }
+                onAction={
+                  worldFilter !== 'all'
+                    ? () => {
+                        hapticTap();
+                        setWorldFilter('all');
+                      }
+                    : origin !== 'work' && backlogItems.length > 0
+                      ? () => {
+                          hapticTap();
+                          setOrigin('work');
+                        }
+                      : undefined
+                }
+              />
             </div>
           ) : (
             <>

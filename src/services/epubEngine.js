@@ -921,7 +921,7 @@ export function buildSandboxedChapterSrcDoc({
         box-sizing: border-box;
         width: var(--reader-vp-w, ${colLayout.viewportWidth}px);
         height: var(--reader-vp-h, ${safeHeight}px);
-        padding: 20px var(--reader-pad-x, ${colLayout.paddingX}px) 28px var(--reader-pad-x, ${colLayout.paddingX}px);
+        padding: 28px var(--reader-pad-x, ${colLayout.paddingX}px) 36px var(--reader-pad-x, ${colLayout.paddingX}px);
         column-width: var(--reader-col-w, ${colLayout.columnWidth}px);
         column-gap: var(--reader-col-gap, ${colLayout.columnGap}px);
         column-fill: auto;
@@ -954,9 +954,9 @@ export function buildSandboxedChapterSrcDoc({
       }
       #omniprism-reader-flow {
         box-sizing: border-box;
-        max-width: 720px;
+        max-width: min(68ch, 680px);
         margin: 0 auto;
-        padding: 24px var(--reader-pad-x, ${colLayout.paddingX}px) 72px var(--reader-pad-x, ${colLayout.paddingX}px);
+        padding: 32px var(--reader-pad-x, ${colLayout.paddingX}px) 88px var(--reader-pad-x, ${colLayout.paddingX}px);
         user-select: text;
         -webkit-user-select: text;
       }
@@ -1048,6 +1048,14 @@ ${paginatedCss}
 ::selection {
   background: ${themeTokens.highlights?.amber || '#f7e09c'};
   color: ${themeTokens.text};
+}
+@media (prefers-reduced-motion: reduce) {
+  #omniprism-reader-flow,
+  #omniprism-reader-track {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 </style>
 </head>

@@ -12,6 +12,7 @@ export function WorkShareCardModal({
   allItems = [],
   collections = [],
   workDomain = 'cinema',
+  initialCaption = '',
   onSavedProfilePost = null,
   showToast,
 }) {
@@ -27,6 +28,7 @@ export function WorkShareCardModal({
       initialOrigin="work"
       initialDomain={workDomain}
       initialWorkId={item.id}
+      initialCaption={initialCaption}
       onSavedProfilePost={onSavedProfilePost}
       showToast={showToast}
     />

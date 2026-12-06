@@ -3122,6 +3122,18 @@ export function MyLibrarySection({
             }}
             onSyncLinkedWork={onUpdateItem}
             onBookUpdated={loadLibrary}
+            onShareExcerpt={({ text, formatted, book: excerptBook, catalogWork: linked }) => {
+              setReadingBookId(null);
+              loadLibrary();
+              if (typeof onOpenShareStudio === 'function') {
+                onOpenShareStudio({
+                  origin: linked?.id || excerptBook?.workId ? 'work' : 'library',
+                  domain: 'reading',
+                  workId: linked?.id || excerptBook?.workId || null,
+                  initialCaption: text || formatted || '',
+                });
+              }
+            }}
           />
         )}
       </Suspense>

@@ -212,6 +212,7 @@ export function WorkDetailPage({
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
   const [reexperienceSheetOpen, setReexperienceSheetOpen] = useState(false);
   const [shareCardModalOpen, setShareCardModalOpen] = useState(false);
+  const [shareCardInitialCaption, setShareCardInitialCaption] = useState('');
   const [achManualUnlockedDraft, setAchManualUnlockedDraft] = useState('');
   const [achManualTotalDraft, setAchManualTotalDraft] = useState('');
   const [steamIdDraft, setSteamIdDraft] = useState(
@@ -541,12 +542,13 @@ export function WorkDetailPage({
     []
   );
 
-  const openShareCardModal = useCallback(() => {
+  const openShareCardModal = useCallback((customCaption = '') => {
     setIsEditDrawerOpen(false);
     setAchievementsModalOpen(false);
     setLinkSourceModalOpen(false);
     setReexperienceSheetOpen(false);
     setActiveEntity(null);
+    setShareCardInitialCaption(typeof customCaption === 'string' ? customCaption : '');
     hapticTap();
     setShareCardModalOpen(true);
   }, []);
@@ -1303,6 +1305,14 @@ export function WorkDetailPage({
     onSelectItem,
     onQuickCatalogItem,
     onUpdateItem,
+    onOpenJournal:
+      typeof onOpenJournal === 'function'
+        ? (workId, opts) => {
+            onClose?.();
+            onOpenJournal(workId, opts);
+          }
+        : null,
+    onOpenShareReview: (reviewText = '') => openShareCardModal(reviewText),
     onMarkCompleted: handlePrimaryContextualAction,
     showToast,
   };
@@ -2106,11 +2116,15 @@ export function WorkDetailPage({
         <Suspense fallback={null}>
           <WorkShareCardModal
             isOpen={shareCardModalOpen}
-            onClose={() => setShareCardModalOpen(false)}
+            onClose={() => {
+              setShareCardModalOpen(false);
+              setShareCardInitialCaption('');
+            }}
             item={item}
             allItems={allItems}
             collections={collections}
             workDomain={workDomain}
+            initialCaption={shareCardInitialCaption}
             onSavedProfilePost={onSavedProfilePost}
             showToast={showToast}
           />

@@ -19,9 +19,12 @@ import { READER_MARGIN_PRESETS } from './readerThemeTokens.js';
 
 export const MIN_READER_VIEWPORT_WIDTH = 200;
 export const MIN_READER_COLUMN_WIDTH = 80;
+export const MAX_READER_COLUMN_WIDTH = 680;
 
 /**
  * Resolve o padding horizontal (em px inteiros) para uma largura de viewport e preset de margem.
+ * Em telas largas ou paisagem (> 760 px), limita a largura maxima da coluna de texto a ~680 px
+ * para manter medida tipografica confortavel sem quebrar `pageStride === viewportWidth`.
  */
 export function resolveMarginPxForViewport(viewportWidth = 390, marginPreset = 'medium') {
   const safeWidth = Math.max(
@@ -30,7 +33,9 @@ export function resolveMarginPxForViewport(viewportWidth = 390, marginPreset = '
   );
   const preset =
     READER_MARGIN_PRESETS.find((m) => m.id === marginPreset) || READER_MARGIN_PRESETS[1];
-  const desired = Math.max(preset.px, Math.round(safeWidth * preset.ratio));
+  const maxColPad =
+    safeWidth > 760 ? Math.floor((safeWidth - MAX_READER_COLUMN_WIDTH) / 2) : 0;
+  const desired = Math.max(preset.px, Math.round(safeWidth * preset.ratio), maxColPad);
   const maxSafe = Math.max(0, Math.floor((safeWidth - MIN_READER_COLUMN_WIDTH) / 2));
   return Math.max(0, Math.min(maxSafe, desired));
 }

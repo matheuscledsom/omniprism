@@ -421,6 +421,8 @@ export function ensureWorkDetailSectionsRegistered() {
           <LazyWorkDiarySection
             item={ctx.item}
             onUpdateItem={ctx.onUpdateItem}
+            onOpenJournal={ctx.onOpenJournal}
+            onOpenShareReview={ctx.onOpenShareReview}
           />
         </Suspense>
       ),
@@ -608,7 +610,12 @@ export function renderFallbackWorkSections(slot, ctx) {
   if (slot === 'diary') {
     return (
       <Suspense fallback={<SectionFallback />}>
-        <LazyWorkDiarySection item={ctx.item} onUpdateItem={ctx.onUpdateItem} />
+        <LazyWorkDiarySection
+          item={ctx.item}
+          onUpdateItem={ctx.onUpdateItem}
+          onOpenJournal={ctx.onOpenJournal}
+          onOpenShareReview={ctx.onOpenShareReview}
+        />
       </Suspense>
     );
   }

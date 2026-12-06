@@ -4,10 +4,12 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Search,
+  Share2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { domainConfig } from '../config/domainConfig';
+import { domainConfig, inferDomainFromWork } from '../config/domainConfig';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
 import {
   POST_MAX_IMAGES,
@@ -15,7 +17,9 @@ import {
   reorderPostMedia,
   validateMediaSelectionCount,
 } from '../lib/profilePostMedia';
+import { CoverArt } from './CoverArt';
 import { NativeSheet } from './native/NativeSheet';
+import { StarRatingDisplay } from './StarRatingPicker';
 
 function buildDraftMediaPreview(entry) {
   if (!entry) return null;
@@ -64,8 +68,10 @@ export function JournalComposerModal({
   onClose,
   items = [],
   initialItemId = null,
+  initialCaption = '',
   editingPost = null,
   onPublish,
+  onOpenShareStudio = null,
 }) {
   const backlogItems = useMemo(() => {
     const active = (Array.isArray(items) ? items : []).filter(
@@ -79,6 +85,7 @@ export function JournalComposerModal({
   }, [items]);
 
   const [selectedItemId, setSelectedItemId] = useState('');
+  const [workSearchQuery, setWorkSearchQuery] = useState('');
   const [caption, setCaption] = useState('');
   const [title, setTitle] = useState('');
   const [media, setMedia] = useState([]);
@@ -98,7 +105,7 @@ export function JournalComposerModal({
   const sessionKey = isOpen
     ? editingPost?.id
       ? `edit:${editingPost.id}`
-      : `new:${initialItemId || ''}`
+      : `new:${initialItemId || ''}:${initialCaption || ''}`
     : null;
 
   useEffect(() => {
@@ -109,6 +116,7 @@ export function JournalComposerModal({
         setMedia([]);
       }
       setErrorMessage('');
+      setWorkSearchQuery('');
       setIsProcessing(false);
       setIsSaving(false);
       return;
@@ -125,6 +133,7 @@ export function JournalComposerModal({
       setSelectedItemId(editingPost.workId || editingPost.itemId || '');
       setCaption(String(editingPost.caption ?? editingPost.content ?? ''));
       setTitle(String(editingPost.title || ''));
+      setWorkSearchQuery('');
       const existingMedia = Array.isArray(editingPost.media)
         ? editingPost.media.map(buildDraftMediaPreview).filter(Boolean)
         : [];
@@ -132,12 +141,13 @@ export function JournalComposerModal({
       setErrorMessage('');
     } else {
       setSelectedItemId(initialItemId || '');
-      setCaption('');
+      setCaption(String(initialCaption || ''));
       setTitle('');
+      setWorkSearchQuery('');
       setMedia([]);
       setErrorMessage('');
     }
-  }, [isOpen, sessionKey, editingPost, initialItemId]);
+  }, [isOpen, sessionKey, editingPost, initialItemId, initialCaption]);
 
   useEffect(() => {
     return () => {
@@ -147,6 +157,22 @@ export function JournalComposerModal({
 
   const selectedItem =
     backlogItems.find((item) => item.id === selectedItemId) ?? null;
+
+  const filteredBacklogItems = useMemo(() => {
+    const q = String(workSearchQuery || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    if (!q) return backlogItems;
+    return backlogItems.filter((item) => {
+      const hay = `${item.title || ''} ${item.originalTitle || ''} ${item.creator || item.author || item.director || ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [backlogItems, workSearchQuery]);
 
   const handleFilesSelected = async (event) => {
     const files = Array.from(event.target.files || []);
@@ -435,41 +461,141 @@ export function JournalComposerModal({
           </div>
         </div>
 
-        {/* Legenda opcional */}
+        {/* Prévia fiel na grade do Perfil antes de publicar */}
+        {(media.length > 0 || selectedItem || caption.trim().length > 0) && (
+          <div
+            data-testid="journal-composer-preview"
+            className="flex items-start gap-3 rounded-[12px] border border-line bg-card p-3"
+          >
+            <div className="relative h-20 w-16 shrink-0 overflow-hidden rounded-[8px] border border-line bg-elevated">
+              {media[0]?.previewUrl ? (
+                <img
+                  src={media[0].previewUrl}
+                  alt="Prévia da capa da publicação"
+                  className="h-full w-full object-cover"
+                />
+              ) : selectedItem ? (
+                <CoverArt item={selectedItem} compact className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] font-medium text-subtle">
+                  Nota
+                </div>
+              )}
+              {media.length > 1 && (
+                <span className="absolute bottom-1 right-1 rounded-full bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold tabular-nums text-white">
+                  1/{media.length}
+                </span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
+                  Prévia na grade do Perfil
+                </span>
+                {selectedItem && (
+                  <StarRatingDisplay work={selectedItem} size="sm" showNumeric />
+                )}
+              </div>
+              {selectedItem && (
+                <p className="font-editorial truncate text-xs font-semibold text-ink">
+                  {selectedItem.title}
+                </p>
+              )}
+              <p className="line-clamp-2 text-xs leading-relaxed text-muted">
+                {caption.trim() || 'Sua legenda aparecerá aqui no feed do Perfil.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Legenda opcional + contador discreto */}
         <label className="block">
-          <span className="mb-1 block text-xs font-medium text-muted">
-            Legenda (opcional)
-          </span>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted">
+              Legenda (opcional)
+            </span>
+            <span
+              data-testid="composer-caption-counter"
+              className="text-[11px] tabular-nums text-subtle"
+            >
+              {caption.length} / 1200
+            </span>
+          </div>
           <textarea
             rows={3}
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             maxLength={1200}
-            placeholder="Escreva uma legenda, impressão ou destaque desta publicação..."
+            placeholder="Escreva uma legenda, mini-review ou destaque desta publicação..."
             data-testid="composer-caption-input"
             className="w-full resize-none rounded-[10px] border border-line bg-app px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
           />
         </label>
 
-        {/* Vincular a uma obra (opcional) */}
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-muted">
+        {/* Vincular a uma obra com busca rápida instantânea */}
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-muted">
             Vincular a uma obra (opcional)
           </span>
+          {backlogItems.length > 6 && (
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle"
+                strokeWidth={1.6}
+              />
+              <input
+                type="search"
+                value={workSearchQuery}
+                onChange={(e) => setWorkSearchQuery(e.target.value)}
+                placeholder="Filtrar obra por título ou autor..."
+                aria-label="Filtrar obra para vincular"
+                data-testid="composer-work-search"
+                className="min-h-[44px] w-full rounded-[10px] border border-line bg-app pl-8 pr-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
           <select
             value={selectedItemId}
             onChange={(e) => setSelectedItemId(e.target.value)}
             data-testid="composer-work-select"
+            aria-label="Selecionar obra vinculada"
             className="min-h-[44px] w-full rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-ink focus:border-accent focus:outline-none"
           >
             <option value="">Nenhuma obra vinculada</option>
-            {backlogItems.map((item) => (
+            {selectedItem &&
+              !filteredBacklogItems.some((item) => item.id === selectedItem.id) && (
+                <option value={selectedItem.id}>{selectedItem.title}</option>
+              )}
+            {filteredBacklogItems.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.title}
               </option>
             ))}
           </select>
-        </label>
+        </div>
+
+        {/* Atalho unificado: transformar review em Cartão Editorial sem redigitar */}
+        {selectedItem && typeof onOpenShareStudio === 'function' && (
+          <button
+            type="button"
+            data-testid="composer-open-share-card-btn"
+            onClick={() => {
+              hapticTap();
+              const reviewSeed = caption.trim() || String(selectedItem.notes || selectedItem.fichamento || '').trim();
+              onClose?.();
+              onOpenShareStudio({
+                origin: 'work',
+                domain: inferDomainFromWork(selectedItem),
+                workId: selectedItem.id,
+                initialCaption: reviewSeed,
+              });
+            }}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-line bg-card px-3 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+          >
+            <Share2 className="h-4 w-4 text-accent" strokeWidth={1.6} />
+            <span>Compartilhar Cartão de Review</span>
+          </button>
+        )}
 
         <p className="text-[11px] leading-relaxed text-subtle">
           As imagens ficam salvas localmente neste aparelho (IndexedDB). O backup v2 leva apenas os metadados.

@@ -269,6 +269,7 @@ export function App() {
     selectedIds: [],
     collectionId: '',
     collectionKind: 'catalog',
+    initialCaption: '',
   });
   const [aboutCreditsOpen, setAboutCreditsOpen] = useState(false);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
@@ -313,6 +314,7 @@ export function App() {
   const [journalComposer, setJournalComposer] = useState({
     open: false,
     itemId: null,
+    initialCaption: '',
     editingPost: null,
   });
   const [postsReadyForMirror, setPostsReadyForMirror] = useState(false);
@@ -1797,8 +1799,13 @@ export function App() {
     });
   };
 
-  const handleOpenJournalComposer = (itemId = null) => {
-    setJournalComposer({ open: true, itemId, editingPost: null });
+  const handleOpenJournalComposer = (itemId = null, options = null) => {
+    setJournalComposer({
+      open: true,
+      itemId,
+      initialCaption: typeof options?.initialCaption === 'string' ? options.initialCaption : '',
+      editingPost: null,
+    });
   };
 
   const handleOpenEditPost = (post) => {
@@ -3002,6 +3009,7 @@ export function App() {
                       selectedIds: Array.isArray(config.selectedIds) ? config.selectedIds : [],
                       collectionId: config.collectionId || '',
                       collectionKind: config.collectionKind || 'library',
+                      initialCaption: config.initialCaption || '',
                     })
                   }
                 />
@@ -3300,12 +3308,30 @@ export function App() {
             <JournalComposerModal
               isOpen={journalComposer.open}
               onClose={() =>
-                setJournalComposer({ open: false, itemId: null, editingPost: null })
+                setJournalComposer({
+                  open: false,
+                  itemId: null,
+                  initialCaption: '',
+                  editingPost: null,
+                })
               }
               items={items}
               initialItemId={journalComposer.itemId}
+              initialCaption={journalComposer.initialCaption}
               editingPost={journalComposer.editingPost}
               onPublish={handlePublishPost}
+              onOpenShareStudio={(config = {}) =>
+                setShareStudio({
+                  open: true,
+                  origin: config.origin || 'work',
+                  domain: config.domain || activeDomain,
+                  workId: config.workId || null,
+                  selectedIds: [],
+                  collectionId: '',
+                  collectionKind: 'catalog',
+                  initialCaption: config.initialCaption || '',
+                })
+              }
             />
           )}
 
@@ -3431,6 +3457,7 @@ export function App() {
               initialSelectedIds={shareStudio.selectedIds}
               initialCollectionId={shareStudio.collectionId}
               initialCollectionKind={shareStudio.collectionKind}
+              initialCaption={shareStudio.initialCaption}
               onSavedProfilePost={addPost}
               showToast={showToast}
             />

@@ -1481,6 +1481,19 @@ export function ProfileScreen({
                   icon={Trophy}
                   title="Sem atividade recente"
                   description="Avalie ou conclua obras na Estante para ver sua atividade recente aqui."
+                  actionLabel={
+                    typeof onOpenJournalComposer === 'function'
+                      ? 'Nova publicação'
+                      : undefined
+                  }
+                  onAction={
+                    typeof onOpenJournalComposer === 'function'
+                      ? () => {
+                          hapticTap();
+                          onOpenJournalComposer();
+                        }
+                      : undefined
+                  }
                 />
               </div>
             )}
