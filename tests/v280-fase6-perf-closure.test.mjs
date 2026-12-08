@@ -189,7 +189,7 @@ describe('v2.8.0 Fase 6 — Agendamento ocioso, code-splitting, virtualização 
     assert.ok(readerSrc.includes('createDebouncedHandler'));
 
     const pkg = JSON.parse(readText('package.json'));
-    assert.equal(pkg.version, '2.8.0');
+    assert.equal(pkg.version, '2.9.0');
     assert.equal(RELATIONAL_DB_VERSION, 6);
   });
 });

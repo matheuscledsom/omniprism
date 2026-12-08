@@ -5,7 +5,7 @@
  * - Ativa o Service Worker em espera (`SKIP_WAITING`) e recarrega SEM tocar no IndexedDB.
  */
 
-import { APP_BUILD_VERSION } from '../config/versioning.js';
+import { OMNIPRISM_VERSION as APP_BUILD_VERSION } from '../config/appVersion.js';
 
 export function getCurrentAppVersionInfo() {
   try {

@@ -1,5 +1,5 @@
 import { domainConfig, inferDomainFromWork } from '../config/domainConfig.js';
-import { APP_BUILD_VERSION } from '../config/versioning.js';
+import { OMNIPRISM_VERSION as APP_BUILD_VERSION } from '../config/appVersion.js';
 import { normalizeAnnualGoalValue } from '../lib/annualGoals.js';
 import { normalizeEinkDevicesList } from '../lib/einkDevicesMeta.js';
 import { normalizeProfilePins } from '../lib/profilePinsMeta.js';

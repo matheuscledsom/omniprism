@@ -44,7 +44,7 @@ import {
   getDomainVocabulary,
   inferDomainFromWork,
 } from '../config/domainConfig';
-import { CODICE_RELEASE } from '../config/versioning';
+import { OMNIPRISM_VERSION_LABEL } from '../config/appVersion';
 import { useToast } from '../context/ToastContext';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
 import { getOneTapCardQuickAction } from '../lib/quickProgressMeta';
@@ -759,7 +759,7 @@ export function HomeScreen({
           className="inline-flex min-h-[44px] items-center justify-center px-3 text-[11px] tabular-nums underline-offset-2 hover:underline"
           style={{ color: 'var(--text-secondary)' }}
         >
-          {domainConfig.appName} · {CODICE_RELEASE.label}
+          {domainConfig.appName} · {OMNIPRISM_VERSION_LABEL}
         </button>
       </footer>
 

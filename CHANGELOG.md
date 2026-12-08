@@ -17,6 +17,14 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.9.0] - 2026-12-06
+
+**Resumo:** OmniPrism v2.9.0 — Leitor EPUB Pro, Experiência Rica por Mundo, QoL, Polimento Visual & Performance:
+- **Leitor EPUB Pro (9A):** sumário interativo em `NativeSheet` + `NativeGroupedList` com resumo de capítulo atual, progresso e tempo restante do capítulo/livro (`tabular-nums`, ritmo real ou fallback `220 WPM`), busca in-book com destaque do termo encontrado (insensível a acento e caixa), marcadores rápidos salvando `cfi`, capítulo, trecho inicial (`excerpt`) e data preservados no backup v2, e rodapé discreto de capítulo com fade automático junto ao HUD.
+- **Experiência Rica em Filmes, Séries, Anime & Jogos (9B):** em Séries & Anime, pílula `T2 · Ep 14/24`, arco atual (`currentArc`), modo de acompanhamento (`animeWatchMode`), contagem de fillers pulados e botão de 1 toque **Próximo episódio** com virada automática de temporada e conclusão na última temporada; em Jogos, folha lazy **Registrar sessão** (`GameSessionSheet`) com `+30m`/`+1h`/`+2h`/livre + nota alimentando o Diário de Jogatina (`playSessions`) e chips táteis de plataforma (`gamePlatform`), loja (`gameStore`) e objetivo (`gameGoal`); em Filmes, resumo cinematográfico somente leitura (`Xh Ym`, diretor clicável, onde assistiu `watchVenue` e botão de 1 toque **Registrar reassistida**); e faixa de filtros contextuais por mundo na Estante — todos os campos opcionais dentro de `progress_data` JSONB sem SQL novo nem alteração de `RELATIONAL_DB_VERSION = 6`.
+- **QoL, Polimento Visual & Performance (9C):** Busca Global unificada (`CommandPalette`) cruzando catálogo, criadores, universos, notas/cenas/destaques e livros locais da Biblioteca com `useDeferredValue`, histórico das últimas 5 buscas, atalhos `/` e `Ctrl+K` e botão mobile rápido no shell; cartão tipográfico lazy **Seu Ritmo** (7 dias) na Home; `CoverImage` exibindo sempre cartaz tipográfico editorial com filete de mundo (nunca caixa cinza vazia); entrada fluida do `NativeSheet` respeitando `prefers-reduced-motion`; `content-visibility: auto` na Estante e na Biblioteca; memoização cirúrgica e remoção de `versioning.js` do bundle inicial.
+- **Auditoria de Bugs & Resiliência Offline (9D):** proteção monotônica contra condição de corrida em trocas rápidas de capítulo e `buildCfi` no leitor EPUB, cancelamento de busca e limpeza de timers no unmount, merge de marcadores por `cfi` preservando `excerpt` na restauração de backup, alinhamento de campos reais (`notes`/`favoriteScene`/`minutes`/`reexperiences`) na busca global e ritmo semanal, e degradação graciosa offline (zero chamadas HTTP) em Wikidata, TMDB e AniList.
+
 ## [2.8.0] - 2026-12-06
 
 **Resumo:** OmniPrism v2.8.0 — Akashic, Leitor E-ink, Share Studio, Review & Editorial UX:
