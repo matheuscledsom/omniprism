@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.8.0 (Akashic, Leitor E-ink, Share Studio, Review & Editorial UX): Leitor EPUB polido com rolagem contínua real, colunas sem vazamento e HUD auto-ocultável; Tempo de Leitura por livro e sessão com pausa de ociosidade e divisão à meia-noite; navegação enxuta de 5 abas com Configurações centralizadas; Perfil estilo feed com carrossel 1–10 imagens, Pins e Composer com prévia; Share Studio & Review unificados com fundo personalizado; ecossistema Xteink X4 Pro/Kindle/Kobo com clippings idempotentes, vocab.db e sementes cross-device; Akashic II (Universos Transmídia e Páginas de Diretores/Estúdios); e melhorias de QoL (atalhos de 1 toque, Continuar Leitura, flashcards silenciosos, prevenção de duplicatas e colar link/ISBN).',
+    'OmniPrism v2.9.0 (Leitor Pro, Mundos Ricos, QoL & Performance): Leitor EPUB Pro com sumário interativo e tempo restante do capítulo/livro, busca in-book com realce do termo, marcadores rápidos com trecho/CFI e rodapé discreto; experiência rica por mundo com tracker por temporada/arco e virada automática de temporada em Séries/Anime, Diário de Jogatina (sessões, loja e objetivo) em Jogos, resumo cinematográfico com local e reassistida rápida em Filmes, e filtros contextuais por mundo na Estante; Busca Global unificada (títulos, criadores, universos, notas/cenas e livros da Biblioteca + histórico de 5 buscas), cartão discreto Seu Ritmo (7 dias) na Home, polimento visual (cartaz tipográfico editorial sem caixas vazias e NativeSheet respeitando prefers-reduced-motion), otimizações de renderização e auditoria completa de integridade e modo offline.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Leitor EPUB Pro (9A): sumário interativo em NativeSheet/NativeGroupedList com capítulo atual, progresso e tempo restante (ritmo real ou 220 WPM), busca no livro destacando termos (insensível a acentos), marcadores rápidos com CFI/trecho inicial preservados no backup v2 e rodapé discreto auto-ocultável.',
+      'Mundos Ricos (9B): Séries/Anime com pílula T2 · Ep 14/24, arco atual, modo de acompanhamento, filtros de fillers e virada automática de temporada em 1 toque; Jogos com folha lazy de Diário de Jogatina (+30m/+1h/+2h/livre + nota), plataforma/loja/objetivo; Filmes com duração Xh Ym, diretor clicável, onde assistiu e reassistida rápida; e filtros contextuais por mundo na Estante.',
+      'QoL, Visual & Performance (9C): Busca Global unificada (catálogo, notas/cenas/destaques, universos e Biblioteca local) com atalhos / e Ctrl+K, acesso mobile rápido e histórico de 5 buscas; cartão tipográfico lazy Seu Ritmo (7 dias) na Home; CoverImage sempre com cartaz editorial tipográfico (sem caixa cinza vazia); NativeSheet animado respeitando prefers-reduced-motion; content-visibility: auto na Estante e Biblioteca e tree-shaking de versioning.js.',
+      'Auditoria & Resiliência Offline (9D): proteção contra corrida em trocas rápidas de capítulo e CFI no leitor EPUB, limpeza total de timers/AbortController no unmount, merge de marcadores por CFI sem perda de trecho no backup, correção de campos reais (notes/favoriteScene/minutes/reexperiences) na busca e ritmo semanal, e short-circuit offline limpo em Wikidata, TMDB e AniList.',
+    ],
+  },
+  {
+    version: '2.8.0',
+    codename: '',
+    label: 'v2.8.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.8.0 (Akashic, Leitor E-ink, Share Studio, Review & Editorial UX): Leitor EPUB polido com rolagem contínua real, colunas sem vazamento e HUD auto-ocultável; Tempo de Leitura por livro e sessão com pausa de ociosidade e divisão à meia-noite; navegação enxuta de 5 abas com Configurações centralizadas; Perfil estilo feed com carrossel 1–10 imagens, Pins e Composer com prévia; Share Studio & Review unificados com fundo personalizado; ecossistema Xteink X4 Pro/Kindle/Kobo com clippings idempotentes, vocab.db e sementes cross-device; Akashic II (Universos Transmídia e Páginas de Diretores/Estúdios); e melhorias de QoL (atalhos de 1 toque, Continuar Leitura, flashcards silenciosos, prevenção de duplicatas e colar link/ISBN).',
     highlights: [
       'Leitor EPUB/PDF/CBZ polido: paginação exata sem vazamento lateral, medida máxima editorial em paisagem, rolagem contínua real com carregamento adjacente, HUD auto-ocultável, cache LRU de layout e seleção rápida com Destacar, Vocabulário e Compartilhar Citação.',
       'Tempo de Leitura por livro e sessão: persistência de activeMs/localDate, ociosidade de 180 s, unificação de sessões < 2 min, divisão na meia-noite local, datas automáticas (início/conclusão/releituras) e preservação integral no backup v2.',

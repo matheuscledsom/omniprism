@@ -243,6 +243,46 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     pick('universeCanonType', 'universe_canon_type')
   );
 
+  // Mundos Ricos (v2.9.0 Etapa 9B — aditivos e opcionais no progress_data JSONB)
+  const currentArc = String(pick('currentArc', 'current_arc') || '').trim().slice(0, 80);
+  const rawAnimeMode = String(pick('animeWatchMode', 'anime_watch_mode') || '').trim();
+  const animeWatchMode = ['weekly', 'binge', 'waiting_season'].includes(rawAnimeMode)
+    ? rawAnimeMode
+    : '';
+  const rawFillers = Number(pick('skippedFillersCount', 'skipped_fillers_count'));
+  const skippedFillersCount = Number.isFinite(rawFillers) && rawFillers > 0 ? Math.round(rawFillers) : 0;
+
+  const gamePlatform = String(pick('gamePlatform', 'game_platform') || '').trim().slice(0, 48);
+  const gameStore = String(pick('gameStore', 'game_store') || '').trim().slice(0, 48);
+  const rawGameGoal = String(pick('gameGoal', 'game_goal') || '').trim();
+  const gameGoal = ['main_story', 'platinum_100', 'post_game', 'multiplayer'].includes(rawGameGoal)
+    ? rawGameGoal
+    : '';
+  const rawPlaySessions = pick('playSessions', 'play_sessions');
+  const playSessions = Array.isArray(rawPlaySessions)
+    ? rawPlaySessions
+        .filter((s) => s && typeof s === 'object' && Number(s.minutes ?? s.durationMinutes) > 0)
+        .slice(0, 120)
+        .map((s, idx) => {
+          const safeMins = Math.max(
+            1,
+            Math.min(1440, Math.round(Number(s.minutes ?? s.durationMinutes)))
+          );
+          return {
+            id: String(s.id || `gs-${idx}`),
+            minutes: safeMins,
+            hours: Math.round((safeMins / 60) * 100) / 100,
+            date: sanitizeShortIsoDate(s.date),
+            note: String(s.note || '').trim().slice(0, 200),
+            platform: String(s.platform || '').trim().slice(0, 48),
+            createdAt: typeof s.createdAt === 'string' ? s.createdAt : '',
+          };
+        })
+    : [];
+
+  const rawVenue = String(pick('watchVenue', 'watch_venue') || '').trim().toLowerCase();
+  const watchVenue = ['cinema', 'streaming', 'physical'].includes(rawVenue) ? rawVenue : '';
+
   return {
     versionType,
     medium,
@@ -260,6 +300,14 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     universeName,
     universeOrder,
     universeCanonType,
+    currentArc,
+    animeWatchMode,
+    skippedFillersCount,
+    gamePlatform,
+    gameStore,
+    gameGoal,
+    playSessions,
+    watchVenue,
   };
 }
 

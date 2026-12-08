@@ -120,6 +120,7 @@ export default defineConfig({
           '**/transmediaGraph-*.js',
           '**/entityDiscoveryService-*.js',
           '**/VocabularyFlashcardsSheet-*.js',
+          '**/GameSessionSheet-*.js',
         ],
         runtimeCaching: [
           {

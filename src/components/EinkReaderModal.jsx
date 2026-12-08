@@ -121,6 +121,14 @@ import {
   openEpubDocument,
   validateEpubHasReadableText,
 } from '../services/epubEngine.js';
+import {
+  buildInteractiveTocEntries,
+  createReaderBookmarkRecord,
+  formatChapterProgressBarLine,
+  READER_PRO_FALLBACK_WPM,
+  splitSearchSnippetParts,
+} from '../lib/readerProHelpers.js';
+import { NativeGroupedList } from './native/NativeGroupedList.jsx';
 import { NativeSegmentedControl } from './native/NativeSegmentedControl.jsx';
 import { NativeSheet } from './native/NativeSheet.jsx';
 
@@ -554,6 +562,8 @@ function EinkReaderModalInner({
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const searchAbortRef = useRef(null);
+  const chapterLoadTokenRef = useRef(0);
+  const isMountedRef = useRef(true);
 
   // Seleção de texto (destaque + dicionário)
   const [selectionState, setSelectionState] = useState(null); // { text, context }
@@ -730,9 +740,18 @@ function EinkReaderModalInner({
     };
   }, []);
 
-  // Limpa timers de gestos, feedback, Wake Lock e listeners do iframe ao desmontar
+  // Limpa timers de gestos, feedback, buscas, progresso, Wake Lock e listeners do iframe ao desmontar
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      chapterLoadTokenRef.current += 1;
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      if (progressThrottleRef.current) {
+        clearTimeout(progressThrottleRef.current);
+        progressThrottleRef.current = null;
+      }
       if (tapFlushTimerRef.current) clearTimeout(tapFlushTimerRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (bookmarkFeedbackTimerRef.current) clearTimeout(bookmarkFeedbackTimerRef.current);
@@ -1377,13 +1396,21 @@ function EinkReaderModalInner({
     }
   }, []);
 
-  // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo
+  // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo (protegido contra corrida em trocas rápidas)
   const loadEpubChapter = useCallback(async (chIndex, targetCharOffset = 0) => {
     const epubDoc = epubDocRef.current;
     if (!epubDoc) return;
+    const loadToken = ++chapterLoadTokenRef.current;
     const safeIdx = Math.max(0, Math.min(epubDoc.chapterCount - 1, chIndex));
     const prevChapterData = chapterDataRef.current;
     const data = await epubDoc.loadChapter(safeIdx);
+    if (
+      !isMountedRef.current ||
+      chapterLoadTokenRef.current !== loadToken ||
+      epubDocRef.current !== epubDoc
+    ) {
+      return;
+    }
     const safeOffset = Math.max(0, Math.min(data.charLength, targetCharOffset));
     currentChapterIndexRef.current = safeIdx;
     currentCharOffsetRef.current = safeOffset;
@@ -1392,7 +1419,14 @@ function EinkReaderModalInner({
     setChapterCharLengths(epubDoc.getChapterCharLengths());
     setChapterWordCounts(epubDoc.getChapterWordCounts());
     if (typeof epubDoc.buildCfi === 'function') {
-      epubDoc.buildCfi(safeIdx, safeOffset).then((cfi) => setCurrentCfi(cfi)).catch(() => {});
+      epubDoc
+        .buildCfi(safeIdx, safeOffset)
+        .then((cfi) => {
+          if (isMountedRef.current && chapterLoadTokenRef.current === loadToken) {
+            setCurrentCfi(cfi);
+          }
+        })
+        .catch(() => {});
     } else {
       setCurrentCfi(null);
     }
@@ -1666,6 +1700,35 @@ function EinkReaderModalInner({
     wpmInfo.wpm,
     prefs.mangaDirection,
     toc,
+  ]);
+
+  const tocProModel = useMemo(
+    () =>
+      buildInteractiveTocEntries({
+        toc,
+        chapterCharLengths,
+        chapterWordCounts,
+        currentChapterIndex,
+        currentCharOffset,
+        wpm: wpmInfo?.isDefault ? READER_PRO_FALLBACK_WPM : wpmInfo?.wpm || READER_PRO_FALLBACK_WPM,
+      }),
+    [toc, chapterCharLengths, chapterWordCounts, currentChapterIndex, currentCharOffset, wpmInfo]
+  );
+
+  const chapterFooterLine = useMemo(() => {
+    if (book?.format !== 'epub') return '';
+    return formatChapterProgressBarLine({
+      currentChapterIndex,
+      totalChapters: tocProModel.totalChapters,
+      chapterRemainingMin: tocProModel.chapterRemainingMin,
+      progressPct: progressSnapshot.progressPct,
+    });
+  }, [
+    book?.format,
+    currentChapterIndex,
+    tocProModel.totalChapters,
+    tocProModel.chapterRemainingMin,
+    progressSnapshot.progressPct,
   ]);
 
   // Troca de motor de leitura EPUB (por livro ou padrão global) preservando progresso e destaques
@@ -2793,9 +2856,11 @@ function EinkReaderModalInner({
     const list = Array.isArray(book?.bookmarks) ? book.bookmarks : [];
     return list.some((bm) => {
       if (book?.format === 'epub') {
+        const bmCh = bm.locator?.chapterIndex ?? bm.chapterIndex;
+        const bmOff = bm.locator?.charOffset ?? bm.charOffset ?? 0;
         return (
-          bm.locator?.chapterIndex === currentChapterIndex &&
-          Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+          bmCh === currentChapterIndex &&
+          Math.abs(bmOff - currentCharOffset) < 250
         );
       }
       return bm.page === progressSnapshot.currentPage;
@@ -2811,29 +2876,32 @@ function EinkReaderModalInner({
     if (wasBookmarked) {
       nextBookmarks = list.filter((bm) => {
         if (book.format === 'epub') {
+          const bmCh = bm.locator?.chapterIndex ?? bm.chapterIndex;
+          const bmOff = bm.locator?.charOffset ?? bm.charOffset ?? 0;
           return !(
-            bm.locator?.chapterIndex === currentChapterIndex &&
-            Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+            bmCh === currentChapterIndex &&
+            Math.abs(bmOff - currentCharOffset) < 250
           );
         }
         return bm.page !== progressSnapshot.currentPage;
       });
     } else {
-      nextBookmarks = [
-        {
-          id: createUuid(),
-          locator: progressSnapshot.locator,
-          page: progressSnapshot.currentPage,
-          engine: book.format === 'epub' ? activeEpubEngine : '',
-          label: `${progressSnapshot.chapterTitle} · Pág. ${progressSnapshot.currentPage}`,
-          createdAt: new Date().toISOString(),
-        },
-        ...list,
-      ];
+      const bmRecord = createReaderBookmarkRecord({
+        id: createUuid(),
+        locator: progressSnapshot.locator,
+        cfi: currentCfi || progressSnapshot.locator?.cfi || null,
+        chapterIndex: currentChapterIndex,
+        chapterTitle: progressSnapshot.chapterTitle,
+        page: progressSnapshot.currentPage,
+        plainText: chapterDataRef.current?.plainText || '',
+        charOffset: currentCharOffset,
+        engine: book.format === 'epub' ? activeEpubEngine : '',
+      });
+      nextBookmarks = [bmRecord, ...list];
     }
 
     const res = await updateBookFileMetadata(book.id, { bookmarks: nextBookmarks });
-    if (res.ok) {
+    if (res.ok && isMountedRef.current) {
       setBook((prev) => (prev ? { ...prev, bookmarks: nextBookmarks } : prev));
       setBookmarkFeedback(wasBookmarked ? 'Marcador removido' : 'Marcador salvo');
       if (bookmarkFeedbackTimerRef.current) {
@@ -3943,20 +4011,24 @@ function EinkReaderModalInner({
         </div>
       )}
 
-      {/* Rodapé discreto sempre visível em tabular-nums */}
+      {/* Rodapé discreto de capítulo (acompanha auto-ocultação do HUD em tabular-nums) */}
       <footer
         data-testid="reader-footer-status"
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 text-[11px] tabular-nums"
+        data-hud-visible={hudOpen ? 'true' : 'false'}
+        className={`flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 text-[11px] tabular-nums transition-opacity duration-150 motion-reduce:transition-none ${
+          hudOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
         style={{
           backgroundColor: themeTokens.background,
           borderColor: themeTokens.border,
           color: themeTokens.muted,
         }}
       >
-        <span className="truncate">{formattedProgressLine}</span>
+        <span data-testid="reader-chapter-footer" className="truncate">
+          {chapterFooterLine || formattedProgressLine}
+        </span>
         <span className="shrink-0">
-          Cap. {progressSnapshot.timeRemaining.chapterLabel} · Livro{' '}
-          {progressSnapshot.timeRemaining.bookLabel}
+          Livro {tocProModel.bookRemainingLabel}
         </span>
       </footer>
 
@@ -4278,7 +4350,7 @@ function EinkReaderModalInner({
         </div>
       </NativeSheet>
 
-      {/* Folha 2: Sumário (TOC) */}
+      {/* Folha 2: Sumário Interativo (TOC + Progresso e Tempo Restante) */}
       <NativeSheet
         isOpen={activeSheet === 'toc'}
         onClose={() => setActiveSheet(null)}
@@ -4288,56 +4360,98 @@ function EinkReaderModalInner({
         {toc.length === 0 ? (
           <p className="py-4 text-xs text-muted">Este livro não possui sumário embutido.</p>
         ) : (
-          <div className="divide-y divide-line rounded-[12px] border border-line bg-card">
-            {toc.map((entry) => {
-              const isActive =
-                book?.format === 'epub'
-                  ? entry.chapterIndex === currentChapterIndex
-                  : entry.pageIndex === fixedPageIndex;
-              return (
-                <button
-                  key={entry.id}
-                  ref={isActive ? activeTocItemRef : null}
-                  type="button"
-                  aria-current={isActive ? 'true' : undefined}
-                  data-testid={isActive ? 'reader-toc-active-item' : undefined}
-                  onClick={() => {
-                    hapticTap();
-                    if (book?.format === 'epub') {
-                      jumpToBookPosition({
-                        chapterIndex: entry.chapterIndex,
-                        charOffset: 0,
-                        reason: 'toc',
-                      });
-                    } else if (entry.pageIndex !== undefined) {
-                      jumpToBookPosition({
-                        pageIndex: entry.pageIndex,
-                        reason: 'toc',
-                      });
-                    }
-                    setActiveSheet(null);
-                    setHudOpen(false);
-                  }}
-                  className={`flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs ${
-                    isActive ? 'bg-elevated font-semibold text-accent' : 'text-ink hover:bg-app'
-                  }`}
-                >
-                  <span className="truncate">{entry.label}</span>
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {isActive && (
-                      <span className="rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
-                        Atual
-                      </span>
-                    )}
-                    {entry.pageIndex !== undefined && (
-                      <span className="tabular-nums text-[11px] text-subtle">
-                        Pág. {entry.pageIndex + 1}
-                      </span>
-                    )}
+          <div className="space-y-4">
+            {book?.format === 'epub' && (
+              <div
+                data-testid="reader-toc-summary"
+                className="space-y-2 rounded-[12px] border border-line bg-card p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                  <span className="font-semibold text-ink">
+                    Cap. {tocProModel.currentChapterNumber}/{tocProModel.totalChapters} ·{' '}
+                    {Math.round(progressSnapshot.progressPct)}% concluído
                   </span>
-                </button>
-              );
-            })}
+                  <span className="text-[11px] text-muted">
+                    {tocProModel.wpm} pal/min
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-150 motion-reduce:transition-none"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Math.round(progressSnapshot.progressPct)))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted">
+                  <span>Capítulo: {tocProModel.chapterRemainingLabel}</span>
+                  <span>Livro restante: {tocProModel.bookRemainingLabel}</span>
+                </div>
+              </div>
+            )}
+
+            <NativeGroupedList header={`Capítulos (${toc.length})`}>
+              {(book?.format === 'epub' ? tocProModel.entries : toc).map((entry) => {
+                const isActive =
+                  book?.format === 'epub'
+                    ? entry.isActive
+                    : entry.pageIndex === fixedPageIndex;
+                return (
+                  <button
+                    key={entry.id}
+                    ref={isActive ? activeTocItemRef : null}
+                    type="button"
+                    aria-current={isActive ? 'true' : undefined}
+                    data-testid={isActive ? 'reader-toc-active-item' : undefined}
+                    onClick={() => {
+                      hapticTap();
+                      if (book?.format === 'epub') {
+                        jumpToBookPosition({
+                          chapterIndex: entry.chapterIndex,
+                          charOffset: 0,
+                          reason: 'toc',
+                        });
+                      } else if (entry.pageIndex !== undefined) {
+                        jumpToBookPosition({
+                          pageIndex: entry.pageIndex,
+                          reason: 'toc',
+                        });
+                      }
+                      setActiveSheet(null);
+                      setHudOpen(false);
+                    }}
+                    className={`flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs ${
+                      isActive ? 'bg-elevated font-semibold text-accent' : 'text-ink hover:bg-app'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {book?.format === 'epub' && entry.isCompleted && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
+                      )}
+                      <span className="truncate">{entry.label}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                      {isActive && (
+                        <span className="rounded-[6px] bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink">
+                          Atual{book?.format === 'epub' ? ` · ${entry.chapterPct}%` : ''}
+                        </span>
+                      )}
+                      {book?.format === 'epub' ? (
+                        <span className="text-[11px] text-subtle">
+                          {entry.chapterRemainingLabel}
+                        </span>
+                      ) : (
+                        entry.pageIndex !== undefined && (
+                          <span className="text-[11px] text-subtle">
+                            Pág. {entry.pageIndex + 1}
+                          </span>
+                        )
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </NativeGroupedList>
           </div>
         )}
       </NativeSheet>
@@ -4405,7 +4519,21 @@ function EinkReaderModalInner({
                     className="block min-h-[52px] w-full space-y-1 px-3.5 py-2.5 text-left hover:bg-app"
                   >
                     <p className="text-[11px] font-semibold text-accent">{hit.chapterTitle}</p>
-                    <p className="text-xs leading-relaxed text-ink">{hit.snippet}</p>
+                    <p className="text-xs leading-relaxed text-ink">
+                      {splitSearchSnippetParts(hit.snippet, searchQuery).map((part, pIdx) =>
+                        part.matched ? (
+                          <mark
+                            key={`${hit.id}-m-${pIdx}`}
+                            data-testid="reader-search-hit-mark"
+                            className="rounded-[3px] bg-accent/25 px-0.5 font-semibold text-ink"
+                          >
+                            {part.text}
+                          </mark>
+                        ) : (
+                          <span key={`${hit.id}-t-${pIdx}`}>{part.text}</span>
+                        )
+                      )}
+                    </p>
                   </button>
                 ))}
               </div>
@@ -4597,14 +4725,22 @@ function EinkReaderModalInner({
                             setActiveSheet(null);
                             setHudOpen(false);
                           }}
-                          className="min-h-[44px] flex-1 text-left text-xs font-medium text-ink hover:text-accent"
+                          className="min-h-[44px] flex-1 space-y-0.5 text-left text-xs font-medium text-ink hover:text-accent"
                         >
-                          <span className="block">{bm.label || `Página ${bm.page || 1}`}</span>
-                          {bm.engine && (
-                            <span className="block text-[10px] text-subtle">
-                              Motor: {getEpubEngineMeta(bm.engine).shortLabel}
+                          <span className="block tabular-nums">
+                            {bm.label || `Página ${bm.page || 1}`}
+                          </span>
+                          {bm.excerpt && (
+                            <span className="line-clamp-2 block text-[11px] font-normal italic text-muted">
+                              “{bm.excerpt}”
                             </span>
                           )}
+                          <span className="block text-[10px] tabular-nums text-subtle">
+                            {bm.createdAt ? String(bm.createdAt).slice(0, 10) : ''}
+                            {bm.engine
+                              ? `${bm.createdAt ? ' · ' : ''}Motor: ${getEpubEngineMeta(bm.engine).shortLabel}`
+                              : ''}
+                          </span>
                         </button>
                       <button
                         type="button"

@@ -974,7 +974,20 @@ export async function restoreBookFilesFromBackup(
         hasLocalFile: true,
         coverDataUrl: existing.coverDataUrl || '',
         highlights: mergeBookHighlights(existing.highlights, stripped.highlights),
-        bookmarks: mergeUniqueByKey(existing.bookmarks, stripped.bookmarks, (x) => x?.id || x?.locator || x?.page),
+        bookmarks: mergeUniqueByKey(
+          existing.bookmarks,
+          stripped.bookmarks,
+          (x) =>
+            x?.id ||
+            x?.cfi ||
+            (typeof x?.locator === 'string'
+              ? x.locator
+              : x?.locator?.cfi ||
+                (x?.locator?.chapterIndex !== undefined
+                  ? `ch:${x.locator.chapterIndex}:${x.locator.charOffset || 0}`
+                  : null)) ||
+            x?.page
+        ),
         vocabulary: mergeUniqueByKey(
           existing.vocabulary,
           stripped.vocabulary,
@@ -1008,7 +1021,25 @@ function mergeUniqueByKey(curr = [], inc = [], keyFn) {
   for (const item of [...(Array.isArray(curr) ? curr : []), ...(Array.isArray(inc) ? inc : [])]) {
     if (!item) continue;
     const k = String(keyFn(item) || createUuid());
-    if (!map.has(k)) map.set(k, item);
+    if (!map.has(k)) {
+      map.set(k, item);
+    } else if (typeof item === 'object') {
+      const prev = map.get(k);
+      if (prev && typeof prev === 'object') {
+        const merged = { ...prev };
+        for (const [field, val] of Object.entries(item)) {
+          if (
+            (merged[field] === undefined || merged[field] === null || merged[field] === '') &&
+            val !== undefined &&
+            val !== null &&
+            val !== ''
+          ) {
+            merged[field] = val;
+          }
+        }
+        map.set(k, merged);
+      }
+    }
   }
   return Array.from(map.values());
 }

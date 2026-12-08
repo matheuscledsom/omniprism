@@ -1,5 +1,5 @@
 import { Compass, Globe, Link2, Plus, RefreshCw, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   getStatusConfigForDomain,
   inferDomainFromWork,
@@ -28,7 +28,7 @@ const SORT_MODE_OPTIONS = Object.freeze([
  * alternador Lançamento vs Cronológica com selo Canônico/Filler/Especial,
  * sugestões locais por franquia e consulta opcional pública da Wikidata.
  */
-export function WorkTransmediaSection({
+export const WorkTransmediaSection = memo(function WorkTransmediaSection({
   item,
   allItems = [],
   onSelectItem = null,
@@ -50,6 +50,12 @@ export function WorkTransmediaSection({
   const localSuggestions = useMemo(
     () => suggestLocalTransmediaLinks(item, allItems),
     [item, allItems]
+  );
+
+  // Obras exibidas no carrossel: prioriza conectadas de outros mundos; se todas estiverem no mesmo universo, exibe todas
+  const carouselWorks = useMemo(
+    () => (universe.hasUniverse ? universe.allWorks : []),
+    [universe.hasUniverse, universe.allWorks]
   );
 
   if (!item) return null;
@@ -83,6 +89,14 @@ export function WorkTransmediaSection({
       if (res.disabled) {
         showToast?.({
           message: 'Wikidata está desativada em Status das APIs.',
+          type: 'info',
+        });
+        setWikidataSuggestions([]);
+        return;
+      }
+      if (res.offline) {
+        showToast?.({
+          message: 'Sem conexão: os ecos locais continuam disponíveis offline.',
           type: 'info',
         });
         setWikidataSuggestions([]);
@@ -129,9 +143,6 @@ export function WorkTransmediaSection({
       type: 'success',
     });
   };
-
-  // Obras exibidas no carrossel: prioriza conectadas de outros mundos; se todas estiverem no mesmo universo, exibe todas
-  const carouselWorks = universe.hasUniverse ? universe.allWorks : [];
 
   return (
     <section
@@ -366,6 +377,6 @@ export function WorkTransmediaSection({
       </div>
     </section>
   );
-}
+});
 
 export default WorkTransmediaSection;

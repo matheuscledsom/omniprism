@@ -95,14 +95,21 @@ function mapTmdbMediaItemToCandidate(raw, directorName) {
  */
 export async function fetchDirectorFilmographyFromTmdb(
   directorName = '',
-  { tmdbKey = '', signal = undefined, fetchImpl = fetch, storage = null } = {}
+  { tmdbKey = '', signal = undefined, fetchImpl = fetch, storage = null, isOnline = undefined } = {}
 ) {
   const cleanName = String(directorName || '').trim();
   if (!cleanName || cleanName.length < 2) {
-    return { ok: false, disabled: false, sourceLabel: 'TMDB', results: [] };
+    return { ok: false, disabled: false, offline: false, sourceLabel: 'TMDB', results: [] };
   }
   if (!isProviderEnabled('tmdb', { storage })) {
-    return { ok: false, disabled: true, sourceLabel: 'TMDB', results: [] };
+    return { ok: false, disabled: true, offline: false, sourceLabel: 'TMDB', results: [] };
+  }
+  const resolvedOnline =
+    typeof isOnline === 'boolean'
+      ? isOnline
+      : typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!resolvedOnline) {
+    return { ok: false, disabled: false, offline: true, sourceLabel: 'TMDB', results: [] };
   }
 
   try {
@@ -209,14 +216,21 @@ query ($search: String) {
  */
 export async function fetchAnimeStudioCatalogFromAniList(
   studioName = '',
-  { signal = undefined, fetchImpl = fetch, storage = null } = {}
+  { signal = undefined, fetchImpl = fetch, storage = null, isOnline = undefined } = {}
 ) {
   const cleanName = String(studioName || '').trim();
   if (!cleanName || cleanName.length < 2) {
-    return { ok: false, disabled: false, sourceLabel: 'AniList', results: [] };
+    return { ok: false, disabled: false, offline: false, sourceLabel: 'AniList', results: [] };
   }
   if (!isProviderEnabled('anilist', { storage })) {
-    return { ok: false, disabled: true, sourceLabel: 'AniList', results: [] };
+    return { ok: false, disabled: true, offline: false, sourceLabel: 'AniList', results: [] };
+  }
+  const resolvedOnline =
+    typeof isOnline === 'boolean'
+      ? isOnline
+      : typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!resolvedOnline) {
+    return { ok: false, disabled: false, offline: true, sourceLabel: 'AniList', results: [] };
   }
 
   try {
@@ -289,9 +303,10 @@ export async function discoverEntityCatalogWorks({
   signal = undefined,
   fetchImpl = fetch,
   storage = null,
+  isOnline = undefined,
 } = {}) {
   if (role === 'director' && domain === 'cinema') {
-    return fetchDirectorFilmographyFromTmdb(name, { tmdbKey, signal, fetchImpl, storage });
+    return fetchDirectorFilmographyFromTmdb(name, { tmdbKey, signal, fetchImpl, storage, isOnline });
   }
 
   if (role === 'studio' && domain === 'cinema') {
@@ -299,12 +314,16 @@ export async function discoverEntityCatalogWorks({
       signal,
       fetchImpl,
       storage,
+      isOnline,
     });
+    if (anilistRes.offline) {
+      return anilistRes;
+    }
     if (anilistRes.ok && anilistRes.results.length > 0) {
       return anilistRes;
     }
-    return fetchDirectorFilmographyFromTmdb(name, { tmdbKey, signal, fetchImpl, storage });
+    return fetchDirectorFilmographyFromTmdb(name, { tmdbKey, signal, fetchImpl, storage, isOnline });
   }
 
-  return { ok: false, disabled: false, sourceLabel: null, results: [] };
+  return { ok: false, disabled: false, offline: false, sourceLabel: null, results: [] };
 }

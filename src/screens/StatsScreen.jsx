@@ -9,7 +9,7 @@ import {
   Target,
   TrendingUp,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { ReadingHeatmapWidget } from '../components/ReadingHeatmapWidget';
 import { VectorIcon } from '../components/VectorIcon';
@@ -139,13 +139,13 @@ export function StatsScreen({
     setBreakdownTab('primary');
   }, [cleanDomain, viewScope]);
 
-  const toggleSection = (sectionId) => {
+  const toggleSection = useCallback((sectionId) => {
     hapticTap();
     setOpenSections((prev) => ({
       ...prev,
       [sectionId]: !prev[sectionId],
     }));
-  };
+  }, []);
 
   // Carrega sessões reais de leitura do IndexedDB (`reading_sessions` da Biblioteca)
   useEffect(() => {
@@ -199,10 +199,13 @@ export function StatsScreen({
     [scopedItems, viewScope, cleanDomain]
   );
 
-  const activeDistributionRows =
-    breakdownTab === 'primary'
-      ? analytics.distribution.primaryRows
-      : analytics.distribution.secondaryRows;
+  const activeDistributionRows = useMemo(
+    () =>
+      breakdownTab === 'primary'
+        ? analytics.distribution.primaryRows
+        : analytics.distribution.secondaryRows,
+    [breakdownTab, analytics.distribution.primaryRows, analytics.distribution.secondaryRows]
+  );
 
   const activeDistributionTitle =
     breakdownTab === 'primary'
@@ -214,31 +217,37 @@ export function StatsScreen({
       ? analytics.distribution.primaryEmptyMessage
       : analytics.distribution.secondaryEmptyMessage;
 
-  const activeRankingRows = (
-    rankingMode === 'primary'
-      ? analytics.ranking.primaryRows
-      : analytics.ranking.secondaryRows
-  ).slice(0, 5);
+  const activeRankingRows = useMemo(
+    () =>
+      (rankingMode === 'primary'
+        ? analytics.ranking.primaryRows
+        : analytics.ranking.secondaryRows
+      ).slice(0, 5),
+    [rankingMode, analytics.ranking.primaryRows, analytics.ranking.secondaryRows]
+  );
 
   const activeRankingHeading =
     rankingMode === 'primary'
       ? analytics.ranking.primaryTabLabel
       : analytics.ranking.secondaryTabLabel;
 
-  const handleOpenShare = () => {
+  const handleOpenShare = useCallback(() => {
     hapticTap();
     onOpenWrapped?.(viewScope === 'global' ? 'global' : 'domain');
-  };
+  }, [onOpenWrapped, viewScope]);
 
-  const handleGoalChange = (domainId, nextTarget) => {
-    if (typeof onUpdateProfile !== 'function') return;
-    const nextAnnualGoal = updateDomainAnnualGoal(
-      profile?.annualGoal,
-      domainId,
-      nextTarget
-    );
-    onUpdateProfile({ annualGoal: nextAnnualGoal });
-  };
+  const handleGoalChange = useCallback(
+    (domainId, nextTarget) => {
+      if (typeof onUpdateProfile !== 'function') return;
+      const nextAnnualGoal = updateDomainAnnualGoal(
+        profile?.annualGoal,
+        domainId,
+        nextTarget
+      );
+      onUpdateProfile({ annualGoal: nextAnnualGoal });
+    },
+    [onUpdateProfile, profile?.annualGoal]
+  );
 
   return (
     <div className="space-y-3.5 pb-20">

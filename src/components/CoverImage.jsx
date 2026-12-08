@@ -1,5 +1,6 @@
 import { BookOpen, Clapperboard, Film, Gamepad2, Music, Tv } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { getDomainMeta } from '../config/domainConfig';
 import { isFlagEnabled } from '../config/flags';
 import { buildGeneratedPosterDataUri } from '../graphics/posterGenerator';
 import {
@@ -167,17 +168,14 @@ export const CoverImage = memo(function CoverImage({
 
   const aspectClass = resolveCoverAspectClass({ domain, workType, aspectRatio });
   const isSquare = aspectClass === 'aspect-square';
+  const domainAccent = domain ? getDomainMeta(domain)?.tintHex || 'var(--accent-color)' : 'var(--accent-color)';
+  const fallbackTag = badge || (releaseYear ? String(releaseYear) : '');
 
   return (
     <div
       className={`relative ${aspectClass} overflow-hidden rounded-[6px] border border-line bg-elevated select-none ${className}`}
     >
-      {hasPendingExternalSource ? (
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 motion-safe:animate-pulse bg-card"
-        />
-      ) : generatedFallbackUri && !isLoaded ? (
+      {generatedFallbackUri && !isLoaded && !hasPendingExternalSource ? (
         <img
           src={generatedFallbackUri}
           alt={title || 'Cartaz editorial gerado'}
@@ -185,20 +183,31 @@ export const CoverImage = memo(function CoverImage({
         />
       ) : (
         <div
-          className={`absolute inset-0 flex flex-col justify-between bg-card p-2.5 transition-opacity duration-150 ${
+          data-testid="cover-typographic-fallback"
+          className={`absolute inset-0 flex flex-col justify-between bg-card p-2.5 transition-opacity duration-150 motion-reduce:transition-none ${
             isLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
-          <div className="flex items-center justify-between gap-1">
-            <span className="flex h-6 w-6 items-center justify-center rounded-[4px] border border-line bg-app text-muted">
+          {/* Filete editorial semântico do mundo no topo do cartaz tipográfico */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[3px]"
+            style={{ backgroundColor: domainAccent }}
+          />
+          <div className="flex items-center justify-between gap-1 pt-0.5">
+            <span
+              className={`flex h-6 w-6 items-center justify-center rounded-[4px] border border-line bg-app text-muted ${
+                hasPendingExternalSource ? 'motion-safe:animate-pulse' : ''
+              }`}
+            >
               <FallbackIcon
                 className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'}
                 strokeWidth={1.5}
               />
             </span>
-            {!compact && badge && (
-              <span className="truncate rounded-[4px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium tracking-wider text-muted">
-                {badge}
+            {!compact && fallbackTag && (
+              <span className="truncate rounded-[4px] border border-line bg-app px-1.5 py-0.5 text-[10px] font-medium tabular-nums tracking-wider text-muted">
+                {fallbackTag}
               </span>
             )}
           </div>
@@ -206,7 +215,7 @@ export const CoverImage = memo(function CoverImage({
           <div className="space-y-1 border-t border-line pt-2">
             {title && (
               <p
-                className={`font-semibold leading-tight text-ink ${
+                className={`font-editorial font-semibold leading-tight text-ink ${
                   compact ? 'line-clamp-3 text-[10px]' : 'line-clamp-3 text-xs'
                 }`}
               >
@@ -246,7 +255,7 @@ export const CoverImage = memo(function CoverImage({
               }
             }}
             onError={handleImageError}
-            className={`relative h-full w-full object-cover transition-opacity duration-150 ${
+            className={`relative h-full w-full object-cover transition-opacity duration-150 motion-reduce:transition-none ${
               isLoaded ? 'opacity-100' : 'opacity-0'
             }`}
           />

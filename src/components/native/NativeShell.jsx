@@ -375,6 +375,7 @@ export function NativeShell({
               {showCommandPaletteButton && typeof onOpenCommandPalette === 'function' && (
                 <button
                   type="button"
+                  data-testid="shell-quick-search-btn"
                   onClick={() => {
                     hapticTap();
                     onOpenCommandPalette();

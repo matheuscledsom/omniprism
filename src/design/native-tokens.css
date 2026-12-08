@@ -399,10 +399,50 @@
     animation-timing-function: var(--native-ease-spring);
   }
 
+  /* Entrada fluida de NativeSheet respeitando prefers-reduced-motion e data-motion="reduced" */
+  @keyframes native-backdrop-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes native-sheet-slide-up {
+    from {
+      opacity: 0.72;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .native-sheet-backdrop-enter {
+    animation: native-backdrop-fade-in var(--native-dur-fast) var(--native-ease-standard) both;
+  }
+
+  .native-sheet-panel-enter {
+    animation: native-sheet-slide-up var(--native-dur-normal) var(--native-ease-spring) both;
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .native-sheet-backdrop-enter,
+    .native-sheet-panel-enter {
+      animation: none;
+    }
     ::view-transition-old(omniprism-active-cover),
     ::view-transition-new(omniprism-active-cover) {
       animation: none;
     }
+  }
+
+  :root[data-motion="reduced"] .native-sheet-backdrop-enter,
+  :root[data-motion="reduced"] .native-sheet-panel-enter,
+  [data-reduced-motion="true"].native-sheet-panel-enter,
+  [data-reduced-motion="true"].native-sheet-backdrop-enter {
+    animation: none;
   }
 }

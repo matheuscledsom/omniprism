@@ -2,7 +2,10 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
+  Clock,
   Edit3,
+  Film,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   UserCheck,
@@ -14,8 +17,13 @@ import {
   suggestGameFranchiseLink,
 } from '../../../lib/gameDepth';
 import { hapticSuccess, hapticTap } from '../../../lib/haptics';
+import {
+  MOVIE_WATCH_VENUE_OPTIONS,
+  formatMovieDurationHm,
+  getMovieWatchVenueLabel,
+} from '../../../lib/worldExperienceHelpers';
 import { fetchGameDepthWithFallback } from '../../../services/gameDepthService';
-import { isLoanOverdue } from '../../../utils/backlogHelpers';
+import { isEpisodicWork, isLoanOverdue } from '../../../utils/backlogHelpers';
 
 export const WORK_DETAILS_SECTION_ID = 'work-atmosphere-details-attribution';
 
@@ -31,14 +39,121 @@ export function WorkDetailsAndAttributionSection({
   rawgLoading,
   setRawgLoading,
   onOpenEditDrawer,
+  onOpenReexperienceSheet,
   onSelectEntity,
   onUpdateItem,
   showToast,
 }) {
   if (!item) return null;
 
+  const isMovie = workDomain === 'cinema' && !isEpisodicWork(item);
+  const movieDurationLabel = isMovie ? formatMovieDurationHm(item) : '';
+  const movieVenueLabel = isMovie
+    ? getMovieWatchVenueLabel(item.watchVenue || item.medium || '')
+    : '';
+  const movieDirector = isMovie ? String(item.director || item.creator || '').trim() : '';
+
   return (
     <div data-work-section-id={WORK_DETAILS_SECTION_ID} className="space-y-4">
+      {/* Ficha Cinematográfica Enxuta para Filmes (Duração, Ano, Diretor clicável, Onde assistiu e Reassistida) */}
+      {isMovie && (
+        <section
+          aria-label="Contexto de sessão e ficha cinematográfica"
+          data-testid="movie-cinematic-summary"
+          className="space-y-3 border border-line bg-card p-5"
+          style={{ borderRadius: 'var(--native-radius-lg)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Film className="h-4 w-4 text-accent" strokeWidth={1.5} />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Sessão &amp; Ficha Cinematográfica
+              </h2>
+            </div>
+            {typeof onOpenReexperienceSheet === 'function' && (
+              <button
+                type="button"
+                data-testid="movie-quick-rewatch-btn"
+                onClick={() => {
+                  hapticTap();
+                  onOpenReexperienceSheet();
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-ink transition-colors hover:bg-accent hover:text-accent-ink"
+              >
+                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.6} />
+                <span>Registrar reassistida</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+            {movieDurationLabel && (
+              <span className="inline-flex items-center gap-1 rounded-[8px] border border-line bg-app px-2.5 py-1 font-semibold text-ink">
+                <Clock className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+                <span>{movieDurationLabel}</span>
+              </span>
+            )}
+            {item.releaseYear && (
+              <span className="inline-flex items-center rounded-[8px] border border-line bg-app px-2.5 py-1 font-medium text-muted">
+                {item.releaseYear}
+              </span>
+            )}
+            {movieDirector && (
+              <button
+                type="button"
+                data-testid="movie-summary-director-link"
+                onClick={() => {
+                  hapticTap();
+                  onSelectEntity?.({
+                    name: movieDirector,
+                    role: 'director',
+                    domain: 'cinema',
+                  });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+              >
+                <span className="text-[10px] uppercase tracking-wider text-subtle">Dir.</span>
+                <span className="font-semibold">{movieDirector}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1.5 border-t border-line pt-3">
+            <span className="block text-[11px] font-medium text-muted">
+              Onde / Como assistiu{movieVenueLabel ? ` · ${movieVenueLabel}` : ''}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {MOVIE_WATCH_VENUE_OPTIONS.map((opt) => {
+                const active =
+                  (item.watchVenue || '').toLowerCase() === opt.id ||
+                  (!item.watchVenue && movieVenueLabel === opt.label);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      onUpdateItem?.(item.id, {
+                        watchVenue: active ? '' : opt.id,
+                        medium: active ? '' : opt.label,
+                      });
+                    }}
+                    className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-accent bg-accent/15 text-accent'
+                        : 'border-line bg-app text-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Atmosfera, Gêneros, Tags & Especificações (Modo Leitura Limpo) */}
       <section
         aria-label="Atmosfera, gêneros e ficha técnica"

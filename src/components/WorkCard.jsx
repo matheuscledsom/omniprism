@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   getStatusConfig,
   getWorkTypeLabel,
@@ -40,6 +40,19 @@ export const WorkCard = memo(function WorkCard({
   const titles = getDisplayTitles(item, titleMode);
   const creatorLabel =
     item.creator || item.director || item.studio || item.author || getWorkTypeLabel(item, domain);
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current) {
+        clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+      }
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const clearPress = () => {
     if (pressTimerRef.current) {
@@ -96,7 +109,7 @@ export const WorkCard = memo(function WorkCard({
               item={item}
               compact
               priority={priority}
-              className={`${domain === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] transition-transform duration-150 group-hover:scale-[1.015] ${
+              className={`${domain === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] transition-transform duration-150 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-[1.015] ${
                 selected ? 'ring-2 ring-accent' : ''
               }`}
             />

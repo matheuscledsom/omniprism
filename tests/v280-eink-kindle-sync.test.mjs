@@ -516,7 +516,7 @@ History will call us wives.
     assert.ok(libSrc.includes('AUTO_OPTIMIZE_IMPORT_STORAGE_KEY'));
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.8.0');
+    assert.equal(pkg.version, '2.9.0');
     assert.equal(RELATIONAL_DB_VERSION, 6);
   });
 });

@@ -41,6 +41,12 @@ import {
   slugifyUniverseId,
 } from '../../lib/akashicFields';
 import {
+  ANIME_WATCH_MODE_OPTIONS,
+  GAME_GOAL_OPTIONS,
+  GAME_STORE_ORIGINS,
+  MOVIE_WATCH_VENUE_OPTIONS,
+} from '../../lib/worldExperienceHelpers';
+import {
   buildEditionLinkPatch,
   getEditionBaseWorkId,
 } from '../../lib/bookEditions';
@@ -239,26 +245,107 @@ export function WorkEditSheet({
                     }
                   />
                 </div>
+
+                <label className="block sm:col-span-2">
+                  <span className="mb-1 block text-[11px] font-medium text-muted">
+                    Arco / Temporada atual (opcional)
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={item.currentArc || ''}
+                    onChange={(e) =>
+                      onUpdateItem(item.id, { currentArc: e.target.value })
+                    }
+                    placeholder="Ex.: Arco de Shibuya, Temporada de Inverno..."
+                    data-testid="edit-current-arc-input"
+                    className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                  />
+                </label>
+
+                {String(item.workType || '').toLowerCase() === 'anime' && (
+                  <>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-muted">
+                        Estado de acompanhamento
+                      </span>
+                      <select
+                        value={item.animeWatchMode || ''}
+                        onChange={(e) =>
+                          onUpdateItem(item.id, { animeWatchMode: e.target.value })
+                        }
+                        className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      >
+                        {ANIME_WATCH_MODE_OPTIONS.map((opt) => (
+                          <option key={opt.id || 'none'} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-app px-3 py-2">
+                      <span className="text-xs font-medium text-ink">Fillers pulados</span>
+                      <NativeStepper
+                        label="Fillers pulados"
+                        value={Number(item.skippedFillersCount || 0)}
+                        min={0}
+                        max={2000}
+                        step={1}
+                        largeStep={5}
+                        onChange={(nextVal) =>
+                          onUpdateItem(item.id, { skippedFillersCount: nextVal })
+                        }
+                      />
+                    </div>
+                  </>
+                )}
               </>
             ) : (
-              <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-app px-3 py-2 sm:col-span-2">
-                <span className="text-xs font-medium text-ink">
-                  Duração do Filme (min)
-                </span>
-                <NativeStepper
-                  label="Duração do Filme em minutos"
-                  value={Number(item.runtimeMinutes || 0)}
-                  min={0}
-                  max={1200}
-                  step={5}
-                  formatValue={(v) => (v > 0 ? `${v} min` : '—')}
-                  onChange={(nextVal) =>
-                    onUpdateItem(item.id, {
-                      runtimeMinutes: nextVal > 0 ? nextVal : null,
-                    })
-                  }
-                />
-              </div>
+              <>
+                <div className="flex items-center justify-between gap-2 rounded-[12px] border border-line bg-app px-3 py-2">
+                  <span className="text-xs font-medium text-ink">
+                    Duração do Filme (min)
+                  </span>
+                  <NativeStepper
+                    label="Duração do Filme em minutos"
+                    value={Number(item.runtimeMinutes || 0)}
+                    min={0}
+                    max={1200}
+                    step={5}
+                    formatValue={(v) => (v > 0 ? `${v} min` : '—')}
+                    onChange={(nextVal) =>
+                      onUpdateItem(item.id, {
+                        runtimeMinutes: nextVal > 0 ? nextVal : null,
+                      })
+                    }
+                  />
+                </div>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium text-muted">
+                    Onde / Como assistiu
+                  </span>
+                  <select
+                    value={item.watchVenue || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const found = MOVIE_WATCH_VENUE_OPTIONS.find((o) => o.id === val);
+                      onUpdateItem(item.id, {
+                        watchVenue: val,
+                        ...(found ? { medium: found.label } : {}),
+                      });
+                    }}
+                    className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                  >
+                    <option value="">Não informado</option>
+                    {MOVIE_WATCH_VENUE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
             )
           ) : workDomain === 'reading' ? (
             <>
@@ -337,8 +424,13 @@ export function WorkEditSheet({
                   Plataforma Jogada
                 </span>
                 <select
-                  value={item.platform || ''}
-                  onChange={(e) => onUpdateItem(item.id, { platform: e.target.value })}
+                  value={item.gamePlatform || item.platform || ''}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, {
+                      platform: e.target.value,
+                      gamePlatform: e.target.value,
+                    })
+                  }
                   className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
                 >
                   <option value="">{GAME_PLATFORM_UNSET_LABEL}</option>
@@ -376,6 +468,46 @@ export function WorkEditSheet({
                   {Array.from(new Set([...GAME_EDITION_TYPES, 'GOTY'])).map((ed) => (
                     <option key={ed} value={ed}>
                       {ed}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-muted">
+                  Loja / Origem
+                </span>
+                <select
+                  value={item.gameStore || ''}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, { gameStore: e.target.value })
+                  }
+                  className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                >
+                  <option value="">Não informada</option>
+                  {GAME_STORE_ORIGINS.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-muted">
+                  Objetivo Atual
+                </span>
+                <select
+                  value={item.gameGoal || ''}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, { gameGoal: e.target.value })
+                  }
+                  className="min-h-[44px] w-full rounded-[12px] border border-line bg-app px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                >
+                  <option value="">Não definido</option>
+                  {GAME_GOAL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>

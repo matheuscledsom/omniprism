@@ -33,13 +33,18 @@ const ReleaseHistoryModal = lazy(() =>
     default: m.ReleaseHistoryModal,
   }))
 );
+const HomeWeeklyRhythmCard = lazy(() =>
+  import('../components/HomeWeeklyRhythmCard').then((m) => ({
+    default: m.HomeWeeklyRhythmCard,
+  }))
+);
 import { StarRatingDisplay } from '../components/StarRatingPicker';
 import {
   domainConfig,
   getDomainVocabulary,
   inferDomainFromWork,
 } from '../config/domainConfig';
-import { CODICE_RELEASE } from '../config/versioning';
+import { OMNIPRISM_VERSION_LABEL } from '../config/appVersion';
 import { useToast } from '../context/ToastContext';
 import { hapticSuccess, hapticTap } from '../lib/haptics';
 import { getOneTapCardQuickAction } from '../lib/quickProgressMeta';
@@ -58,6 +63,8 @@ export function HomeScreen({
   activeDomain = 'cinema',
   onSelectDomain,
   profile = null,
+  readingSessions = [],
+  dailyLogs = {},
   loading = false,
   themeMode = 'dark',
   geminiKey = '',
@@ -461,6 +468,16 @@ export function HomeScreen({
             )}
           </section>
 
+          {/* Resumo semanal discreto "Seu Ritmo" (7 dias, carregado sob demanda) */}
+          <Suspense fallback={null}>
+            <HomeWeeklyRhythmCard
+              items={items}
+              readingSessions={readingSessions}
+              dailyLogs={dailyLogs}
+              domainFilter={homeFilterDomain}
+            />
+          </Suspense>
+
           {/* Confirmação ao avançar +1 Ep alcançando/passando o total conhecido */}
           {completionPrompt?.work && (
             <div
@@ -742,7 +759,7 @@ export function HomeScreen({
           className="inline-flex min-h-[44px] items-center justify-center px-3 text-[11px] tabular-nums underline-offset-2 hover:underline"
           style={{ color: 'var(--text-secondary)' }}
         >
-          {domainConfig.appName} · {CODICE_RELEASE.label}
+          {domainConfig.appName} · {OMNIPRISM_VERSION_LABEL}
         </button>
       </footer>
 

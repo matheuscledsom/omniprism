@@ -160,6 +160,7 @@ export function ensureWorkDetailSectionsRegistered() {
             rawgLoading={ctx.rawgLoading}
             setRawgLoading={ctx.setRawgLoading}
             onOpenEditDrawer={ctx.onOpenEditDrawer}
+            onOpenReexperienceSheet={ctx.onOpenReexperienceSheet}
             onSelectEntity={ctx.onSelectEntity}
             onUpdateItem={ctx.onUpdateItem}
             showToast={ctx.showToast}
@@ -468,6 +469,7 @@ export function renderFallbackWorkSections(slot, ctx) {
             rawgLoading={ctx.rawgLoading}
             setRawgLoading={ctx.setRawgLoading}
             onOpenEditDrawer={ctx.onOpenEditDrawer}
+            onOpenReexperienceSheet={ctx.onOpenReexperienceSheet}
             onSelectEntity={ctx.onSelectEntity}
             onUpdateItem={ctx.onUpdateItem}
             showToast={ctx.showToast}

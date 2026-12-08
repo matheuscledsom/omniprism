@@ -1612,6 +1612,10 @@ export function App() {
 
       if (e.key === '/' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
+        if (featureFlags.commandPalette) {
+          setPaletteOpen(true);
+          return;
+        }
         setActiveTab('list');
         requestAnimationFrame(() => {
           document.querySelector('input[aria-label="Buscar obras no catálogo"]')?.focus();
@@ -3408,6 +3412,13 @@ export function App() {
               onSelectCollection={(colId) => {
                 setRequestedCollectionId(colId);
                 handleChangeTabWithHistory('list');
+              }}
+              onSelectLibraryBook={(book) => {
+                if (book?.workId) {
+                  handleOpenWorkDetail(book.workId);
+                } else {
+                  handleChangeTabWithHistory('library');
+                }
               }}
               onOpenThemeStudio={handleOpenAppearanceSettings}
               onExportBackup={handleSaveBackupCopyNow}
