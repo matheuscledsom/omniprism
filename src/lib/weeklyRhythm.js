@@ -149,7 +149,7 @@ export function computeWeeklyRhythmSummary({
     const dom = inferDomainFromWork(item);
     if (domainFilter !== 'all' && dom !== domainFilter) continue;
 
-    // Sessões de jogatina (v2.9.0 9B)
+    // Sessões de jogatina (v2.9.0 9B: `minutes` oficial + `durationMinutes` compatível)
     if (dom === 'games' && Array.isArray(item.playSessions)) {
       for (const ps of item.playSessions) {
         if (!ps) continue;
@@ -157,7 +157,11 @@ export function computeWeeklyRhythmSummary({
           getLocalDateKeyFromTimestamp(ps.date) ||
           getLocalDateKeyFromTimestamp(ps.createdAt);
         if (!psDay || !windowSet.has(psDay)) continue;
-        const mins = Math.max(0, Number(ps.durationMinutes) || 0);
+        const mins = Math.max(
+          0,
+          Number(ps.minutes ?? ps.durationMinutes) ||
+            (Number(ps.hours) > 0 ? Math.round(Number(ps.hours) * 60) : 0)
+        );
         if (mins > 0) {
           gamesMinutes += mins;
           gamesSessionsCount += 1;
@@ -166,17 +170,25 @@ export function computeWeeklyRhythmSummary({
       }
     }
 
-    // Reassistidas em cinema/séries nos últimos 7 dias
-    if (dom === 'cinema' && Array.isArray(item.rewatchLogs)) {
-      for (const rw of item.rewatchLogs) {
-        const rwDay =
-          typeof rw === 'string'
-            ? getLocalDateKeyFromTimestamp(rw)
-            : getLocalDateKeyFromTimestamp(rw?.date || rw?.watchedAt);
-        if (rwDay && windowSet.has(rwDay)) {
-          cinemaRewatchesCount += 1;
-          activeDayKeys.add(rwDay);
-        }
+    // Reassistidas / releituras (`reexperiences` Akashic + `rereads` + `rewatchLogs`) nos últimos 7 dias
+    const reexperienceEntries = [
+      ...(Array.isArray(item.reexperiences) ? item.reexperiences : []),
+      ...(Array.isArray(item.rereads) ? item.rereads : []),
+      ...(Array.isArray(item.rewatchLogs) ? item.rewatchLogs : []),
+    ];
+    for (const rw of reexperienceEntries) {
+      const rwDay =
+        typeof rw === 'string'
+          ? getLocalDateKeyFromTimestamp(rw)
+          : getLocalDateKeyFromTimestamp(
+              rw?.completedAt || rw?.date || rw?.watchedAt || rw?.startedAt
+            );
+      if (rwDay && windowSet.has(rwDay)) {
+        activeDayKeys.add(rwDay);
+        if (dom === 'cinema') cinemaRewatchesCount += 1;
+        else if (dom === 'reading') readingWorksCount += 1;
+        else if (dom === 'games') gamesWorksCount += 1;
+        else if (dom === 'music') musicWorksCount += 1;
       }
     }
 

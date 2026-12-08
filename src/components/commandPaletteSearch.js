@@ -74,9 +74,12 @@ export function clearRecentGlobalSearches(storage = null) {
 
 function collectWorkNotesAndQuotes(item) {
   const chunks = [];
+  if (item.notes) chunks.push(String(item.notes));
   if (item.personalNotes) chunks.push(String(item.personalNotes));
   if (item.review) chunks.push(String(item.review));
+  if (item.favoriteScene) chunks.push(String(item.favoriteScene));
   if (item.favoriteQuote) chunks.push(String(item.favoriteQuote));
+  if (item.checkpoint) chunks.push(String(item.checkpoint));
   if (Array.isArray(item.quotes)) {
     for (const q of item.quotes) {
       if (typeof q === 'string' && q.trim()) chunks.push(q);

@@ -562,6 +562,8 @@ function EinkReaderModalInner({
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const searchAbortRef = useRef(null);
+  const chapterLoadTokenRef = useRef(0);
+  const isMountedRef = useRef(true);
 
   // Seleção de texto (destaque + dicionário)
   const [selectionState, setSelectionState] = useState(null); // { text, context }
@@ -738,9 +740,18 @@ function EinkReaderModalInner({
     };
   }, []);
 
-  // Limpa timers de gestos, feedback, Wake Lock e listeners do iframe ao desmontar
+  // Limpa timers de gestos, feedback, buscas, progresso, Wake Lock e listeners do iframe ao desmontar
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      chapterLoadTokenRef.current += 1;
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      if (progressThrottleRef.current) {
+        clearTimeout(progressThrottleRef.current);
+        progressThrottleRef.current = null;
+      }
       if (tapFlushTimerRef.current) clearTimeout(tapFlushTimerRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (bookmarkFeedbackTimerRef.current) clearTimeout(bookmarkFeedbackTimerRef.current);
@@ -1385,13 +1396,21 @@ function EinkReaderModalInner({
     }
   }, []);
 
-  // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo
+  // EPUB: troca de capítulo + pré-carga ociosa do próximo capítulo (protegido contra corrida em trocas rápidas)
   const loadEpubChapter = useCallback(async (chIndex, targetCharOffset = 0) => {
     const epubDoc = epubDocRef.current;
     if (!epubDoc) return;
+    const loadToken = ++chapterLoadTokenRef.current;
     const safeIdx = Math.max(0, Math.min(epubDoc.chapterCount - 1, chIndex));
     const prevChapterData = chapterDataRef.current;
     const data = await epubDoc.loadChapter(safeIdx);
+    if (
+      !isMountedRef.current ||
+      chapterLoadTokenRef.current !== loadToken ||
+      epubDocRef.current !== epubDoc
+    ) {
+      return;
+    }
     const safeOffset = Math.max(0, Math.min(data.charLength, targetCharOffset));
     currentChapterIndexRef.current = safeIdx;
     currentCharOffsetRef.current = safeOffset;
@@ -1400,7 +1419,14 @@ function EinkReaderModalInner({
     setChapterCharLengths(epubDoc.getChapterCharLengths());
     setChapterWordCounts(epubDoc.getChapterWordCounts());
     if (typeof epubDoc.buildCfi === 'function') {
-      epubDoc.buildCfi(safeIdx, safeOffset).then((cfi) => setCurrentCfi(cfi)).catch(() => {});
+      epubDoc
+        .buildCfi(safeIdx, safeOffset)
+        .then((cfi) => {
+          if (isMountedRef.current && chapterLoadTokenRef.current === loadToken) {
+            setCurrentCfi(cfi);
+          }
+        })
+        .catch(() => {});
     } else {
       setCurrentCfi(null);
     }
@@ -2830,9 +2856,11 @@ function EinkReaderModalInner({
     const list = Array.isArray(book?.bookmarks) ? book.bookmarks : [];
     return list.some((bm) => {
       if (book?.format === 'epub') {
+        const bmCh = bm.locator?.chapterIndex ?? bm.chapterIndex;
+        const bmOff = bm.locator?.charOffset ?? bm.charOffset ?? 0;
         return (
-          bm.locator?.chapterIndex === currentChapterIndex &&
-          Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+          bmCh === currentChapterIndex &&
+          Math.abs(bmOff - currentCharOffset) < 250
         );
       }
       return bm.page === progressSnapshot.currentPage;
@@ -2848,9 +2876,11 @@ function EinkReaderModalInner({
     if (wasBookmarked) {
       nextBookmarks = list.filter((bm) => {
         if (book.format === 'epub') {
+          const bmCh = bm.locator?.chapterIndex ?? bm.chapterIndex;
+          const bmOff = bm.locator?.charOffset ?? bm.charOffset ?? 0;
           return !(
-            bm.locator?.chapterIndex === currentChapterIndex &&
-            Math.abs((bm.locator?.charOffset || 0) - currentCharOffset) < 250
+            bmCh === currentChapterIndex &&
+            Math.abs(bmOff - currentCharOffset) < 250
           );
         }
         return bm.page !== progressSnapshot.currentPage;
@@ -2871,7 +2901,7 @@ function EinkReaderModalInner({
     }
 
     const res = await updateBookFileMetadata(book.id, { bookmarks: nextBookmarks });
-    if (res.ok) {
+    if (res.ok && isMountedRef.current) {
       setBook((prev) => (prev ? { ...prev, bookmarks: nextBookmarks } : prev));
       setBookmarkFeedback(wasBookmarked ? 'Marcador removido' : 'Marcador salvo');
       if (bookmarkFeedbackTimerRef.current) {

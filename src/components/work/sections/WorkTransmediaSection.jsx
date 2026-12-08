@@ -94,6 +94,14 @@ export const WorkTransmediaSection = memo(function WorkTransmediaSection({
         setWikidataSuggestions([]);
         return;
       }
+      if (res.offline) {
+        showToast?.({
+          message: 'Sem conexão: os ecos locais continuam disponíveis offline.',
+          type: 'info',
+        });
+        setWikidataSuggestions([]);
+        return;
+      }
       setWikidataSuggestions(res.suggestions || []);
       if (!res.suggestions || res.suggestions.length === 0) {
         showToast?.({

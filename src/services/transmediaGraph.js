@@ -320,15 +320,23 @@ function inferDomainFromWikidataDescription(desc = '') {
  */
 export async function fetchWikidataTransmediaSuggestions(
   work = null,
-  { allItems = [], signal = undefined, fetchImpl = fetch, storage = null } = {}
+  { allItems = [], signal = undefined, fetchImpl = fetch, storage = null, isOnline = undefined } = {}
 ) {
   if (!isProviderEnabled('wikidata', { storage })) {
-    return { ok: false, disabled: true, suggestions: [] };
+    return { ok: false, disabled: true, offline: false, suggestions: [] };
+  }
+
+  const resolvedOnline =
+    typeof isOnline === 'boolean'
+      ? isOnline
+      : typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!resolvedOnline) {
+    return { ok: false, disabled: false, offline: true, suggestions: [] };
   }
 
   const query = String(work?.franchiseName || work?.universeName || work?.title || '').trim();
   if (query.length < 2) {
-    return { ok: false, disabled: false, suggestions: [] };
+    return { ok: false, disabled: false, offline: false, suggestions: [] };
   }
 
   try {
