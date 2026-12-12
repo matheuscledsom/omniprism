@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.10.0 (Central Kindle, Bento Metrics & Interactive Sheets): Central Kindle completa com preparo Send-to-Kindle (NCX+NAV, Dublin Core, imagens <= 800 px, nome limpo Autor - Titulo.epub, lote .zip e compartilhamento direto para o app Kindle), sincronia USB unificada (My Clippings.txt + vocab.db juntos), pareamento fuzzy inteligente com auto-catalogação, reconciliação segura sem regressão, atalho direto para Flashcards e cartão do dispositivo Kindle no backup v2; motor analítico unificado com heatmap diário, streak e CSV UTF-8 com BOM; novo Bento Dashboard editorial na aba Métricas (KPIs 2x2, heatmap 16/24 semanas, barras arredondadas com padrão diagonal hachurado e arco semicircular); e Modo Sheets interativo com 9 colunas ordenáveis, edição inline de Status/Nota/Progresso, barra de fórmulas fx ao vivo e janela incremental de 40 linhas.',
+    'OmniPrism v2.11.0 (Estúdio E-Ink: Mangá & HQ no Kindle 2024 · Livros no Xteink X4 Pro): motor de imagem E-ink 100% client-side com perfis dedicados Kindle Basic 2024 (1072×1448 · 300 PPI · 16 tons) e Xteink X4 Pro (480×800 · 219 PPI · 4 tons nativos), auto-crop inteligente com limite de 8% e modo mediana do capítulo, divisor de páginas duplas RTL/LTR, fatiador de webtoon por gutter, limpeza de scan, detector de páginas em branco/duplicadas e encoder BMP 24-bit próprio; conversor completo de CBZ/PDF/EPUB/imagens para EPUB 3 Fixed-Layout RTL, PDF reserva próprio e CBZ otimizado com junção de capítulos, divisão automática acima de 190 MB e fila de lote cancelável; Estúdio de Livros Xteink X4 Pro (sem opções de mangá) com otimizador EPUB, verificador local, tela de descanso 480×800 em 4 tons (JPG/BMP) e exportação organizada para cartão SD FAT32; e Estúdio E-ink unificado na Biblioteca com prévia Antes/Depois e simulador Kindle RTL.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Motor de Imagem E-ink (11A): núcleo puro em luminância para Kindle 2024 (1072×1448 · 16 tons · stepped downsampling + anti-moiré + nitidez 0,25) e Xteink X4 Pro (480×800 · 4 tons · curva gamma 1,18), auto-crop com limite 8%/lado e chapter-median, spreads RTL/LTR, fatiador de webtoon por gutter branco, limpeza (auto-níveis/papel branco/despeckle), detector de branco/duplicadas e encoder BMP 24-bit.',
+      'Conversor de Mangá & HQ para Kindle 2024 (11B): entradas CBZ/ZIP, PDF (pdfjs-dist lazy), EPUB e imagens/pasta com naturalSort e detecção graciosa de CBR; saídas EPUB 3 Fixed-Layout RTL/LTR com metadados Amazon, PDF 1.4 mínimo próprio com xref exato e CBZ otimizado; junção de capítulos em volume com TOC, divisão acima de 190 MB e fila cancelável.',
+      'Estúdio de Livros Xteink X4 Pro (11C): otimizador EPUB (imagens <= 480 px JPEG baseline, 4 tons, CSS limpo, TOC NAV+NCX), verificador local (Pronto/Atenção/Não recomendado), gerador de tela de descanso 480×800 (nanquim, tons limpos, ruído fino em JPG e BMP) e exportação Autor/Série em .zip FAT32 para cartão SD.',
+      'Estúdio E-ink Unificado & Auditoria (11D–11E): folha lazy na Biblioteca alternando Kindle 2024 × Xteink X4 Pro (zero mangá na UI do Xteink), prévia Antes/Depois em 3 amostras, simulador Kindle RTL, revogação estrita de ObjectURLs/canvas, zero vazamento no bundle inicial e DB v6 intacta.',
+    ],
+  },
+  {
+    version: '2.10.0',
+    codename: '',
+    label: 'v2.10.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.10.0 (Central Kindle, Bento Metrics & Interactive Sheets): Central Kindle completa com preparo Send-to-Kindle (NCX+NAV, Dublin Core, imagens <= 800 px, nome limpo Autor - Titulo.epub, lote .zip e compartilhamento direto para o app Kindle), sincronia USB unificada (My Clippings.txt + vocab.db juntos), pareamento fuzzy inteligente com auto-catalogação, reconciliação segura sem regressão, atalho direto para Flashcards e cartão do dispositivo Kindle no backup v2; motor analítico unificado com heatmap diário, streak e CSV UTF-8 com BOM; novo Bento Dashboard editorial na aba Métricas (KPIs 2x2, heatmap 16/24 semanas, barras arredondadas com padrão diagonal hachurado e arco semicircular); e Modo Sheets interativo com 9 colunas ordenáveis, edição inline de Status/Nota/Progresso, barra de fórmulas fx ao vivo e janela incremental de 40 linhas.',
     highlights: [
       'Central Kindle Completa (10A): preparo 1-toque ou lote para Send-to-Kindle sintetizando TOC NCX + NAV e dc:language, nome limpo Autor - Titulo.epub, download USB e Compartilhar para App Kindle; sincronia USB unificada de My Clippings.txt + vocab.db; pareamento fuzzy com + Catalogar automaticamente; reconciliação sem regressão (>= 98% conclui); atalho direto para Flashcards e cartão do dispositivo Kindle salvo em profile.einkDevices / backup v2.',
       'Motor Analítico Unificado (10B): filtros compartilhados (mundo, status, período, nota mínima e busca), ordenação multi-coluna determinística, fórmulas CONT/MÉDIA/SOMA/CONCLUÍDO %, cálculo de streak, matriz de heatmap 16/24 semanas e exportação CSV UTF-8 com BOM para Google Sheets.',
