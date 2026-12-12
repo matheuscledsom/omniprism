@@ -40,6 +40,11 @@ const BentoMetricsDashboard = lazy(() =>
     default: m.BentoMetricsDashboard,
   }))
 );
+const MetricsSheetsView = lazy(() =>
+  import('../components/metrics/MetricsSheetsView.jsx').then((m) => ({
+    default: m.MetricsSheetsView,
+  }))
+);
 
 const VIEW_MODE_OPTIONS = Object.freeze([
   { value: 'metrics', label: 'Métricas' },
@@ -472,11 +477,16 @@ export function StatsScreen({
       </div>
 
       {viewMode === 'sheets' ? (
-        <div
-          data-testid="stats-sheets-container"
-          className="rounded-[16px] border border-line bg-card p-4 text-xs text-muted"
-        >
-          Modo Sheets carregando...
+        <div data-testid="stats-sheets-container">
+          <Suspense fallback={<NativeSkeleton variant="card" count={2} />}>
+            <MetricsSheetsView
+              filteredItems={filteredItemsForViews}
+              bookReadingSessions={bookReadingSessions}
+              libraryBooks={libraryBooks}
+              onUpdateItem={onUpdateItem}
+              onSelectItem={onSelectItem}
+            />
+          </Suspense>
         </div>
       ) : (
         <>

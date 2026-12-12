@@ -1094,3 +1094,153 @@ export function exportFilteredWorksToCsv(
 
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
+
+const INLINE_STATUS_CYCLE = Object.freeze([
+  'in_progress',
+  'completed',
+  'planned',
+  'paused',
+]);
+
+/**
+ * Alterna o status inline no Modo Sheets (`Em andamento -> Concluído -> Planejado -> Pausado`),
+ * devolvendo o patch pronto para `onUpdateItem(work.id, patch)`.
+ */
+export function buildNextSheetStatusPatch(work = {}, nowIso = new Date().toISOString()) {
+  const current = resolveCanonicalWorkStatus(work);
+  const idx = INLINE_STATUS_CYCLE.indexOf(current);
+  const nextCanonical = INLINE_STATUS_CYCLE[(idx + 1) % INLINE_STATUS_CYCLE.length];
+  const nextInternal = canonicalStatusToInternalStatus(nextCanonical);
+  const todayIso = String(nowIso).slice(0, 10);
+
+  if (nextCanonical === 'completed') {
+    return {
+      status: 'completed',
+      progress: 100,
+      completedDate: work.completedDate || todayIso,
+      firstCompletedAt: work.firstCompletedAt || nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  return {
+    status: nextInternal,
+    ...(nextCanonical === 'planned' ? { progress: 0 } : {}),
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Gera patch de nota (escala 0..5 estrelas -> 0..100 interno) para edição inline no Modo Sheets.
+ */
+export function buildSheetRatingPatch(starsValue = null, nowIso = new Date().toISOString()) {
+  if (starsValue === null || starsValue === undefined || starsValue === '') {
+    return {
+      rating: null,
+      ratingSource: null,
+      updatedAt: nowIso,
+    };
+  }
+  const safeStars = Math.max(0.5, Math.min(5, Math.round(Number(starsValue) * 2) / 2));
+  return {
+    rating: Math.round(safeStars * 20),
+    ratingSource: 'manual',
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Gera patch de progresso (ajuste exato em % ou avanço rápido `+1` conforme o mundo)
+ * para edição inline no Modo Sheets, concluindo automaticamente ao atingir 100%.
+ */
+export function buildSheetProgressPatch(
+  work = {},
+  { nextPct = null, quickStep = false } = {},
+  nowIso = new Date().toISOString()
+) {
+  const domain = inferDomainFromWork(work);
+  const todayIso = String(nowIso).slice(0, 10);
+
+  if (quickStep) {
+    if (
+      domain === 'cinema' &&
+      (work.workType === 'series' || work.workType === 'anime' || Number(work.totalEpisodes) > 0)
+    ) {
+      const nextEp = Math.max(0, Math.round(Number(work.currentEpisode) || 0)) + 1;
+      const totalEp = Number(work.totalEpisodes) || 0;
+      const pct = totalEp > 0 ? Math.min(100, Math.round((nextEp / totalEp) * 100)) : Math.min(100, (Number(work.progress) || 0) + 10);
+      const done = totalEp > 0 && nextEp >= totalEp;
+      return {
+        currentEpisode: totalEp > 0 ? Math.min(totalEp, nextEp) : nextEp,
+        progress: done ? 100 : pct,
+        status: done ? 'completed' : 'playing',
+        ...(done
+          ? { completedDate: work.completedDate || todayIso, firstCompletedAt: work.firstCompletedAt || nowIso }
+          : {}),
+        updatedAt: nowIso,
+      };
+    }
+
+    if (domain === 'reading' && Number(work.totalPages) > 0) {
+      const total = Math.round(Number(work.totalPages));
+      const nextPages = Math.min(total, Math.max(0, Math.round(Number(work.pagesRead) || 0)) + 15);
+      const pct = Math.min(100, Math.round((nextPages / total) * 100));
+      const done = nextPages >= total;
+      return {
+        pagesRead: nextPages,
+        progress: done ? 100 : pct,
+        status: done ? 'completed' : 'playing',
+        ...(done
+          ? { completedDate: work.completedDate || todayIso, firstCompletedAt: work.firstCompletedAt || nowIso }
+          : {}),
+        updatedAt: nowIso,
+      };
+    }
+
+    if (domain === 'games') {
+      const nextHours = Number(((Number(work.hoursPlayed) || 0) + 0.5).toFixed(1));
+      const pct = Math.min(100, Math.round(Number(work.progress) || 0) + 5);
+      const done = pct >= 100;
+      return {
+        hoursPlayed: nextHours,
+        progress: pct,
+        status: done ? 'completed' : 'playing',
+        ...(done
+          ? { completedDate: work.completedDate || todayIso, firstCompletedAt: work.firstCompletedAt || nowIso }
+          : {}),
+        updatedAt: nowIso,
+      };
+    }
+
+    const curPct = Math.round(Number(calculateWorkProgress(work)) || 0);
+    const bumped = Math.min(100, curPct + 10);
+    const done = bumped >= 100;
+    return {
+      progress: bumped,
+      status: done ? 'completed' : 'playing',
+      ...(done
+        ? { completedDate: work.completedDate || todayIso, firstCompletedAt: work.firstCompletedAt || nowIso }
+        : {}),
+      updatedAt: nowIso,
+    };
+  }
+
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(nextPct) || 0)));
+  const done = clamped >= 100;
+  const patch = {
+    progress: clamped,
+    status: done ? 'completed' : clamped > 0 ? 'playing' : 'queued',
+    updatedAt: nowIso,
+  };
+  if (domain === 'reading' && Number(work.totalPages) > 0) {
+    patch.pagesRead = Math.round((clamped / 100) * Number(work.totalPages));
+  }
+  if (domain === 'cinema' && Number(work.totalEpisodes) > 0) {
+    patch.currentEpisode = Math.round((clamped / 100) * Number(work.totalEpisodes));
+  }
+  if (done) {
+    patch.completedDate = work.completedDate || todayIso;
+    patch.firstCompletedAt = work.firstCompletedAt || nowIso;
+  }
+  return patch;
+}
