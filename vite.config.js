@@ -124,6 +124,7 @@ export default defineConfig({
           '**/einkImagePipeline-*.js',
           '**/mangaEinkConverter-*.js',
           '**/xteinkBookStudio-*.js',
+          '**/EinkStudioSheet-*.js',
         ],
         runtimeCaching: [
           {

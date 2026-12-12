@@ -102,6 +102,34 @@ async function toUint8Array(input) {
 }
 
 /**
+ * Lê um data URL, blob URL ou caminho local de capa como `{ bytes, mimeType }` sem acoplar `fetch` na UI.
+ */
+export async function loadImageSourceBytes(srcUrl) {
+  const url = String(srcUrl || '').trim();
+  if (!url) return null;
+  if (url.startsWith('data:')) {
+    const commaIdx = url.indexOf(',');
+    if (commaIdx === -1) return null;
+    const header = url.slice(5, commaIdx);
+    const mimeType = header.split(';')[0] || 'image/jpeg';
+    const dataPart = url.slice(commaIdx + 1);
+    if (/;base64$/i.test(header)) {
+      const binStr = atob(dataPart);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) bytes[i] = binStr.charCodeAt(i);
+      return { bytes, mimeType, blob: typeof Blob !== 'undefined' ? new Blob([bytes], { type: mimeType }) : null };
+    }
+    const bytes = new TextEncoder().encode(decodeURIComponent(dataPart));
+    return { bytes, mimeType, blob: typeof Blob !== 'undefined' ? new Blob([bytes], { type: mimeType }) : null };
+  }
+  const resp = await fetch(url);
+  if (!resp.ok) return null;
+  const blob = await resp.blob();
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return { bytes, mimeType: blob.type || 'image/jpeg', blob };
+}
+
+/**
  * Carrega preferências do Estúdio E-ink (somente configurações, nunca arquivos).
  */
 export function loadEinkStudioPrefs(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
