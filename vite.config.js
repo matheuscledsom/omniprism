@@ -123,6 +123,7 @@ export default defineConfig({
           '**/GameSessionSheet-*.js',
           '**/einkImagePipeline-*.js',
           '**/mangaEinkConverter-*.js',
+          '**/xteinkBookStudio-*.js',
         ],
         runtimeCaching: [
           {
