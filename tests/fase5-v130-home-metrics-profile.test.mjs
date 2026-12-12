@@ -25,12 +25,14 @@ describe('FASE 5 (v1.3.0) — Métricas Zero-Scroll, Início Refinada & Perfil E
   it('1. StatsScreen organiza métricas em dashboard denso de 2 dobras (Linhas 1, 2 e 3)', () => {
     const statsSrc = readSrc('src/screens/StatsScreen.jsx');
 
-    // Linha 1: 4 KPIs compactos horizontais
+    // Linha 1: 4 KPIs compactos horizontais (movidos para BentoMetricsDashboard.jsx lazy na v2.10.0)
+    const bentoSrc = readSrc('src/components/metrics/BentoMetricsDashboard.jsx');
     assert.match(statsSrc, /Tempo Acumulado em Tela/);
     assert.match(statsSrc, /Episódios Vistos/);
     assert.match(statsSrc, /Obras Concluídas/);
     assert.match(statsSrc, /Média Geral/);
-    assert.match(statsSrc, /grid-cols-2.*sm:grid-cols-4/);
+    assert.match(statsSrc, /BentoMetricsDashboard/);
+    assert.match(bentoSrc, /grid-cols-2.*sm:grid-cols-4/);
 
     // Linha 2: Coluna A (Formatos & Décadas) e Coluna B (Top 5 Diretores / Estúdios / Gêneros)
     assert.match(statsSrc, /Distribuição por Formato/);
