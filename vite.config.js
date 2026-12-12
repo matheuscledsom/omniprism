@@ -122,6 +122,7 @@ export default defineConfig({
           '**/VocabularyFlashcardsSheet-*.js',
           '**/GameSessionSheet-*.js',
           '**/einkImagePipeline-*.js',
+          '**/mangaEinkConverter-*.js',
         ],
         runtimeCaching: [
           {
