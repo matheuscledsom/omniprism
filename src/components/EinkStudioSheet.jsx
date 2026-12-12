@@ -175,8 +175,9 @@ export function EinkStudioSheet({
     () => initialDevice || initialPrefs.activeDevice || DEFAULT_EINK_STUDIO_PREFS.activeDevice
   );
 
-  // Refs para gestão estrita de memória (ObjectURLs + AbortController)
+  // Refs para gestão estrita de memória (ObjectURLs + AbortController + sequência de prévia)
   const abortRef = useRef(null);
+  const previewSeqRef = useRef(0);
   const activeObjectUrlsRef = useRef(new Set());
   const mangaFileInputRef = useRef(null);
   const mangaFolderInputRef = useRef(null);
@@ -194,6 +195,7 @@ export function EinkStudioSheet({
   }, []);
 
   const revokeAllPreviewUrls = useCallback(() => {
+    previewSeqRef.current += 1;
     if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
       for (const url of activeObjectUrlsRef.current) {
         try {
@@ -341,6 +343,13 @@ export function EinkStudioSheet({
     xteinkIncludeIndex,
   ]);
 
+  // Sincroniza aparelho inicial ao abrir folha
+  useEffect(() => {
+    if (isOpen && initialDevice) {
+      setActiveDevice(initialDevice);
+    }
+  }, [isOpen, initialDevice]);
+
   // Limpa abort + ObjectURLs ao fechar folha, desmontar, trocar perfil ou trocar ferramenta
   useEffect(() => {
     if (!isOpen) {
@@ -411,6 +420,7 @@ export function EinkStudioSheet({
       setPreviewLoading(true);
       setMangaError('');
       revokeAllPreviewUrls();
+      const mySeq = previewSeqRef.current;
 
       try {
         const [{ decodeImageBytesToLuminance, encodeLuminanceToImage, processPageLuminancePipeline, detectContentBoundingBox }, converter] =
@@ -478,8 +488,10 @@ export function EinkStudioSheet({
 
         const builtSamples = [];
         for (let i = 0; i < rawEntries.length; i += 1) {
+          if (previewSeqRef.current !== mySeq) return;
           const entry = rawEntries[i];
           const decoded = await decodeImageBytesToLuminance(entry.bytes, entry.mimeType);
+          if (previewSeqRef.current !== mySeq) return;
           const cropBox = detectContentBoundingBox(decoded.luminance, decoded.width, decoded.height, {
             marginPct: Number(cropMarginPct) || 1,
           });
@@ -487,6 +499,7 @@ export function EinkStudioSheet({
             format: 'image/jpeg',
             quality: 0.78,
           });
+          if (previewSeqRef.current !== mySeq) return;
           const pipe = processPageLuminancePipeline(decoded.luminance, decoded.width, decoded.height, {
             profileId: 'kindle-2024',
             presetId: kindlePreset,
@@ -508,6 +521,7 @@ export function EinkStudioSheet({
             afterFrame.height,
             { format: 'image/jpeg', quality: 0.88 }
           );
+          if (previewSeqRef.current !== mySeq) return;
 
           const beforeUrl = registerObjectUrl(beforeEncoded.blob);
           const afterUrl = registerObjectUrl(afterEncoded.blob);
@@ -873,10 +887,11 @@ export function EinkStudioSheet({
   }, [verifyBookId]);
 
   const handleBuildSleepScreen = useCallback(async () => {
-    setXteinkBusy(true);
-    setXteinkError('');
-    revokeAllPreviewUrls();
-    setSleepResult(null);
+      setXteinkBusy(true);
+      setXteinkError('');
+      revokeAllPreviewUrls();
+      setSleepResult(null);
+      const mySeq = previewSeqRef.current;
 
     try {
       const studio = await import('../lib/xteinkBookStudio.js');
@@ -917,6 +932,7 @@ export function EinkStudioSheet({
       });
 
       const previewBlob = built.jpegBlob || built.bmpBlob;
+      if (previewSeqRef.current !== mySeq) return;
       const afterUrl = registerObjectUrl(previewBlob);
       setSleepResult({ ...built, beforeUrl, afterUrl });
       hapticSuccess();

@@ -505,7 +505,16 @@ export async function extractLuminancePagesFromPdf(
   const bytes = await toUint8Array(input);
   const pdfjs = await loadPdfJs();
   const loadingTask = pdfjs.getDocument({ data: bytes });
-  const pdfDoc = await loadingTask.promise;
+  const onAbortLoad = () => {
+    loadingTask.destroy?.().catch?.(() => {});
+  };
+  signal?.addEventListener?.('abort', onAbortLoad, { once: true });
+  let pdfDoc;
+  try {
+    pdfDoc = await loadingTask.promise;
+  } finally {
+    signal?.removeEventListener?.('abort', onAbortLoad);
+  }
 
   const pages = [];
   try {
