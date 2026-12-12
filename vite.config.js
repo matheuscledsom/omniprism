@@ -121,6 +121,10 @@ export default defineConfig({
           '**/entityDiscoveryService-*.js',
           '**/VocabularyFlashcardsSheet-*.js',
           '**/GameSessionSheet-*.js',
+          '**/einkImagePipeline-*.js',
+          '**/mangaEinkConverter-*.js',
+          '**/xteinkBookStudio-*.js',
+          '**/EinkStudioSheet-*.js',
         ],
         runtimeCaching: [
           {

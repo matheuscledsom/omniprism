@@ -120,6 +120,10 @@ const KindleSyncSheet = lazy(() =>
   import('./LibraryToolsSheets.jsx').then((m) => ({ default: m.KindleSyncSheet }))
 );
 
+const EinkStudioSheet = lazy(() =>
+  import('./EinkStudioSheet.jsx').then((m) => ({ default: m.EinkStudioSheet }))
+);
+
 const AUTO_OPTIMIZE_IMPORT_STORAGE_KEY = 'omniprism_auto_optimize_eink_v1';
 
 function loadAutoOptimizeOnImportPref() {
@@ -241,6 +245,7 @@ export function MyLibrarySection({
   const [relinkTargetId, setRelinkTargetId] = useState(null);
   const [relinkingId, setRelinkingId] = useState(null);
   const [kindleHubLaunch, setKindleHubLaunch] = useState({ tab: 'sync', bookId: null });
+  const [einkStudioDevice, setEinkStudioDevice] = useState(null);
 
   // Folha de detalhes do livro e Leitor Kindle/OLED (5B / 5B.1)
   const [selectedBookId, setSelectedBookId] = useState(null);
@@ -3120,6 +3125,28 @@ export function MyLibrarySection({
             onUpdateItem={onUpdateItem}
             onUpdateProfile={onUpdateProfile}
             onOpenFlashcards={(targetBookId) => setFlashcardsBookId(targetBookId)}
+            onOpenEinkStudio={(deviceId) => {
+              setEinkStudioDevice(deviceId || 'kindle-2024');
+              setActiveToolSheet('einkStudio');
+            }}
+            onLibraryChanged={loadLibrary}
+          />
+        )}
+        {activeToolSheet === 'einkStudio' && (
+          <EinkStudioSheet
+            isOpen
+            onClose={() => {
+              setActiveToolSheet(null);
+              setEinkStudioDevice(null);
+            }}
+            books={books}
+            collections={libraryCollections}
+            catalogItems={items}
+            initialDevice={einkStudioDevice}
+            onOpenKindleBookPrep={() => {
+              setKindleHubLaunch({ tab: 'prep', bookId: null });
+              setActiveToolSheet('kindleSync');
+            }}
             onLibraryChanged={loadLibrary}
           />
         )}
@@ -3219,6 +3246,19 @@ export function MyLibrarySection({
       >
         <div data-testid="library-tools-sheet">
           <NativeGroupedList footer="Arquivos locais não sincronizam entre aparelhos; as ferramentas processam tudo localmente.">
+            <NativeRow
+              icon={Wrench}
+              title={`Estúdio E-ink (Kindle · ${XTEINK_UI_LABEL})`}
+              detail={`Mangá & HQ no Kindle · Livros, verificador, tela de descanso e Cartão SD (${XTEINK_UI_LABEL})`}
+              chevron
+              data-testid="library-open-eink-studio-btn"
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                setSelectedBookId(null);
+                setEinkStudioDevice(null);
+                setActiveToolSheet('einkStudio');
+              }}
+            />
             <NativeRow
               icon={FileText}
               title="Converter PDF → EPUB"

@@ -1374,6 +1374,7 @@ export function KindleSyncSheet({
   onUpdateItem = null,
   onUpdateProfile = null,
   onOpenFlashcards = null,
+  onOpenEinkStudio = null,
   onLibraryChanged = null,
 }) {
   const { showToast } = useToast();
@@ -1986,7 +1987,7 @@ export function KindleSyncSheet({
       triggerFileDownload(prepResult.blob, prepResult.outputFileName);
     }
     showToast({
-      message: 'Arquivo pronto baixado — copie para Kindle/documents/ via USB ou envie pelo app Kindle.',
+      message: 'EPUB pronto baixado — envie pelo Send to Kindle (web ou app Kindle; não copie EPUB direto por cabo USB).',
       type: 'success',
     });
   };
@@ -2039,6 +2040,24 @@ export function KindleSyncSheet({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span>{errorMsg}</span>
           </div>
+        )}
+
+        {typeof onOpenEinkStudio === 'function' && (
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap();
+              onClose?.();
+              onOpenEinkStudio('kindle-2024');
+            }}
+            className="flex min-h-[44px] w-full items-center justify-between rounded-[10px] border border-line bg-app px-3 text-left text-xs font-medium text-ink transition hover:border-accent"
+            data-testid="kindle-sync-open-eink-studio-btn"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-accent" strokeWidth={1.75} />
+              <span>Converter Mangá &amp; HQ no Estúdio E-ink (Kindle 2024)</span>
+            </span>
+          </button>
         )}
 
         {/* ABA 1: PREPARAR & ENVIAR PARA O KINDLE */}
