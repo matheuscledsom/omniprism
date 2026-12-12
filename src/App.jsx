@@ -3003,6 +3003,10 @@ export function App() {
                 <MyLibraryScreen
                   embedded
                   items={items}
+                  profile={profile}
+                  onUpdateProfile={(updates) =>
+                    handleUpdateProfileWithSync(updates, 'Perfil Kindle atualizado')
+                  }
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
@@ -3028,6 +3032,8 @@ export function App() {
                   onUpdateProfile={(updates) =>
                     handleUpdateProfileWithSync(updates, 'Meta anual atualizada')
                   }
+                  onUpdateItem={handleUpdateItem}
+                  onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   activeDomain={activeDomain}
                   onSelectDomain={handleSelectDomain}
                   themeMode={mode}

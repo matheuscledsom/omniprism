@@ -5,19 +5,22 @@ import {
   Calendar,
   Clock,
   Layers,
+  Search,
   Share2,
   Target,
   TrendingUp,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { ReadingHeatmapWidget } from '../components/ReadingHeatmapWidget';
 import { VectorIcon } from '../components/VectorIcon';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
 import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
 import { NativeSegmentedControl } from '../components/native/NativeSegmentedControl';
+import { NativeSkeleton } from '../components/native/NativeSkeleton';
 import { NativeStepper } from '../components/native/NativeStepper';
-import { getDomainMeta, normalizeDomainId } from '../config/domainConfig';
+import { getDomainMeta, inferDomainFromWork, normalizeDomainId } from '../config/domainConfig';
 import {
   ANNUAL_GOAL_MAX,
   ANNUAL_GOAL_MIN,
@@ -32,10 +35,34 @@ import {
   computeGlobalOmniMetrics,
 } from '../utils/profileMetrics';
 
+const BentoMetricsDashboard = lazy(() =>
+  import('../components/metrics/BentoMetricsDashboard.jsx').then((m) => ({
+    default: m.BentoMetricsDashboard,
+  }))
+);
+const MetricsSheetsView = lazy(() =>
+  import('../components/metrics/MetricsSheetsView.jsx').then((m) => ({
+    default: m.MetricsSheetsView,
+  }))
+);
+
+const VIEW_MODE_OPTIONS = Object.freeze([
+  { value: 'metrics', label: 'Métricas' },
+  { value: 'sheets', label: 'Sheets' },
+]);
+
 const PERIOD_OPTIONS = Object.freeze([
   { value: 'all', label: 'Tudo' },
   { value: 'year', label: 'Este ano' },
-  { value: '30d', label: '30 dias' },
+  { value: 'month', label: 'Este mês' },
+]);
+
+const STATUS_FILTER_PILLS = Object.freeze([
+  { value: 'all', label: 'Todos' },
+  { value: 'in_progress', label: 'Em andamento' },
+  { value: 'completed', label: 'Concluídos' },
+  { value: 'planned', label: 'Planejados' },
+  { value: 'paused', label: 'Pausados' },
 ]);
 
 const DOMAIN_STATS_COPY = {
@@ -82,28 +109,79 @@ const DOMAIN_STATS_COPY = {
   },
 };
 
-function filterItemsByPeriod(items = [], period = 'all') {
-  if (period === 'all') return items;
+function normalizeStatsQuery(raw = '') {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function matchesStatsCanonicalStatus(item, statusFilter = 'all') {
+  if (statusFilter === 'all') return true;
+  const raw = String(item?.status || 'queued').trim().toLowerCase();
+  if (statusFilter === 'in_progress') return raw === 'playing' || raw === 'rewatching';
+  if (statusFilter === 'completed') return raw === 'completed';
+  if (statusFilter === 'planned') return raw === 'queued' || raw === 'wishlist';
+  if (statusFilter === 'paused') return raw === 'paused' || raw === 'on_hold';
+  if (statusFilter === 'dropped') return raw === 'dropped';
+  return true;
+}
+
+function filterItemsByPeriodAndCriteria(
+  items = [],
+  { period = 'all', status = 'all', query = '' } = {}
+) {
   const now = new Date();
   const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
   const cutoff30d = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  const cleanQuery = normalizeStatsQuery(query);
+
   return (Array.isArray(items) ? items : []).filter((item) => {
     if (!item || item.inBacklog === false) return false;
-    const rawDate =
-      item.completedDate ||
-      item.firstCompletedAt ||
-      item.completedAt ||
-      item.updatedAt ||
-      item.createdAt;
-    if (!rawDate) return false;
-    const ts = Date.parse(rawDate);
-    if (!Number.isFinite(ts)) return false;
-    if (period === 'year') {
-      return new Date(ts).getFullYear() === currentYear;
+    if (!matchesStatsCanonicalStatus(item, status)) return false;
+
+    if (period !== 'all') {
+      const rawDate =
+        item.completedDate ||
+        item.firstCompletedAt ||
+        item.completedAt ||
+        item.updatedAt ||
+        item.createdAt;
+      if (!rawDate) return false;
+      const ts = Date.parse(rawDate);
+      if (!Number.isFinite(ts)) return false;
+      const dt = new Date(ts);
+      if (period === 'year' && dt.getFullYear() !== currentYear) return false;
+      if (
+        period === 'month' &&
+        (dt.getFullYear() !== currentYear || dt.getMonth() !== currentMonth)
+      ) {
+        return false;
+      }
+      if (period === '30d' && ts < cutoff30d) return false;
     }
-    if (period === '30d') {
-      return ts >= cutoff30d;
+
+    if (cleanQuery) {
+      const hay = normalizeStatsQuery(
+        [
+          item.title,
+          item.originalTitle,
+          item.creator,
+          item.director,
+          item.studio,
+          item.author,
+          item.universeName,
+          item.franchiseName,
+          item.seriesName,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      );
+      if (!hay.includes(cleanQuery)) return false;
     }
+
     return true;
   });
 }
@@ -112,6 +190,8 @@ export function StatsScreen({
   items = [],
   profile = null,
   onUpdateProfile = null,
+  onUpdateItem = null,
+  onSelectItem = null,
   activeDomain = 'cinema',
   onSelectDomain,
   themeMode = 'dark',
@@ -119,11 +199,16 @@ export function StatsScreen({
   streakHistory = [],
   dailyLogs = {},
   onOpenWrapped,
+  initialViewMode = 'metrics',
 }) {
   const cleanDomain = normalizeDomainId(activeDomain);
   const domainMeta = useMemo(() => getDomainMeta(cleanDomain), [cleanDomain]);
+  const [viewMode, setViewMode] = useState(initialViewMode === 'sheets' ? 'sheets' : 'metrics');
   const [viewScope, setViewScope] = useState('domain');
   const [periodFilter, setPeriodFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [rankingMode, setRankingMode] = useState('primary');
   const [breakdownTab, setBreakdownTab] = useState('primary');
   // Todas as 5 seções recolhidas por padrão (Leitura, Metas, Distribuição, Top 5, Mapa de Sessões)
@@ -168,9 +253,21 @@ export function StatsScreen({
   }, [cleanDomain, viewScope]);
 
   const scopedItems = useMemo(
-    () => filterItemsByPeriod(items, periodFilter),
-    [items, periodFilter]
+    () =>
+      filterItemsByPeriodAndCriteria(items, {
+        period: periodFilter,
+        status: statusFilter,
+        query: deferredSearchQuery,
+      }),
+    [items, periodFilter, statusFilter, deferredSearchQuery]
   );
+
+  const activeWorldFilter = viewScope === 'global' ? 'all' : cleanDomain;
+
+  const filteredItemsForViews = useMemo(() => {
+    if (activeWorldFilter === 'all') return scopedItems;
+    return scopedItems.filter((item) => inferDomainFromWork(item) === activeWorldFilter);
+  }, [scopedItems, activeWorldFilter]);
 
   const readingTimeDashboard = useMemo(
     () =>
@@ -277,12 +374,25 @@ export function StatsScreen({
         )}
       </header>
 
-      {/* Seletor de mundo (1 faixa compacta rolável) + Período */}
-      <div className="space-y-2">
+      {/* Alternador de Visão no Topo: Métricas (Bento) | Sheets (Planilha Interativa) */}
+      <div className="w-full max-w-xs" data-testid="stats-view-mode-switcher">
+        <NativeSegmentedControl
+          ariaLabel="Alternar modo da aba Métricas entre Bento Dashboard e Sheets"
+          value={viewMode}
+          onChange={(nextMode) => {
+            hapticTap();
+            setViewMode(nextMode);
+          }}
+          options={VIEW_MODE_OPTIONS}
+        />
+      </div>
+
+      {/* Barra compartilhada de filtros rápidos: Mundos · Período · Status · Busca */}
+      <div className="space-y-2.5" data-testid="stats-shared-filters">
         <DomainSwitcherBar
           compact
           includeAll
-          activeDomain={viewScope === 'global' ? 'all' : cleanDomain}
+          activeDomain={activeWorldFilter}
           onSelectDomain={(nextDom) => {
             hapticTap();
             if (nextDom === 'all') {
@@ -296,8 +406,8 @@ export function StatsScreen({
           themeMode={themeMode}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="w-full max-w-xs" data-testid="stats-period-selector">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-auto sm:min-w-[230px]" data-testid="stats-period-selector">
             <NativeSegmentedControl
               ariaLabel="Período das métricas"
               value={periodFilter}
@@ -309,63 +419,129 @@ export function StatsScreen({
             />
           </div>
 
-          {analytics.openProgressCount > 0 && (
-            <p className="text-xs font-medium tabular-nums text-muted">
-              {analytics.openProgressCount}{' '}
-              {analytics.openProgressCount === 1 ? 'obra em' : 'obras em'} Progresso aberto
-            </p>
-          )}
+          <div className="relative min-w-[180px] flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle"
+              strokeWidth={1.6}
+            />
+            <input
+              type="search"
+              data-testid="stats-shared-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filtrar título, criador ou universo..."
+              aria-label="Filtrar obras em Métricas e Sheets"
+              className="min-h-[44px] w-full rounded-[10px] border border-line bg-card pl-9 pr-9 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Limpar busca de métricas"
+                className="absolute right-0.5 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[8px] text-muted hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filtrar por status"
+          className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
+        >
+          {STATUS_FILTER_PILLS.map((pill) => {
+            const active = statusFilter === pill.value;
+            return (
+              <button
+                key={pill.value}
+                type="button"
+                aria-pressed={active}
+                data-testid={`stats-status-pill-${pill.value}`}
+                onClick={() => {
+                  hapticTap();
+                  setStatusFilter(pill.value);
+                }}
+                className={`inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-accent bg-accent text-accent-ink'
+                    : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
+                }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {analytics.totalCount === 0 && (
-        <div className="rounded-[12px] border border-line bg-card">
-          <NativeEmptyState
-            icon={BarChart2}
-            title={copy.emptyTitle}
-            description={copy.emptyDescription}
-            actionLabel={viewScope !== 'global' ? 'Ver visão global' : undefined}
-            onAction={
-              viewScope !== 'global'
-                ? () => {
-                    hapticTap();
-                    setViewScope('global');
-                  }
-                : undefined
-            }
-          />
+      {viewMode === 'sheets' ? (
+        <div data-testid="stats-sheets-container">
+          <Suspense fallback={<NativeSkeleton variant="card" count={2} />}>
+            <MetricsSheetsView
+              filteredItems={filteredItemsForViews}
+              bookReadingSessions={bookReadingSessions}
+              libraryBooks={libraryBooks}
+              onUpdateItem={onUpdateItem}
+              onSelectItem={onSelectItem}
+            />
+          </Suspense>
         </div>
-      )}
-
-      {/* 4 KPIs principais horizontais */}
-      <section
-        aria-label={`Indicadores principais de ${
-          viewScope === 'global' ? 'Visão Global OmniPrism' : domainMeta.label
-        }`}
-        className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
-      >
-        {analytics.kpis.map((kpi) => (
-          <div key={kpi.id} className="rounded-[12px] border border-line bg-card p-3">
-            <div className="flex items-center justify-between gap-1">
-              <span
-                className={`text-[10px] font-semibold uppercase tracking-wider ${
-                  kpi.highlight ? 'text-accent' : 'text-subtle'
-                }`}
-              >
-                {kpi.label}
-              </span>
-              <VectorIcon name={kpi.icon} className="h-3.5 w-3.5 shrink-0 text-accent" />
+      ) : (
+        <>
+          {filteredItemsForViews.length === 0 && (
+            <div className="rounded-[12px] border border-line bg-card">
+              <NativeEmptyState
+                icon={BarChart2}
+                title={copy.emptyTitle}
+                description={copy.emptyDescription}
+                actionLabel={
+                  viewScope !== 'global' || statusFilter !== 'all' || searchQuery
+                    ? 'Limpar filtros'
+                    : undefined
+                }
+                onAction={
+                  viewScope !== 'global' || statusFilter !== 'all' || searchQuery
+                    ? () => {
+                        hapticTap();
+                        setViewScope('global');
+                        setStatusFilter('all');
+                        setPeriodFilter('all');
+                        setSearchQuery('');
+                      }
+                    : undefined
+                }
+              />
             </div>
-            <p className="mt-1 text-xl font-bold tabular-nums text-ink sm:text-2xl">
-              {kpi.value}
-            </p>
-            <p className="text-[10px] tabular-nums text-muted">{kpi.sub}</p>
-          </div>
-        ))}
-      </section>
+          )}
 
-      {/* 5 SEÇÕES RECOLHIDAS POR PADRÃO EM NativeGroupedList: Leitura · Metas · Distribuição · Top 5 · Mapa de Sessões */}
-      <div data-testid="stats-collapsible-sections" className="space-y-3">
+          {/* Bento Dashboard Editorial (lazy-load: KPIs 2x2, Heatmap, Barras Hachuradas, Arco Semicircular) */}
+          <Suspense fallback={<NativeSkeleton variant="card" count={2} />}>
+            <BentoMetricsDashboard
+              items={items}
+              filteredItems={filteredItemsForViews}
+              profile={profile}
+              bookReadingSessions={bookReadingSessions}
+              readingSessions={readingSessions}
+              dailyLogs={dailyLogs}
+              streakHistory={streakHistory}
+              libraryBooks={libraryBooks}
+              period={periodFilter}
+              world={activeWorldFilter}
+              onSelectWorld={(nextWorld) => {
+                if (nextWorld === 'all') {
+                  setViewScope('global');
+                } else {
+                  setViewScope('domain');
+                  onSelectDomain?.(nextWorld);
+                }
+              }}
+            />
+          </Suspense>
+
+          {/* 5 SEÇÕES RECOLHIDAS POR PADRÃO EM NativeGroupedList: Leitura · Metas · Distribuição · Top 5 · Mapa de Sessões */}
+          <div data-testid="stats-collapsible-sections" className="space-y-3">
         <NativeGroupedList header="Análises detalhadas">
           {/* 1. LEITURA */}
           <div data-testid="stats-section-reading">
@@ -740,6 +916,8 @@ export function StatsScreen({
           </div>
         </NativeGroupedList>
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.9.0 (Leitor Pro, Mundos Ricos, QoL & Performance): Leitor EPUB Pro com sumário interativo e tempo restante do capítulo/livro, busca in-book com realce do termo, marcadores rápidos com trecho/CFI e rodapé discreto; experiência rica por mundo com tracker por temporada/arco e virada automática de temporada em Séries/Anime, Diário de Jogatina (sessões, loja e objetivo) em Jogos, resumo cinematográfico com local e reassistida rápida em Filmes, e filtros contextuais por mundo na Estante; Busca Global unificada (títulos, criadores, universos, notas/cenas e livros da Biblioteca + histórico de 5 buscas), cartão discreto Seu Ritmo (7 dias) na Home, polimento visual (cartaz tipográfico editorial sem caixas vazias e NativeSheet respeitando prefers-reduced-motion), otimizações de renderização e auditoria completa de integridade e modo offline.',
+    'OmniPrism v2.10.0 (Central Kindle, Bento Metrics & Interactive Sheets): Central Kindle completa com preparo Send-to-Kindle (NCX+NAV, Dublin Core, imagens <= 800 px, nome limpo Autor - Titulo.epub, lote .zip e compartilhamento direto para o app Kindle), sincronia USB unificada (My Clippings.txt + vocab.db juntos), pareamento fuzzy inteligente com auto-catalogação, reconciliação segura sem regressão, atalho direto para Flashcards e cartão do dispositivo Kindle no backup v2; motor analítico unificado com heatmap diário, streak e CSV UTF-8 com BOM; novo Bento Dashboard editorial na aba Métricas (KPIs 2x2, heatmap 16/24 semanas, barras arredondadas com padrão diagonal hachurado e arco semicircular); e Modo Sheets interativo com 9 colunas ordenáveis, edição inline de Status/Nota/Progresso, barra de fórmulas fx ao vivo e janela incremental de 40 linhas.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Central Kindle Completa (10A): preparo 1-toque ou lote para Send-to-Kindle sintetizando TOC NCX + NAV e dc:language, nome limpo Autor - Titulo.epub, download USB e Compartilhar para App Kindle; sincronia USB unificada de My Clippings.txt + vocab.db; pareamento fuzzy com + Catalogar automaticamente; reconciliação sem regressão (>= 98% conclui); atalho direto para Flashcards e cartão do dispositivo Kindle salvo em profile.einkDevices / backup v2.',
+      'Motor Analítico Unificado (10B): filtros compartilhados (mundo, status, período, nota mínima e busca), ordenação multi-coluna determinística, fórmulas CONT/MÉDIA/SOMA/CONCLUÍDO %, cálculo de streak, matriz de heatmap 16/24 semanas e exportação CSV UTF-8 com BOM para Google Sheets.',
+      'Bento Dashboard Editorial (10C): redesign lazy da aba Métricas com alternador Métricas | Sheets no topo, grade Bento 2x2 (hero sólido, Sequência, Tempo & Ritmo e Meta Anual), Heatmap interativo de consistência, gráfico SVG de barras arredondadas com padrão hachurado diagonal e Arco Semicircular de Progresso Geral.',
+      'Modo Sheets Interativo (10D): planilha moderna lazy com cabeçalho fixo, 9 colunas ordenáveis, zebra striping sutil, barra de fórmulas fx ao vivo, janela incremental de 40 linhas, edição inline de Status (1 toque), Nota e Progresso (+1 / stepper exato) e botão Exportar CSV.',
+    ],
+  },
+  {
+    version: '2.9.0',
+    codename: '',
+    label: 'v2.9.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.9.0 (Leitor Pro, Mundos Ricos, QoL & Performance): Leitor EPUB Pro com sumário interativo e tempo restante do capítulo/livro, busca in-book com realce do termo, marcadores rápidos com trecho/CFI e rodapé discreto; experiência rica por mundo com tracker por temporada/arco e virada automática de temporada em Séries/Anime, Diário de Jogatina (sessões, loja e objetivo) em Jogos, resumo cinematográfico com local e reassistida rápida em Filmes, e filtros contextuais por mundo na Estante; Busca Global unificada (títulos, criadores, universos, notas/cenas e livros da Biblioteca + histórico de 5 buscas), cartão discreto Seu Ritmo (7 dias) na Home, polimento visual (cartaz tipográfico editorial sem caixas vazias e NativeSheet respeitando prefers-reduced-motion), otimizações de renderização e auditoria completa de integridade e modo offline.',
     highlights: [
       'Leitor EPUB Pro (9A): sumário interativo em NativeSheet/NativeGroupedList com capítulo atual, progresso e tempo restante (ritmo real ou 220 WPM), busca no livro destacando termos (insensível a acentos), marcadores rápidos com CFI/trecho inicial preservados no backup v2 e rodapé discreto auto-ocultável.',
       'Mundos Ricos (9B): Séries/Anime com pílula T2 · Ep 14/24, arco atual, modo de acompanhamento, filtros de fillers e virada automática de temporada em 1 toque; Jogos com folha lazy de Diário de Jogatina (+30m/+1h/+2h/livre + nota), plataforma/loja/objetivo; Filmes com duração Xh Ym, diretor clicável, onde assistiu e reassistida rápida; e filtros contextuais por mundo na Estante.',

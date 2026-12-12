@@ -591,6 +591,11 @@ export function normalizeOpfMetadataAndCover(
     );
   }
 
+  // Garante dc:language (obrigatório para validação estrita do Send to Kindle)
+  if (!/<dc:language\b[^>]*>[\s\S]*?<\/dc:language>/i.test(xml)) {
+    xml = xml.replace(/(<\/metadata>)/i, '    <dc:language>pt-BR</dc:language>\n  $1');
+  }
+
   // Garante capa consistente em EPUB 2 (`meta name="cover"`) e EPUB 3 (`properties="cover-image"`)
   let resolvedCoverId = String(coverItemId || '').trim();
   if (!resolvedCoverId) {
@@ -665,49 +670,101 @@ function findZipPathCaseInsensitive(zip, targetPath) {
 /**
  * Garante compatibilidade de sumário NCX + NAV para Send-to-Kindle:
  * - Preserva tanto `<item properties="nav">` (EPUB 3) quanto `application/x-dtbncx+xml` (EPUB 2).
- * - Se um EPUB 3 não possuir `toc.ncx`, sintetiza um `toc.ncx` mínimo válido a partir do spine.
+ * - Se não possuir `toc.ncx`, sintetiza um `toc.ncx` mínimo válido a partir do spine.
+ * - Se não possuir `nav.xhtml` (`properties="nav"`), sintetiza um `nav.xhtml` EPUB 3 válido a partir do spine.
  */
 function ensureKindleTocCompatibility({ opfXml, manifestItems, opfDir, replacedFiles, fallbackTitle }) {
-  const hasNcx = manifestItems.some(
+  const hasNcxInitially = manifestItems.some(
     (it) =>
       String(it.attrs['media-type'] || '').toLowerCase() === 'application/x-dtbncx+xml' ||
       /\.ncx$/i.test(it.attrs.href || '')
   );
-  const hasNav = manifestItems.some((it) => /\bnav\b/i.test(it.attrs.properties || ''));
+  const hasNavInitially = manifestItems.some((it) => /\bnav\b/i.test(it.attrs.properties || ''));
 
-  if (hasNcx) {
-    return { opfXml, tocPreserved: true, generatedNcx: false, hasNav, hasNcx: true };
+  if (hasNcxInitially && hasNavInitially) {
+    return {
+      opfXml,
+      tocPreserved: true,
+      generatedNcx: false,
+      generatedNav: false,
+      hasNav: true,
+      hasNcx: true,
+    };
   }
 
   const spineIdMatches = [...opfXml.matchAll(/<itemref\b[^>]*\bidref\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(
     (match) => match[1]
   );
   const byId = new Map(manifestItems.map((it) => [it.attrs.id, it]));
-  const navPoints = spineIdMatches
+  const spineEntries = spineIdMatches
     .map((idref, idx) => {
       const item = byId.get(idref);
       if (!item?.attrs?.href) return null;
-      return `    <navPoint id="navPoint-${idx + 1}" playOrder="${idx + 1}">\n      <navLabel><text>Capítulo ${idx + 1}</text></navLabel>\n      <content src="${escapeXmlText(item.nextHref || item.attrs.href)}" />\n    </navPoint>`;
+      return {
+        index: idx + 1,
+        href: item.nextHref || item.attrs.href,
+        label: `Capítulo ${idx + 1}`,
+      };
     })
     .filter(Boolean);
 
-  if (navPoints.length === 0) {
-    return { opfXml, tocPreserved: hasNav, generatedNcx: false, hasNav, hasNcx: false };
+  if (spineEntries.length === 0) {
+    return {
+      opfXml,
+      tocPreserved: hasNcxInitially || hasNavInitially,
+      generatedNcx: false,
+      generatedNav: false,
+      hasNav: hasNavInitially,
+      hasNcx: hasNcxInitially,
+    };
   }
 
-  const ncxZipPath = opfDir ? `${opfDir}/toc.ncx` : 'toc.ncx';
-  const ncxXml = `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n  <head>\n    <meta name="dtb:uid" content="omniprism-kindle-ncx" />\n    <meta name="dtb:depth" content="1" />\n  </head>\n  <docTitle><text>${escapeXmlText(fallbackTitle || 'Livro')}</text></docTitle>\n  <navMap>\n${navPoints.join('\n')}\n  </navMap>\n</ncx>\n`;
+  let nextOpf = opfXml;
+  let generatedNcx = false;
+  let generatedNav = false;
 
-  replacedFiles.set(ncxZipPath, ncxXml);
-  let nextOpf = opfXml.replace(
-    /(<\/manifest>)/i,
-    '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />\n  $1'
-  );
-  if (!/<spine\b[^>]*\btoc\s*=/i.test(nextOpf)) {
-    nextOpf = nextOpf.replace(/<spine\b/i, '<spine toc="ncx"');
+  if (!hasNcxInitially) {
+    const navPoints = spineEntries.map(
+      (entry) =>
+        `    <navPoint id="navPoint-${entry.index}" playOrder="${entry.index}">\n      <navLabel><text>${escapeXmlText(entry.label)}</text></navLabel>\n      <content src="${escapeXmlText(entry.href)}" />\n    </navPoint>`
+    );
+    const ncxZipPath = opfDir ? `${opfDir}/toc.ncx` : 'toc.ncx';
+    const ncxXml = `<?xml version="1.0" encoding="UTF-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n  <head>\n    <meta name="dtb:uid" content="omniprism-kindle-ncx" />\n    <meta name="dtb:depth" content="1" />\n  </head>\n  <docTitle><text>${escapeXmlText(fallbackTitle || 'Livro')}</text></docTitle>\n  <navMap>\n${navPoints.join('\n')}\n  </navMap>\n</ncx>\n`;
+
+    replacedFiles.set(ncxZipPath, ncxXml);
+    nextOpf = nextOpf.replace(
+      /(<\/manifest>)/i,
+      '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />\n  $1'
+    );
+    if (!/<spine\b[^>]*\btoc\s*=/i.test(nextOpf)) {
+      nextOpf = nextOpf.replace(/<spine\b/i, '<spine toc="ncx"');
+    }
+    generatedNcx = true;
   }
 
-  return { opfXml: nextOpf, tocPreserved: true, generatedNcx: true, hasNav, hasNcx: true };
+  if (!hasNavInitially) {
+    const navItems = spineEntries.map(
+      (entry) => `      <li><a href="${escapeXmlText(entry.href)}">${escapeXmlText(entry.label)}</a></li>`
+    );
+    const navZipPath = opfDir ? `${opfDir}/nav.xhtml` : 'nav.xhtml';
+    const navXhtml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="pt-BR">\n<head>\n  <meta charset="utf-8" />\n  <title>Sumário</title>\n</head>\n<body>\n  <nav epub:type="toc" id="toc">\n    <h1>Sumário</h1>\n    <ol>\n${navItems.join('\n')}\n    </ol>\n  </nav>\n</body>\n</html>\n`;
+
+    replacedFiles.set(navZipPath, navXhtml);
+    nextOpf = nextOpf.replace(
+      /(<\/manifest>)/i,
+      '    <item id="omniprism-nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />\n  $1'
+    );
+    generatedNav = true;
+  }
+
+  return {
+    opfXml: nextOpf,
+    tocPreserved: true,
+    generatedNcx,
+    generatedNav,
+    hasNav: true,
+    hasNcx: true,
+  };
 }
 
 /**
@@ -1026,6 +1083,8 @@ export async function optimizeEpubForXteink(
   });
 
   let tocPreserved = true;
+  let hasNcx = false;
+  let hasNav = false;
   if (opts.preserveKindleToc) {
     const tocOutcome = ensureKindleTocCompatibility({
       opfXml,
@@ -1036,6 +1095,8 @@ export async function optimizeEpubForXteink(
     });
     opfXml = tocOutcome.opfXml;
     tocPreserved = tocOutcome.tocPreserved;
+    hasNcx = Boolean(tocOutcome.hasNcx);
+    hasNav = Boolean(tocOutcome.hasNav);
   }
 
   replacedFiles.set(opfZipPath, opfXml);
@@ -1128,6 +1189,8 @@ export async function optimizeEpubForXteink(
       keptSvgCount,
       normalizedPathsCount,
       tocPreserved,
+      hasNcx,
+      hasNav,
       maxWidth: profile.width,
       profileWidth: profile.width,
       profileHeight: profile.height,

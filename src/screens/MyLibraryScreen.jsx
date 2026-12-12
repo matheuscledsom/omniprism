@@ -3,6 +3,8 @@ import { MyLibrarySection } from '../components/MyLibrarySection.jsx';
 
 export function MyLibraryScreen({
   items = [],
+  profile = null,
+  onUpdateProfile = null,
   onAddItem = null,
   onUpdateItem = null,
   onSelectItem = null,
@@ -37,6 +39,8 @@ export function MyLibraryScreen({
         <MyLibrarySection
           mode="dedicated"
           items={items}
+          profile={profile}
+          onUpdateProfile={onUpdateProfile}
           onAddItem={onAddItem}
           onUpdateItem={onUpdateItem}
           onSelectItem={onSelectItem}
@@ -58,6 +62,8 @@ export function MyLibraryScreen({
         <MyLibrarySection
           mode="dedicated"
           items={items}
+          profile={profile}
+          onUpdateProfile={onUpdateProfile}
           onAddItem={onAddItem}
           onUpdateItem={onUpdateItem}
           onSelectItem={onSelectItem}

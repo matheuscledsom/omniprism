@@ -17,6 +17,14 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.10.0] - 2026-12-11
+
+**Resumo:** OmniPrism v2.10.0 — Central Kindle Completa, Bento Dashboard Editorial & Modo Sheets Interativo:
+- **Central Kindle Completa (10A):** fluxo dedicado **Preparar & Enviar para o Kindle** (1 toque na ficha do livro ou lote `.zip`) garantindo Dublin Core limpo (`dc:title`, `dc:creator`, `dc:language`), sumário TOC `toc.ncx` + `nav.xhtml` válido para *Send to Kindle*, imagens `<= 800 px`, nome limpo `Autor - Titulo.epub` e botões **Baixar EPUB pronto** / **Compartilhar para App Kindle**; sincronia USB unificada aceitando `My Clippings.txt` e `vocab.db` juntos ou separados com guia dos caminhos reais no Kindle; pareamento fuzzy inteligente (`matchKindleBookToCatalog`) com botão **+ Catalogar automaticamente**; reconciliação de progresso sem regressão via `mergeExternalReadingProgress` (`>= 98%` conclui); atalho pós-sync direto para **Flashcards**; e cartão do dispositivo Kindle persistido em `profile.einkDevices` e backup v2 (`RELATIONAL_DB_VERSION = 6`, zero SQL novo).
+- **Motor Analítico Unificado (10B):** `metricsSheetsEngine.js` (lazy-load) com filtros compartilhados (mundo, status, período, nota mínima e busca), ordenação determinística em 8 colunas, barra de fórmulas (`CONT`, `MÉDIA`, `SOMA`, `CONCLUÍDO %`), cálculo de `streak`, matriz de heatmap diário (16/24 semanas) e exportação CSV UTF-8 com BOM (`\uFEFF`) para Google Sheets.
+- **Bento Dashboard Editorial (10C):** aba Métricas redesenhada em grade Bento responsiva (`BentoMetricsDashboard.jsx`, lazy-load) com alternador **Métricas | Sheets** no topo, grade 2×2 de KPIs (hero sólido com contraste WCAG AA/AAA, Sequência com recorde, Tempo & Ritmo e Meta Anual), Heatmap interativo de consistência (*Menos → Mais*), gráfico SVG leve de barras arredondadas com padrão diagonal hachurado (`7 dias` / `12 meses`) e Arco Semicircular de Progresso Geral com distribuição por mundo.
+- **Modo Sheets Interativo (10D):** planilha moderna local-first (`MetricsSheetsView.jsx`, lazy-load) com cabeçalho fixo (`sticky top-0`), 9 colunas ordenáveis, zebra striping sutil, barra de fórmulas `fx` ao vivo, janela incremental de 40 linhas, edição inline de **Status** (1 toque), **Nota** e **Progresso** (`+1` / `NativeStepper` exato) e botão **Exportar CSV**.
+
 ## [2.9.0] - 2026-12-06
 
 **Resumo:** OmniPrism v2.9.0 — Leitor EPUB Pro, Experiência Rica por Mundo, QoL, Polimento Visual & Performance:
