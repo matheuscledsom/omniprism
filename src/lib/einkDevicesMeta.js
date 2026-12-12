@@ -44,12 +44,19 @@ export function normalizeEinkDeviceEntry(raw) {
       : 'epub';
 
   const syncedMs = parseMs(raw.lastSyncedAt);
+  const safeCount = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  };
   return {
     id,
     type,
     label,
     lastSyncedAt: syncedMs > 0 ? new Date(syncedMs).toISOString() : null,
     preferredFormat,
+    highlightsImportedCount: safeCount(raw.highlightsImportedCount),
+    vocabImportedCount: safeCount(raw.vocabImportedCount),
+    booksSyncedCount: safeCount(raw.booksSyncedCount),
   };
 }
 

@@ -187,6 +187,8 @@ function loadSavedLibraryViewMode() {
 
 export function MyLibrarySection({
   items = [],
+  profile = null,
+  onUpdateProfile = null,
   onAddItem = null,
   onUpdateItem = null,
   onSelectItem = null,
@@ -238,6 +240,7 @@ export function MyLibrarySection({
   const relinkInputRef = useRef(null);
   const [relinkTargetId, setRelinkTargetId] = useState(null);
   const [relinkingId, setRelinkingId] = useState(null);
+  const [kindleHubLaunch, setKindleHubLaunch] = useState({ tab: 'sync', bookId: null });
 
   // Folha de detalhes do livro e Leitor Kindle/OLED (5B / 5B.1)
   const [selectedBookId, setSelectedBookId] = useState(null);
@@ -2328,6 +2331,23 @@ export function MyLibrarySection({
 
                 {selectedBook.format === 'epub' && (
                   <div className="flex flex-wrap gap-2">
+                    {selectedBook.drmStatus !== 'drm' && (
+                      <button
+                        type="button"
+                        data-testid="library-detail-kindle-prep-btn"
+                        onClick={() => {
+                          const targetId = selectedBook.id;
+                          hapticTap();
+                          setSelectedBookId(null);
+                          setKindleHubLaunch({ tab: 'prep', bookId: targetId });
+                          setActiveToolSheet('kindleSync');
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-accent/50 bg-accent/10 px-3 text-xs font-semibold text-ink hover:bg-accent hover:text-accent-ink"
+                      >
+                        <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>Preparar para Kindle</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="library-reinspect-epub-btn"
@@ -3087,10 +3107,19 @@ export function MyLibrarySection({
         {activeToolSheet === 'kindleSync' && (
           <KindleSyncSheet
             isOpen
-            onClose={() => setActiveToolSheet(null)}
+            onClose={() => {
+              setActiveToolSheet(null);
+              setKindleHubLaunch({ tab: 'sync', bookId: null });
+            }}
             books={books}
             catalogItems={items}
+            profile={profile}
+            initialTab={kindleHubLaunch.tab}
+            initialBookId={kindleHubLaunch.bookId}
+            onAddItem={onAddItem}
             onUpdateItem={onUpdateItem}
+            onUpdateProfile={onUpdateProfile}
+            onOpenFlashcards={(targetBookId) => setFlashcardsBookId(targetBookId)}
             onLibraryChanged={loadLibrary}
           />
         )}
@@ -3227,11 +3256,12 @@ export function MyLibrarySection({
             <NativeRow
               icon={Upload}
               title="Importar My Clippings.txt"
-              detail="Sincronia idempotente, progresso e vocabulário (vocab.db / CSV)"
+              detail="Central Kindle: enviar EPUB, My Clippings.txt, progresso e vocab.db"
               chevron
               onClick={() => {
                 setToolsDrawerOpen(false);
                 setSelectedBookId(null);
+                setKindleHubLaunch({ tab: 'sync', bookId: null });
                 setActiveToolSheet('kindleSync');
               }}
             />

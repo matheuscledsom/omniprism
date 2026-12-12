@@ -36,7 +36,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FEATURE_FLAG_DEFINITIONS,
   getFeatureFlags,
@@ -46,6 +46,8 @@ import {
 } from '../config/featureFlags';
 import { SOCIAL_ENABLED } from '../config/flags';
 import { CODICE_RELEASE } from '../config/versioning';
+import { normalizeEinkDevicesList } from '../lib/einkDevicesMeta.js';
+import { upsertEinkDevice } from '../lib/einkSyncSeeds.js';
 import { getLocalBackup14DayStatus } from '../services/backupEngine';
 import {
   AMBIENT_TINT_SWATCHES,
@@ -231,6 +233,18 @@ export function ProfileSettingsDrawer({
   const [featureFlags, setFeatureFlags] = useState(getFeatureFlags);
   const [localDeviceAppearance, setLocalDeviceAppearance] = useState(loadDeviceAppearance);
   const [readerPrefs, updateReaderPrefs] = useSharedReaderPreferences();
+  const primaryKindleDevice = useMemo(
+    () => normalizeEinkDevicesList(profile?.einkDevices || []).find((d) => d.type === 'kindle') || null,
+    [profile?.einkDevices]
+  );
+  const [kindleLabelDraft, setKindleLabelDraft] = useState(
+    () => primaryKindleDevice?.label || 'Kindle Paperwhite'
+  );
+  const [editingKindleDevice, setEditingKindleDevice] = useState(false);
+
+  useEffect(() => {
+    setKindleLabelDraft(primaryKindleDevice?.label || 'Kindle Paperwhite');
+  }, [primaryKindleDevice?.label]);
 
   useEffect(() => subscribeFeatureFlags(setFeatureFlags), []);
 
@@ -1026,6 +1040,83 @@ export function ProfileSettingsDrawer({
                     <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.5} />
                     <span>Abrir aba Biblioteca</span>
                   </button>
+                )}
+              </section>
+
+              <section className="space-y-2.5 p-4" data-testid="settings-kindle-device-card">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+                      Dispositivo Kindle
+                    </h3>
+                    <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+                      {primaryKindleDevice
+                        ? `${primaryKindleDevice.label} · Última sincronia: ${
+                            primaryKindleDevice.lastSyncedAt
+                              ? String(primaryKindleDevice.lastSyncedAt).slice(0, 10)
+                              : 'Pendente'
+                          }`
+                        : 'Cadastre seu Kindle para acompanhar destaques e vocabulário sincronizados.'}
+                    </p>
+                  </div>
+                  {typeof onUpdateProfile === 'function' && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingKindleDevice((prev) => !prev)}
+                      className="inline-flex min-h-[44px] shrink-0 items-center rounded-[8px] border border-line bg-app px-3 text-xs font-medium text-ink hover:border-accent"
+                    >
+                      {editingKindleDevice ? 'Fechar' : primaryKindleDevice ? 'Renomear' : 'Registrar'}
+                    </button>
+                  )}
+                </div>
+
+                {primaryKindleDevice && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                    <div className="rounded-[8px] border border-line bg-app px-2.5 py-1.5">
+                      <span className="text-subtle">Destaques importados</span>
+                      <p className="text-sm font-semibold text-ink">
+                        {primaryKindleDevice.highlightsImportedCount || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-[8px] border border-line bg-app px-2.5 py-1.5">
+                      <span className="text-subtle">Palavras importadas</span>
+                      <p className="text-sm font-semibold text-ink">
+                        {primaryKindleDevice.vocabImportedCount || 0}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {editingKindleDevice && typeof onUpdateProfile === 'function' && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={kindleLabelDraft}
+                      onChange={(e) => setKindleLabelDraft(e.target.value)}
+                      placeholder="Ex.: Kindle Paperwhite"
+                      aria-label="Nome do seu Kindle"
+                      className="min-h-[44px] min-w-0 flex-1 rounded-[8px] border border-line bg-app px-3 text-xs text-ink"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextDevices = upsertEinkDevice(profile?.einkDevices || [], {
+                          id: primaryKindleDevice?.id || 'kindle-primary',
+                          type: 'kindle',
+                          label: kindleLabelDraft.trim() || 'Meu Kindle',
+                          lastSyncedAt: primaryKindleDevice?.lastSyncedAt || null,
+                          highlightsImportedCount: primaryKindleDevice?.highlightsImportedCount || 0,
+                          vocabImportedCount: primaryKindleDevice?.vocabImportedCount || 0,
+                          booksSyncedCount: primaryKindleDevice?.booksSyncedCount || 0,
+                        });
+                        onUpdateProfile({ einkDevices: nextDevices });
+                        setEditingKindleDevice(false);
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink"
+                    >
+                      Salvar
+                    </button>
+                  </div>
                 )}
               </section>
 

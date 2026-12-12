@@ -3003,6 +3003,10 @@ export function App() {
                 <MyLibraryScreen
                   embedded
                   items={items}
+                  profile={profile}
+                  onUpdateProfile={(updates) =>
+                    handleUpdateProfileWithSync(updates, 'Perfil Kindle atualizado')
+                  }
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onSelectItem={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
