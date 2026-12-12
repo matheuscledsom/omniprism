@@ -466,7 +466,7 @@ describe('v2.8.0 Fase 7 — Akashic II: Páginas de Diretores e Estúdios + Zero
     assert.ok(editSheetSrc.includes('data-testid="edit-transmedia-universe-block"'));
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '2.9.0');
+    assert.equal(pkg.version, '2.10.0');
     assert.equal(RELATIONAL_DB_VERSION, 6);
   });
 });
