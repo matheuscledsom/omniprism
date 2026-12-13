@@ -339,6 +339,7 @@ export function NativeShell({
         <NativeLargeTitleHeader
           title={screenMeta.title}
           subtitle={screenMeta.subtitle}
+          hideLargeTitle={activeTab === 'list'}
           reducedMotion={isReduced}
           leading={
             canGoBack && typeof onNavigateBack === 'function' ? (

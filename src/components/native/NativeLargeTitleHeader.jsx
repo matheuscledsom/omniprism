@@ -11,6 +11,7 @@ export function NativeLargeTitleHeader({
   trailing = null,
   editorial = false,
   sticky = true,
+  hideLargeTitle = false,
   collapseDistance = 56,
   scrollContainerRef = null,
   forceCollapsed = null,
@@ -60,6 +61,7 @@ export function NativeLargeTitleHeader({
     <header
       data-native-header="large-title"
       data-collapsed={metrics.collapsed ? 'true' : 'false'}
+      data-hide-large-title={hideLargeTitle ? 'true' : 'false'}
       data-reduced-motion={isReduced ? 'true' : 'false'}
       className={`native-ui native-chrome-header ${
         sticky ? 'sticky top-0 z-30' : 'relative'
@@ -109,8 +111,8 @@ export function NativeLargeTitleHeader({
         </div>
       </div>
 
-      {/* Titulo grande que encolhe ao rolar */}
-      {!metrics.collapsed && (
+      {/* Titulo grande que encolhe ao rolar (suprimido quando a tela exibe cabecalho editorial proprio) */}
+      {!hideLargeTitle && !metrics.collapsed && (
         <div
           className="mx-auto max-w-5xl px-4 pb-3 pt-1"
           style={{
