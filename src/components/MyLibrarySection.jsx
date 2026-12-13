@@ -22,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   Settings,
   Share2,
   SlidersHorizontal,
@@ -122,6 +123,12 @@ const KindleSyncSheet = lazy(() =>
 
 const EinkStudioSheet = lazy(() =>
   import('./EinkStudioSheet.jsx').then((m) => ({ default: m.EinkStudioSheet }))
+);
+
+const OmniKindleSenderSheet = lazy(() =>
+  import('./library/OmniKindleSenderSheet.jsx').then((m) => ({
+    default: m.OmniKindleSenderSheet,
+  }))
 );
 
 const AUTO_OPTIMIZE_IMPORT_STORAGE_KEY = 'omniprism_auto_optimize_eink_v1';
@@ -246,6 +253,7 @@ export function MyLibrarySection({
   const [relinkingId, setRelinkingId] = useState(null);
   const [kindleHubLaunch, setKindleHubLaunch] = useState({ tab: 'sync', bookId: null });
   const [einkStudioDevice, setEinkStudioDevice] = useState(null);
+  const [senderLaunch, setSenderLaunch] = useState({ book: null, batchIds: [] });
 
   // Folha de detalhes do livro e Leitor Kindle/OLED (5B / 5B.1)
   const [selectedBookId, setSelectedBookId] = useState(null);
@@ -2339,6 +2347,23 @@ export function MyLibrarySection({
                     {selectedBook.drmStatus !== 'drm' && (
                       <button
                         type="button"
+                        data-testid="library-detail-send-reader-btn"
+                        onClick={() => {
+                          const targetBook = selectedBook;
+                          hapticTap();
+                          setSelectedBookId(null);
+                          setSenderLaunch({ book: targetBook, batchIds: [] });
+                          setActiveToolSheet('readerSender');
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+                      >
+                        <Send className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>Enviar para o leitor</span>
+                      </button>
+                    )}
+                    {selectedBook.drmStatus !== 'drm' && (
+                      <button
+                        type="button"
                         data-testid="library-detail-kindle-prep-btn"
                         onClick={() => {
                           const targetId = selectedBook.id;
@@ -2893,6 +2918,24 @@ export function MyLibrarySection({
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`library-collection-send-${col.id}`}
+                            onClick={() => {
+                              hapticTap();
+                              setCollectionsSheetOpen(false);
+                              setSenderLaunch({
+                                book: null,
+                                batchIds: Array.isArray(col.bookIds) ? col.bookIds : [],
+                              });
+                              setActiveToolSheet('readerSender');
+                            }}
+                            aria-label={`Enviar coleção ${col.name} para o leitor`}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent"
+                          >
+                            <Send className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                            <span>Enviar</span>
+                          </button>
                           {typeof onOpenShareStudio === 'function' && (
                             <button
                               type="button"
@@ -3132,6 +3175,22 @@ export function MyLibrarySection({
             onLibraryChanged={loadLibrary}
           />
         )}
+        {activeToolSheet === 'readerSender' && (
+          <OmniKindleSenderSheet
+            isOpen
+            onClose={() => {
+              setActiveToolSheet(null);
+              setSenderLaunch({ book: null, batchIds: [] });
+            }}
+            book={senderLaunch.book}
+            books={senderLaunch.book ? [] : books}
+            initialSelectedBookIds={senderLaunch.batchIds}
+            catalogItems={items}
+            profile={profile}
+            onLibraryChanged={loadLibrary}
+            showToast={showToast}
+          />
+        )}
         {activeToolSheet === 'einkStudio' && (
           <EinkStudioSheet
             isOpen
@@ -3246,6 +3305,19 @@ export function MyLibrarySection({
       >
         <div data-testid="library-tools-sheet">
           <NativeGroupedList footer="Arquivos locais não sincronizam entre aparelhos; as ferramentas processam tudo localmente.">
+            <NativeRow
+              icon={Send}
+              title="Enviar para o leitor (Kindle · Xteink · Lote)"
+              detail="Prepara metadados, capa e sumário e envia por e-mail, USB, SD, Wi-Fi ou pacote .zip"
+              chevron
+              data-testid="library-open-reader-sender-btn"
+              onClick={() => {
+                setToolsDrawerOpen(false);
+                setSelectedBookId(null);
+                setSenderLaunch({ book: null, batchIds: [] });
+                setActiveToolSheet('readerSender');
+              }}
+            />
             <NativeRow
               icon={Wrench}
               title={`Estúdio E-ink (Kindle · ${XTEINK_UI_LABEL})`}

@@ -132,6 +132,8 @@ export default defineConfig({
           '**/omniKindleEngine-*.js',
           '**/kindleDelivery-*.js',
           '**/deviceFolders-*.js',
+          '**/omniKindleSenderLogic-*.js',
+          '**/OmniKindleSenderSheet-*.js',
         ],
         runtimeCaching: [
           {
