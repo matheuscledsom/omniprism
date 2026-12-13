@@ -105,7 +105,7 @@ export const PLATFORM_BADGE_CATALOG = Object.freeze({
     accentColor: 'rgb(255, 255, 255)',
     fgColor: 'rgb(255, 255, 255)',
     glyph: 'screen-ticket',
-    aliases: Object.freeze(['cinema', 'sala de cinema', 'teatral', 'cine']),
+    aliases: Object.freeze(['cinema', 'sala de cinema', 'teatral']),
   }),
 
   // Games

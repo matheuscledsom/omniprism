@@ -118,6 +118,7 @@ export default defineConfig({
           '**/shareCardGlassRenderer-*.js',
           '**/worldReactionTags-*.js',
           '**/platformBadges-*.js',
+          '**/shareStudioSelection-*.js',
           '**/NativeGalleryDev-*.js',
           '**/DiagnosticsPanel-*.js',
           '**/OracleWidget-*.js',

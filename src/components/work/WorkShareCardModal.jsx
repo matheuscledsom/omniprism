@@ -14,6 +14,7 @@ export function WorkShareCardModal({
   workDomain = 'cinema',
   initialCaption = '',
   onSavedProfilePost = null,
+  onUpdateItem = null,
   showToast,
 }) {
   if (!item) return null;
@@ -30,6 +31,7 @@ export function WorkShareCardModal({
       initialWorkId={item.id}
       initialCaption={initialCaption}
       onSavedProfilePost={onSavedProfilePost}
+      onUpdateWork={onUpdateItem}
       showToast={showToast}
     />
   );

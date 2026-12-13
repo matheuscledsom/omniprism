@@ -2210,6 +2210,7 @@ export function WorkDetailPage({
             workDomain={workDomain}
             initialCaption={shareCardInitialCaption}
             onSavedProfilePost={onSavedProfilePost}
+            onUpdateItem={onUpdateItem}
             showToast={showToast}
           />
         </Suspense>
