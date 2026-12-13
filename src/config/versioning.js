@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.11.0 (Estúdio E-Ink: Mangá & HQ no Kindle 2024 · Livros no Xteink X4 Pro): motor de imagem E-ink 100% client-side com perfis dedicados Kindle Basic 2024 (1072×1448 · 300 PPI · 16 tons) e Xteink X4 Pro (480×800 · 219 PPI · 4 tons nativos), auto-crop inteligente com limite de 8% e modo mediana do capítulo, divisor de páginas duplas RTL/LTR, fatiador de webtoon por gutter, limpeza de scan, detector de páginas em branco/duplicadas e encoder BMP 24-bit próprio; conversor completo de CBZ/PDF/EPUB/imagens para EPUB 3 Fixed-Layout RTL, PDF reserva próprio e CBZ otimizado com junção de capítulos, divisão automática acima de 190 MB e fila de lote cancelável; Estúdio de Livros Xteink X4 Pro (sem opções de mangá) com otimizador EPUB, verificador local, tela de descanso 480×800 em 4 tons (JPG/BMP) e exportação organizada para cartão SD FAT32; e Estúdio E-ink unificado na Biblioteca com prévia Antes/Depois e simulador Kindle RTL.',
+    'OmniPrism v2.12.0 (Cartão Glass nos 4 Mundos & Substituto do Calibre): motor de Cartão Glass em 3 fases (layout puro sem canvas, desfoque escalonado sem ctx.filter, contraste WCAG adaptativo e exportação segura) com conteúdo dedicado por mundo (Cinema/Séries/Anime, Leitura, Games e Música), motivos vetoriais determinísticos no rodapé e Share Studio ao vivo; motor não destrutivo de preparo de EPUB (metadados OPF 2/3, capa JPEG <= 1200 px, TOC NCX+NAV, verificador com bloqueio de DRM e preservação de fontes ofuscadas, sugestões de limpeza e pareamento); entrega pela nuvem via Cloudflare Pages Function (/api/send-kindle com Resend/Brevo, validação estrita @kindle.com e fallback automático); cópia segura por pasta (File System Access API) para Kindle USB e cartão SD do Xteink com importação de My Clippings.txt e Xteink Wi-Fi; e folha unificada Enviar para o Leitor em 3 passos com envio em lote, histórico persistido e configuração em Perfil -> Dispositivos E-ink.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Cartão Glass nos 4 Mundos (Partes 1–2): arquitetura em 3 fases (entradas assíncronas, layout puro em shareCardLayout.js e desenho em shareCardGlassRenderer.js) com formatos Story/Post/1:1, vidro com desfoque escalonado sem halo e véu adaptativo WCAG >= 4.5:1; modelo puro por mundo (subtítulo, nota pessoal na escala do app, selo público validado, observação com grafemas/emojis, pílulas Onde & Quando sem erro de fuso) e 4 motivos vetoriais determinísticos no rodapé com controles ao vivo no Share Studio.',
+      'Motor de Preparo de EPUB (Parte 3): omniKindleEngine.js lazy e não destrutivo com verificador rápido (DRM real bloqueado, ofuscação de fonte preservada), metadados OPF EPUB 2/3 escapados em XML, capa JPEG com fundo branco sobre transparência <= 1200 px, TOC toc.ncx + nav.xhtml, mimetype primeiro sem compressão, nomes sanitizados e sugestões de limpeza/pareamento sem aplicação automática.',
+      'Entrega pela Nuvem & Pastas USB/SD (Partes 4–5): endpoint autenticado functions/api/send-kindle.js (Resend/Brevo, regex estrito @kindle.com, base64 em fatias, limite KINDLE_MAX_MB e fallback automático offline/501 com Send to Kindle); deviceFolders.js com IndexedDB separado (omniprism-handles) para Kindle USB (verificação de tamanho, dedupe de My Clippings.txt) e Xteink SD/Wi-Fi (otimizador Xteink e nomes FAT32 seguros).',
+      'Folha Enviar para o Leitor, Lote & Dispositivos (Parte 6): OmniKindleSenderSheet.jsx lazy em 3 passos (Conferir -> Destino -> Enviar), aviso de duplicata SHA-256, histórico book.sendHistory (máx. 20), envio em lote sequencial com opção .zip dividido acima de 200 MB e seção unificada Perfil -> Dispositivos E-ink via settingsRegistry.js mantendo DB v6 intacta.',
+    ],
+  },
+  {
+    version: '2.11.0',
+    codename: '',
+    label: 'v2.11.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.11.0 (Estúdio E-Ink: Mangá & HQ no Kindle 2024 · Livros no Xteink X4 Pro): motor de imagem E-ink 100% client-side com perfis dedicados Kindle Basic 2024 (1072×1448 · 300 PPI · 16 tons) e Xteink X4 Pro (480×800 · 219 PPI · 4 tons nativos), auto-crop inteligente com limite de 8% e modo mediana do capítulo, divisor de páginas duplas RTL/LTR, fatiador de webtoon por gutter, limpeza de scan, detector de páginas em branco/duplicadas e encoder BMP 24-bit próprio; conversor completo de CBZ/PDF/EPUB/imagens para EPUB 3 Fixed-Layout RTL, PDF reserva próprio e CBZ otimizado com junção de capítulos, divisão automática acima de 190 MB e fila de lote cancelável; Estúdio de Livros Xteink X4 Pro (sem opções de mangá) com otimizador EPUB, verificador local, tela de descanso 480×800 em 4 tons (JPG/BMP) e exportação organizada para cartão SD FAT32; e Estúdio E-ink unificado na Biblioteca com prévia Antes/Depois e simulador Kindle RTL.',
     highlights: [
       'Motor de Imagem E-ink (11A): núcleo puro em luminância para Kindle 2024 (1072×1448 · 16 tons · stepped downsampling + anti-moiré + nitidez 0,25) e Xteink X4 Pro (480×800 · 4 tons · curva gamma 1,18), auto-crop com limite 8%/lado e chapter-median, spreads RTL/LTR, fatiador de webtoon por gutter branco, limpeza (auto-níveis/papel branco/despeckle), detector de branco/duplicadas e encoder BMP 24-bit.',
       'Conversor de Mangá & HQ para Kindle 2024 (11B): entradas CBZ/ZIP, PDF (pdfjs-dist lazy), EPUB e imagens/pasta com naturalSort e detecção graciosa de CBR; saídas EPUB 3 Fixed-Layout RTL/LTR com metadados Amazon, PDF 1.4 mínimo próprio com xref exato e CBZ otimizado; junção de capítulos em volume com TOC, divisão acima de 190 MB e fila cancelável.',

@@ -17,6 +17,14 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.12.0] - 2026-12-13
+
+**Resumo:** OmniPrism v2.12.0 — Cartão Glass nos 4 Mundos & Substituto do Calibre:
+- **Cartão Glass nos 4 Mundos (Partes 1–2):** motor em 3 fases (`src/services/shareCardLayout.js`, `src/services/shareCardGlassRenderer.js`, `src/services/shareCardModel.js` e `src/services/shareCardMotifs.js`, todos lazy e fora do precache) com formatos Story (`1080×1920`), Post (`1080×1350`) e 1:1 (`1080×1080`), desfoque escalonado sem `ctx.filter`, contraste WCAG adaptativo (`>= 4.5:1`), conteúdo fiel por mundo, datas sem erro de fuso, 4 motivos vetoriais determinísticos no rodapé e controles ao vivo no `ShareStudioModal.jsx`.
+- **Motor de Preparo de EPUB (Parte 3):** `src/lib/omniKindleEngine.js` (lazy, não destrutivo, `metadataOverrides` sem alterar o original em `book_files`) com verificador rápido (bloqueia DRM real e preserva fontes ofuscadas IDPF/Adobe), metadados OPF EPUB 2/3 escapados em XML, capa JPEG `<= 1200 px` sem transparência, geração de `toc.ncx` e `nav.xhtml`, `mimetype` primeiro em `STORE`, nomes sanitizados e sugestões de limpeza/pareamento.
+- **Entrega pela Nuvem & Pastas USB/SD (Partes 4–5):** endpoint `functions/api/send-kindle.js` (sessão Supabase, Resend/Brevo, regex único `@kindle.com`, Base64 em fatias, timeout 20 s) + `src/lib/kindleDelivery.js` (trava anti-duplo-clique, fallback automático offline/`501` com *Send to Kindle*, Web Share com `AbortError` silencioso); e `src/lib/deviceFolders.js` (IndexedDB isolado `omniprism-handles`, File System Access API para Kindle USB + `My Clippings.txt` com dedupe incremental + Xteink SD com otimizador e nomes FAT32 + Xteink Wi-Fi sem conteúdo misto).
+- **Folha Enviar para o Leitor, Lote, Histórico & Dispositivos (Parte 6):** `src/components/library/OmniKindleSenderSheet.jsx` (lazy, 3 passos em `NativeSheet` + `NativeGroupedList`), aviso de duplicata SHA-256, `book.sendHistory` (máx. 20), envio em lote sequencial com opção `.zip` dividido acima de 200 MB e seção `Perfil -> Dispositivos E-ink` via `settingsRegistry.js` (`RELATIONAL_DB_VERSION = 6`, zero SQL).
+
 ## [2.11.0] - 2026-12-11
 
 **Resumo:** OmniPrism v2.11.0 — Estúdio E-Ink (Mangá & HQ no Kindle 2024 · Livros no Xteink X4 Pro):
