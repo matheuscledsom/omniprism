@@ -283,6 +283,17 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
   const rawVenue = String(pick('watchVenue', 'watch_venue') || '').trim().toLowerCase();
   const watchVenue = ['cinema', 'streaming', 'physical'].includes(rawVenue) ? rawVenue : '';
 
+  const rawReactionTags = pick('reactionTags', 'reaction_tags');
+  const reactionTags = Array.isArray(rawReactionTags)
+    ? Array.from(
+        new Set(
+          rawReactionTags
+            .map((t) => String(typeof t === 'object' && t !== null ? t.id || t.label || '' : t || '').trim().slice(0, 60))
+            .filter(Boolean)
+        )
+      ).slice(0, 3)
+    : [];
+
   return {
     versionType,
     medium,
@@ -308,6 +319,7 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     gameGoal,
     playSessions,
     watchVenue,
+    reactionTags,
   };
 }
 

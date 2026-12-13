@@ -13,6 +13,8 @@
 import { inferDomainFromWork, normalizeDomainId } from '../config/domainConfig.js';
 import { extractAkashicWorkFields, normalizeReexperiencesList } from '../lib/akashicFields.js';
 import { formatStarsNumber, resolveWorkRatingState } from '../lib/ratingModel.js';
+import { getWhereConsumedLabel, resolvePlatformBadge } from './platformBadges.js';
+import { resolveReactionTagObjects } from './worldReactionTags.js';
 
 export const SHARE_CARD_BRAND_TEXT = 'Compartilhado via OmniPrism';
 
@@ -23,10 +25,10 @@ const WATCH_VENUE_LABELS = Object.freeze({
 });
 
 const WORLD_PILL_LABELS = Object.freeze({
-  cinema: Object.freeze({ when: 'Visto em:', where: 'Assistido no:', whereIcon: 'clapperboard' }),
-  reading: Object.freeze({ when: 'Lido em:', where: 'Lido no:', whereIcon: 'book' }),
-  games: Object.freeze({ when: 'Jogado em:', where: 'Jogado no:', whereIcon: 'gamepad' }),
-  music: Object.freeze({ when: 'Ouvido em:', where: 'Ouvido no:', whereIcon: 'headphones' }),
+  cinema: Object.freeze({ when: 'Terminei:', where: 'Assistido no:', whereIcon: 'clapperboard' }),
+  reading: Object.freeze({ when: 'Terminei:', where: 'Lido no:', whereIcon: 'book' }),
+  games: Object.freeze({ when: 'Terminei:', where: 'Jogado no:', whereIcon: 'gamepad' }),
+  music: Object.freeze({ when: 'Terminei:', where: 'Ouvido no:', whereIcon: 'headphones' }),
 });
 
 /**
@@ -424,6 +426,26 @@ export function resolveDefaultShareObservation(work = {}) {
   return '';
 }
 
+function resolveDefaultStartedText(work = {}) {
+  const candidates = [
+    work.startedReadingAt,
+    work.startedAt,
+    work.startDate,
+    work.progress_data?.startedReadingAt,
+    work.progress_data?.startedAt,
+  ];
+  for (const cand of candidates) {
+    const formatted = formatShareCardDatePtBr(cand);
+    if (formatted) return formatted;
+  }
+  return '';
+}
+
+function isWorkDropped(work = {}) {
+  const st = String(work?.status || '').trim().toLowerCase();
+  return st === 'dropped' || Boolean(work?.dropped);
+}
+
 /**
  * Constrói o modelo completo e puro do Cartão Glass para qualquer um dos 4 mundos.
  *
@@ -433,10 +455,17 @@ export function resolveDefaultShareObservation(work = {}) {
  * @param {boolean} [options.showPublicBadge=true]
  * @param {boolean} [options.showNote=true]
  * @param {boolean} [options.showPills=true]
+ * @param {boolean} [options.showDates=true]
+ * @param {boolean} [options.showWhere=true]
+ * @param {boolean} [options.showTags=true]
  * @param {boolean} [options.showMotif=true]
  * @param {string|null} [options.noteOverride=null]
  * @param {string|null} [options.whenOverride=null]
+ * @param {string|null} [options.startedOverride=null]
+ * @param {string|null} [options.finishedOverride=null]
+ * @param {boolean|null} [options.droppedOverride=null]
  * @param {string|null} [options.whereOverride=null]
+ * @param {Array<string>|null} [options.reactionTagsOverride=null]
  */
 export function buildShareModel(obra = {}, mundo = null, options = {}) {
   const safeWork = obra && typeof obra === 'object' ? obra : {};
@@ -448,6 +477,9 @@ export function buildShareModel(obra = {}, mundo = null, options = {}) {
   const showPublicBadge = options.showPublicBadge !== false;
   const showNote = options.showNote !== false;
   const showPills = options.showPills !== false;
+  const showDates = showPills && options.showDates !== false;
+  const showWhere = showPills && options.showWhere !== false;
+  const showTags = options.showTags !== false;
   const showMotif = options.showMotif !== false;
 
   const publicBadge = showPublicBadge ? resolveSharePublicBadge(safeWork, domain) : null;
@@ -459,37 +491,76 @@ export function buildShareModel(obra = {}, mundo = null, options = {}) {
   const note = showNote ? rawNote.trim() : '';
 
   const pillLabels = WORLD_PILL_LABELS[domain] || WORLD_PILL_LABELS.cinema;
-  const defaultWhen = resolveDefaultWhenText(safeWork);
+  const whereLabel = getWhereConsumedLabel(domain);
+  const defaultStarted = resolveDefaultStartedText(safeWork);
+  const defaultFinished = resolveDefaultWhenText(safeWork);
   const defaultWhere = resolveDefaultWhereText(safeWork, domain);
+  const dropped =
+    options.droppedOverride !== undefined && options.droppedOverride !== null
+      ? Boolean(options.droppedOverride)
+      : isWorkDropped(safeWork);
 
-  const resolvedWhen =
-    options.whenOverride !== undefined && options.whenOverride !== null
-      ? String(options.whenOverride).trim()
-      : defaultWhen;
+  const resolvedStarted =
+    options.startedOverride !== undefined && options.startedOverride !== null
+      ? String(options.startedOverride).trim()
+      : defaultStarted;
+
+  const explicitFinished =
+    options.finishedOverride !== undefined && options.finishedOverride !== null
+      ? String(options.finishedOverride).trim()
+      : options.whenOverride !== undefined && options.whenOverride !== null
+        ? String(options.whenOverride).trim()
+        : defaultFinished;
+  const resolvedFinished = dropped ? '' : explicitFinished;
+
   const resolvedWhere =
     options.whereOverride !== undefined && options.whereOverride !== null
       ? String(options.whereOverride).trim()
       : defaultWhere;
 
   const pills = [];
-  if (showPills) {
-    if (resolvedWhen) {
+  if (showDates) {
+    if (resolvedStarted) {
       pills.push({
-        id: 'when',
+        id: 'started',
         icon: 'calendar',
-        label: pillLabels.when,
-        value: resolvedWhen,
+        label: 'Comecei:',
+        value: resolvedStarted,
       });
     }
-    if (resolvedWhere) {
+    if (dropped) {
       pills.push({
-        id: 'where',
-        icon: pillLabels.whereIcon,
-        label: pillLabels.where,
-        value: resolvedWhere,
+        id: 'dropped',
+        icon: 'dropped',
+        label: '',
+        value: 'Desisti',
+        tone: 'dropped',
+      });
+    } else if (resolvedFinished) {
+      pills.push({
+        id: 'finished',
+        icon: 'calendar',
+        label: 'Terminei:',
+        value: resolvedFinished,
       });
     }
   }
+
+  if (showWhere && resolvedWhere) {
+    pills.push({
+      id: 'where',
+      icon: pillLabels.whereIcon,
+      label: whereLabel,
+      value: resolvedWhere,
+      platformBadge: resolvePlatformBadge(resolvedWhere, domain),
+    });
+  }
+
+  const rawReactionTags =
+    options.reactionTagsOverride !== undefined && options.reactionTagsOverride !== null
+      ? options.reactionTagsOverride
+      : safeWork.reactionTags ?? safeWork.progress_data?.reactionTags ?? [];
+  const reactionTags = showTags ? resolveReactionTagObjects(rawReactionTags, domain) : [];
 
   const motifSeed = `${safeWork.id || ''}|${title}`;
   const motif = showMotif ? { domain, seedKey: motifSeed } : null;
@@ -501,12 +572,19 @@ export function buildShareModel(obra = {}, mundo = null, options = {}) {
     personalRating,
     publicBadge,
     note,
+    reactionTags,
+    dropped,
     pills,
     pillDefaults: {
-      whenLabel: pillLabels.when,
-      whereLabel: pillLabels.where,
-      whenValue: defaultWhen,
+      startedLabel: 'Comecei:',
+      finishedLabel: 'Terminei:',
+      whenLabel: 'Terminei:',
+      whereLabel,
+      startedValue: defaultStarted,
+      finishedValue: dropped ? '' : defaultFinished,
+      whenValue: dropped ? '' : defaultFinished,
       whereValue: defaultWhere,
+      dropped,
     },
     motif,
     footer: {
@@ -516,15 +594,21 @@ export function buildShareModel(obra = {}, mundo = null, options = {}) {
   };
 }
 
-// Preferências globais do Cartão Glass (formato, fundo, véu — globais, nunca por obra)
+// Preferências globais do Cartão Glass (formato, fundo, desfoque, véu — globais, nunca por obra)
 export const GLASS_PREFS_STORAGE_KEY = 'omniprism_glass_share_prefs_v1';
 
 const VALID_GLASS_FORMATS = new Set(['story', 'post', 'square']);
 const VALID_GLASS_BG_MODES = new Set(['backdrop', 'cover', 'custom', 'gradient']);
 const VALID_GLASS_VEIL_MODES = new Set(['auto', 'light', 'dark']);
+const VALID_GLASS_BLUR_LEVELS = new Set(['none', 'soft', 'medium', 'strong']);
 
 export function loadGlassSharePrefs(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
-  const defaults = { format: 'story', backgroundMode: 'backdrop', veilMode: 'auto' };
+  const defaults = {
+    format: 'story',
+    backgroundMode: 'cover',
+    veilMode: 'auto',
+    blurLevel: 'medium',
+  };
   if (!storage || typeof storage.getItem !== 'function') return defaults;
   try {
     const raw = storage.getItem(GLASS_PREFS_STORAGE_KEY);
@@ -536,6 +620,9 @@ export function loadGlassSharePrefs(storage = typeof localStorage !== 'undefined
         ? parsed.backgroundMode
         : defaults.backgroundMode,
       veilMode: VALID_GLASS_VEIL_MODES.has(parsed?.veilMode) ? parsed.veilMode : defaults.veilMode,
+      blurLevel: VALID_GLASS_BLUR_LEVELS.has(parsed?.blurLevel)
+        ? parsed.blurLevel
+        : defaults.blurLevel,
     };
   } catch {
     return defaults;
@@ -552,8 +639,9 @@ export function saveGlassSharePrefs(
       format: VALID_GLASS_FORMATS.has(prefs.format) ? prefs.format : 'story',
       backgroundMode: VALID_GLASS_BG_MODES.has(prefs.backgroundMode)
         ? prefs.backgroundMode
-        : 'backdrop',
+        : 'cover',
       veilMode: VALID_GLASS_VEIL_MODES.has(prefs.veilMode) ? prefs.veilMode : 'auto',
+      blurLevel: VALID_GLASS_BLUR_LEVELS.has(prefs.blurLevel) ? prefs.blurLevel : 'medium',
     };
     storage.setItem(GLASS_PREFS_STORAGE_KEY, JSON.stringify(clean));
     return true;

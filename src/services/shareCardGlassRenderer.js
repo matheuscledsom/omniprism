@@ -38,6 +38,21 @@ export const GLASS_FONT_TIMEOUT_MS = 1500;
 export const GLASS_IMAGE_TIMEOUT_MS = 8000;
 export const GLASS_MIN_IMAGE_EDGE_PX = 8;
 
+export const GLASS_BLUR_LEVELS = Object.freeze({
+  none: Object.freeze({ id: 'none', label: 'Nítido', coverBgSteps: 0, photoBgSteps: 0, glassSteps: 0 }),
+  soft: Object.freeze({ id: 'soft', label: 'Suave', coverBgSteps: 1, photoBgSteps: 0, glassSteps: 2 }),
+  medium: Object.freeze({ id: 'medium', label: 'Médio', coverBgSteps: 2, photoBgSteps: 0, glassSteps: 4 }),
+  strong: Object.freeze({ id: 'strong', label: 'Intenso', coverBgSteps: 3, photoBgSteps: 1, glassSteps: 6 }),
+});
+
+export function normalizeGlassBlurLevel(raw = 'medium') {
+  const clean = String(raw || 'medium').trim().toLowerCase();
+  if (clean === 'none' || clean === 'nitido' || clean === 'nítido') return 'none';
+  if (clean === 'soft' || clean === 'suave') return 'soft';
+  if (clean === 'strong' || clean === 'intenso') return 'strong';
+  return 'medium';
+}
+
 const WORLD_GRADIENT_STOPS = Object.freeze({
   cinema: Object.freeze(['hsl(28, 48%, 18%)', 'hsl(24, 34%, 9%)', 'hsl(220, 22%, 7%)']),
   reading: Object.freeze(['hsl(160, 48%, 16%)', 'hsl(164, 32%, 9%)', 'hsl(210, 22%, 7%)']),
@@ -998,10 +1013,68 @@ function drawPublicRatingBadge(ctx, badgeRect) {
 }
 
 /**
- * Desenha as seções da Parte 2 (selo público, observação, pílulas e rodapé/motivo)
- * somente quando presentes no layout/modelo (zero placeholders quando ausentes).
+ * Logo vetorial minimalista do OmniPrism (prisma triangular geométrico com faceta de luz, zero emoji).
  */
-function drawGlassCardContentSections(ctx, layout, model, motifModule = null) {
+export function drawOmniPrismHeaderLogo(ctx, cx, cy, size = 22) {
+  const half = size / 2;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Triângulo externo do prisma
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - half * 0.92);
+  ctx.lineTo(cx + half * 0.94, cy + half * 0.78);
+  ctx.lineTo(cx - half * 0.94, cy + half * 0.78);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = Math.max(1.5, size * 0.085);
+  ctx.stroke();
+
+  // Faceta interna nítida do prisma
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - half * 0.92);
+  ctx.lineTo(cx + half * 0.22, cy + half * 0.78);
+  ctx.moveTo(cx - half * 0.42, cy + half * 0.18);
+  ctx.lineTo(cx + half * 0.56, cy + half * 0.18);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = Math.max(1.1, size * 0.06);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+const REACTION_TAG_TONE_STYLES = Object.freeze({
+  positive: Object.freeze({
+    bg: 'rgba(16, 185, 129, 0.20)',
+    border: 'rgba(52, 211, 153, 0.44)',
+    text: 'rgba(236, 253, 245, 0.96)',
+  }),
+  neutral: Object.freeze({
+    bg: 'rgba(148, 163, 184, 0.20)',
+    border: 'rgba(203, 213, 225, 0.36)',
+    text: 'rgba(241, 245, 249, 0.95)',
+  }),
+  negative: Object.freeze({
+    bg: 'rgba(244, 63, 94, 0.20)',
+    border: 'rgba(251, 113, 133, 0.44)',
+    text: 'rgba(255, 241, 242, 0.96)',
+  }),
+});
+
+/**
+ * Desenha as seções de conteúdo do cartão (selo público, observação, tags de sentimento,
+ * pílulas de datas/desisti/plataforma com emblema colorido e rodapé/motivo) somente quando presentes.
+ */
+function drawGlassCardContentSections(
+  ctx,
+  layout,
+  model,
+  motifModule = null,
+  platformBadgesModule = null
+) {
   if (layout.hero?.publicBadge) {
     drawPublicRatingBadge(ctx, layout.hero.publicBadge);
   }
@@ -1026,22 +1099,64 @@ function drawGlassCardContentSections(ctx, layout, model, motifModule = null) {
     ctx.restore();
   }
 
+  if (layout.tags && layout.tags.items.length > 0) {
+    for (const tag of layout.tags.items) {
+      const toneStyle = REACTION_TAG_TONE_STYLES[tag.tone] || REACTION_TAG_TONE_STYLES.neutral;
+      ctx.save();
+      traceRoundedRectPath(ctx, tag.x, tag.y, tag.width, tag.height, tag.height / 2);
+      ctx.fillStyle = toneStyle.bg;
+      ctx.fill();
+      ctx.strokeStyle = toneStyle.border;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.fillStyle = toneStyle.text;
+      ctx.font = `600 ${tag.fontSize}px ${GLASS_FONT_STACK}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag.label, tag.x + tag.padX, tag.y + tag.height / 2 + 0.5);
+      ctx.restore();
+    }
+  }
+
   if (layout.pills && layout.pills.items.length > 0) {
-    const padX = 20;
-    const iconSize = 22;
+    const padX = 18;
     const iconGap = 10;
 
     for (const p of layout.pills.items) {
+      const isDropped = p.tone === 'dropped' || p.id === 'dropped';
+      const iconSize = p.iconWidth || (p.platformBadge ? 26 : 22);
       ctx.save();
       traceRoundedRectPath(ctx, p.x, p.y, p.width, p.height, p.height / 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillStyle = isDropped ? 'rgba(244, 63, 94, 0.22)' : 'rgba(255, 255, 255, 0.10)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.strokeStyle = isDropped ? 'rgba(251, 113, 133, 0.45)' : 'rgba(255, 255, 255, 0.16)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
       const cy = p.y + p.height / 2;
-      drawVectorPillIcon(ctx, p.icon || 'calendar', p.x + padX, cy - iconSize / 2, iconSize);
+      if (p.platformBadge && typeof platformBadgesModule?.drawPlatformSquircleBadge === 'function') {
+        platformBadgesModule.drawPlatformSquircleBadge(
+          ctx,
+          p.platformBadge,
+          p.x + padX,
+          cy - iconSize / 2,
+          iconSize
+        );
+      } else if (isDropped) {
+        // Ícone vetorial discreto de pausa/desistência (círculo + barra diagonal)
+        ctx.strokeStyle = 'rgba(253, 164, 175, 0.95)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x + padX + iconSize / 2, cy, iconSize * 0.38, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p.x + padX + iconSize * 0.24, cy + iconSize * 0.26);
+        ctx.lineTo(p.x + padX + iconSize * 0.76, cy - iconSize * 0.26);
+        ctx.stroke();
+      } else {
+        drawVectorPillIcon(ctx, p.icon || 'calendar', p.x + padX, cy - iconSize / 2, iconSize);
+      }
 
       let tx = p.x + padX + iconSize + iconGap;
       ctx.textAlign = 'left';
@@ -1054,7 +1169,7 @@ function drawGlassCardContentSections(ctx, layout, model, motifModule = null) {
         tx += p.labelWidth;
       }
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fillStyle = isDropped ? 'rgba(255, 228, 230, 0.98)' : 'rgba(255, 255, 255, 0.96)';
       ctx.font = `600 ${GLASS_CARD_METRICS.pillFontSize}px ${GLASS_FONT_STACK}`;
       ctx.fillText(String(p.value || ''), tx, cy + 0.5);
       ctx.restore();
@@ -1166,11 +1281,12 @@ function paintBackgroundToContext(
   bgSource,
   width,
   height,
-  { createCanvas = defaultCreateCanvas } = {}
+  { createCanvas = defaultCreateCanvas, blurLevel = 'medium' } = {}
 ) {
   const domain = normalizeDomainId(bgSource?.domain || 'cinema');
   const stops = WORLD_GRADIENT_STOPS[domain] || WORLD_GRADIENT_STOPS.cinema;
   const meta = getDomainMeta(domain);
+  const blurSpec = GLASS_BLUR_LEVELS[normalizeGlassBlurLevel(blurLevel)] || GLASS_BLUR_LEVELS.medium;
 
   // Base gradiente do mundo (usada como fundo principal ou base sob imagem)
   const grad = ctx.createLinearGradient(0, 0, width * 0.85, height);
@@ -1198,8 +1314,9 @@ function paintBackgroundToContext(
     const { width: iw, height: ih } = getDrawableDimensions(bgSource.image);
     const crop = computeCoverCropRect(iw, ih, width, height);
     if (crop) {
-      if (bgSource.lightBlur) {
-        // Capa como fundo externo recebe blur leve (2 passos de redução) sem ctx.filter
+      const bgBlurSteps = bgSource.lightBlur ? blurSpec.coverBgSteps : blurSpec.photoBgSteps;
+      if (bgBlurSteps > 0) {
+        // Desfoque configurável por reduções sucessivas offscreen (zero ctx.filter)
         const tempCover = createCanvas(width, height);
         let smallBlur = null;
         try {
@@ -1218,7 +1335,7 @@ function paintBackgroundToContext(
               width,
               height
             );
-            smallBlur = createSteppedBlurredCanvas(tempCover, { steps: 2, createCanvas });
+            smallBlur = createSteppedBlurredCanvas(tempCover, { steps: bgBlurSteps, createCanvas });
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(smallBlur, 0, 0, smallBlur.width, smallBlur.height, 0, 0, width, height);
@@ -1427,12 +1544,15 @@ export function drawGlassCardToCanvas(
     coverImage = null,
     backgroundSource = null,
     veilMode = 'auto',
+    blurLevel = 'medium',
     createCanvas = defaultCreateCanvas,
     motifModule = null,
+    platformBadgesModule = null,
     onDrawExtraSections = null,
   } = {}
 ) {
   const fmt = getGlassFormatConfig(format);
+  const blurSpec = GLASS_BLUR_LEVELS[normalizeGlassBlurLevel(blurLevel)] || GLASS_BLUR_LEVELS.medium;
   const safeScale = Math.max(0.25, Math.min(1, Number(scale) || 1));
   const clamped = clampCanvasDimensions(
     Math.round(fmt.width * safeScale),
@@ -1480,15 +1600,21 @@ export function drawGlassCardToCanvas(
     if (bgCanvas && bgCtx) {
       bgCtx.save();
       bgCtx.scale(effectiveScaleX, effectiveScaleY);
-      paintBackgroundToContext(bgCtx, bgSpec, fmt.width, fmt.height, { createCanvas });
+      paintBackgroundToContext(bgCtx, bgSpec, fmt.width, fmt.height, {
+        createCanvas,
+        blurLevel: blurSpec.id,
+      });
       bgCtx.restore();
 
-      // Copia fundo nítido para o canvas principal
+      // Copia fundo para o canvas principal
       ctx.drawImage(bgCanvas, 0, 0);
     } else {
       ctx.save();
       ctx.scale(effectiveScaleX, effectiveScaleY);
-      paintBackgroundToContext(ctx, bgSpec, fmt.width, fmt.height, { createCanvas });
+      paintBackgroundToContext(ctx, bgSpec, fmt.width, fmt.height, {
+        createCanvas,
+        blurLevel: blurSpec.id,
+      });
       ctx.restore();
     }
 
@@ -1508,12 +1634,15 @@ export function drawGlassCardToCanvas(
           usedFallback: true,
         };
 
-    // 3. Prepara fundo desfocado cobrindo o CANVAS INTEIRO (blur por reduções sucessivas até ~1/16)
+    // 3. Prepara fundo do vidro cobrindo o CANVAS INTEIRO (reduções sucessivas configuráveis, zero ctx.filter)
     if (bgCanvas) {
-      blurredSmallCanvas = createSteppedBlurredCanvas(bgCanvas, {
-        steps: 4,
-        createCanvas,
-      });
+      blurredSmallCanvas =
+        blurSpec.glassSteps > 0
+          ? createSteppedBlurredCanvas(bgCanvas, {
+              steps: blurSpec.glassSteps,
+              createCanvas,
+            })
+          : bgCanvas;
     }
 
     ctx.save();
@@ -1578,7 +1707,7 @@ export function drawGlassCardToCanvas(
     ctx.stroke();
     ctx.restore();
 
-    // 7. Cabeçalho: pílula "MINHA NOTA" com estrela vetorial + ícone de compartilhar decorativo
+    // 7. Cabeçalho: pílula "REVIEW OMNIPRISM" com logo vetorial minimalista do prisma (sem ícone de compartilhar)
     const pill = header.pill;
     ctx.save();
     traceRoundedRectPath(ctx, pill.x, pill.y, pill.width, pill.height, pill.radius);
@@ -1588,9 +1717,12 @@ export function drawGlassCardToCanvas(
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    traceVectorStar(ctx, pill.starCx, pill.starCy, pill.starRadius);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.fill();
+    drawOmniPrismHeaderLogo(
+      ctx,
+      pill.logoCx ?? pill.starCx,
+      pill.logoCy ?? pill.starCy,
+      pill.logoSize ?? pill.starRadius * 2
+    );
 
     ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
     ctx.font = `600 ${pill.fontSize}px ${GLASS_FONT_STACK}`;
@@ -1598,8 +1730,6 @@ export function drawGlassCardToCanvas(
     ctx.textBaseline = 'middle';
     ctx.fillText(pill.label, pill.textX, pill.textY + 1);
     ctx.restore();
-
-    drawVectorShareIcon(ctx, header.shareIcon.x, header.shareIcon.y, header.shareIcon.size);
 
     // 8. Capa com sombra suave, raio 20 e recorte cover centralizado (nunca estica)
     const cov = hero.cover;
@@ -1695,8 +1825,8 @@ export function drawGlassCardToCanvas(
     ctx.fillRect(divider.x, divider.y, divider.width, divider.height);
     ctx.restore();
 
-    // Seções de conteúdo da Parte 2 (selo público, observação, pílulas, rodapé/motivo) quando presentes no modelo
-    drawGlassCardContentSections(ctx, layout, model, motifModule);
+    // Seções de conteúdo (selo público, observação, tags de sentimento, pílulas com emblemas e rodapé)
+    drawGlassCardContentSections(ctx, layout, model, motifModule, platformBadgesModule);
 
     // Gancho extensível opcional
     if (typeof onDrawExtraSections === 'function') {
@@ -1709,6 +1839,8 @@ export function drawGlassCardToCanvas(
       layout,
       veil: veilInfo,
       backgroundKind: bgSpec.kind,
+      blurLevel: blurSpec.id,
+      blurSteps: blurSpec.glassSteps,
       width: clamped.width,
       height: clamped.height,
     };
@@ -1788,6 +1920,7 @@ export async function renderGlassCardPipeline({
   backdropImage = null,
   coverImageOverride = null,
   veilMode = 'auto',
+  blurLevel = 'medium',
   renderController = null,
   createCanvas = defaultCreateCanvas,
   fontFaceSet = typeof document !== 'undefined' ? document.fonts : null,
@@ -1813,9 +1946,13 @@ export async function renderGlassCardPipeline({
     if (guard.isCancelled()) return { cancelled: true, token: guard.token };
 
     const resolvedModel = model || buildFoundationGlassModel(work);
-    const motifModule = resolvedModel?.footer
-      ? await import('./shareCardMotifs.js')
-      : null;
+    const hasPlatformBadge = Array.isArray(resolvedModel?.pills)
+      ? resolvedModel.pills.some((p) => Boolean(p?.platformBadge))
+      : false;
+    const [motifModule, platformBadgesModule] = await Promise.all([
+      resolvedModel?.footer ? import('./shareCardMotifs.js') : Promise.resolve(null),
+      hasPlatformBadge ? import('./platformBadges.js') : Promise.resolve(null),
+    ]);
     if (guard.isCancelled()) return { cancelled: true, token: guard.token };
 
     // Fase 1B: capa sem taint
@@ -1856,8 +1993,10 @@ export async function renderGlassCardPipeline({
         coverImage: coverImg,
         backgroundSource: bgRes,
         veilMode,
+        blurLevel,
         createCanvas,
         motifModule,
+        platformBadgesModule,
         onDrawExtraSections,
       });
 

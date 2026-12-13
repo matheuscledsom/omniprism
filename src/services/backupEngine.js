@@ -1303,6 +1303,7 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'gameGoal',
   'playSessions',
   'watchVenue',
+  'reactionTags',
   'completedDate',
   'completedYear',
   'dropDate',

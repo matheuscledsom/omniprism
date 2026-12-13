@@ -335,7 +335,7 @@ describe('Parte 2 — Observação, datas em UTC-3 e Pílulas "Onde & Quando"', 
       'cinema'
     );
     assert.equal(cinema.pills.length, 2);
-    assert.equal(cinema.pills[0].label, 'Visto em:');
+    assert.equal(cinema.pills[0].label, 'Terminei:');
     assert.equal(cinema.pills[0].value, '10/12/2026');
     assert.equal(cinema.pills[1].label, 'Assistido no:');
     assert.equal(cinema.pills[1].value, 'Cinema (IMAX)');
@@ -347,7 +347,7 @@ describe('Parte 2 — Observação, datas em UTC-3 e Pílulas "Onde & Quando"', 
     assert.deepEqual(
       reading.pills.map((p) => [p.label, p.value, p.icon]),
       [
-        ['Lido em:', '15/08/2026', 'calendar'],
+        ['Terminei:', '15/08/2026', 'calendar'],
         ['Lido no:', 'Kindle', 'book'],
       ]
     );
@@ -359,7 +359,7 @@ describe('Parte 2 — Observação, datas em UTC-3 e Pílulas "Onde & Quando"', 
     assert.deepEqual(
       games.pills.map((p) => [p.label, p.value, p.icon]),
       [
-        ['Jogado em:', '20/03/2026', 'calendar'],
+        ['Terminei:', '20/03/2026', 'calendar'],
         ['Jogado no:', 'PS2 · Emulador', 'gamepad'],
       ]
     );
@@ -371,7 +371,7 @@ describe('Parte 2 — Observação, datas em UTC-3 e Pílulas "Onde & Quando"', 
     assert.deepEqual(
       music.pills.map((p) => [p.label, p.value, p.icon]),
       [
-        ['Ouvido em:', '02/04/2026', 'calendar'],
+        ['Terminei:', '02/04/2026', 'calendar'],
         ['Ouvido no:', 'Vinil', 'headphones'],
       ]
     );
@@ -517,6 +517,7 @@ describe('Parte 2 — Motivos determinísticos dos 4 mundos, área 30–45%, con
       format: 'square',
       backgroundMode: 'cover',
       veilMode: 'dark',
+      blurLevel: 'medium',
     });
 
     // Zero referências a logos/marcas de terceiros nos novos arquivos do cartão glass
