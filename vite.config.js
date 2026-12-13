@@ -130,6 +130,7 @@ export default defineConfig({
           '**/xteinkBookStudio-*.js',
           '**/EinkStudioSheet-*.js',
           '**/omniKindleEngine-*.js',
+          '**/kindleDelivery-*.js',
         ],
         runtimeCaching: [
           {
