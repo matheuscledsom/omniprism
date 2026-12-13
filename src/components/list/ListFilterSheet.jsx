@@ -5,12 +5,21 @@ export function ListFilterSheet({
   isOpen,
   onClose,
   selectedDomain,
+  filterTabs = [],
+  selectedStatus = 'all',
+  setSelectedStatus,
+  worldFilterGroups = [],
+  selectedWorldFilters = {},
+  onToggleWorldFilter,
   formatQuickTabs = [],
   selectedWorkType,
   setSelectedWorkType,
   sortOptions = [],
   sortBy,
   setSortBy,
+  visibleViewModes = [],
+  layoutMode = 'grid',
+  setLayoutMode,
   collections = [],
   selectedCollectionId,
   setSelectedCollectionId,
@@ -43,6 +52,88 @@ export function ListFilterSheet({
       ariaLabel="Filtrar e ordenar catálogo"
     >
       <div className="space-y-4">
+        {/* Grupos específicos do mundo ativo (Games, Livros, Cinema & Séries, Anime, Música) */}
+        {Array.isArray(worldFilterGroups) &&
+          worldFilterGroups.map((group) => {
+            const activeOptionId = selectedWorldFilters?.[group.id] || '';
+            return (
+              <div
+                key={group.id}
+                data-testid={`filter-group-${group.id}`}
+              >
+                <p className="mb-1.5 text-xs font-medium text-muted">
+                  {group.label}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(group.options || []).map((opt) => {
+                    const isActive = activeOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={isActive}
+                        data-testid={`filter-option-${opt.id}`}
+                        onClick={() => onToggleWorldFilter?.(group.id, opt.id)}
+                        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium tabular-nums transition-colors ${
+                          isActive
+                            ? 'border-accent bg-accent text-accent-ink'
+                            : 'border-line bg-app text-muted hover:text-ink'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {typeof opt.count === 'number' && opt.count > 0 && (
+                          <span
+                            className={`text-[10px] tabular-nums ${
+                              isActive ? 'opacity-90' : 'text-subtle'
+                            }`}
+                          >
+                            {opt.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+        {/* Status sincronizado com a barra principal da Estante */}
+        {Array.isArray(filterTabs) &&
+          filterTabs.length > 0 &&
+          typeof setSelectedStatus === 'function' && (
+            <div data-testid="filter-group-status">
+              <p className="mb-1.5 text-xs font-medium text-muted">Status</p>
+              <div className="flex flex-wrap gap-1.5">
+                {filterTabs.map((tab) => {
+                  const isActive = selectedStatus === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setSelectedStatus(tab.id)}
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium tabular-nums transition-colors ${
+                        isActive
+                          ? 'border-accent bg-accent text-accent-ink'
+                          : 'border-line bg-app text-muted hover:text-ink'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`text-[10px] tabular-nums ${
+                          isActive ? 'opacity-90' : 'text-subtle'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         <div>
           <p className="mb-1.5 text-xs font-medium text-muted">
             Tipo{' '}
@@ -55,10 +146,11 @@ export function ListFilterSheet({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={selectedWorkType === opt.id}
                 onClick={() => setSelectedWorkType(opt.id)}
-                className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
+                className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium transition-colors ${
                   selectedWorkType === opt.id
-                    ? 'border-accent bg-accent/15 text-ink'
+                    ? 'border-accent bg-accent text-accent-ink'
                     : 'border-line bg-app text-muted hover:text-ink'
                 }`}
               >
@@ -75,10 +167,11 @@ export function ListFilterSheet({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={sortBy === opt.id}
                 onClick={() => setSortBy(opt.id)}
-                className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
+                className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium transition-colors ${
                   sortBy === opt.id
-                    ? 'border-accent bg-accent/15 text-ink'
+                    ? 'border-accent bg-accent text-accent-ink'
                     : 'border-line bg-app text-muted hover:text-ink'
                 }`}
               >
@@ -88,12 +181,45 @@ export function ListFilterSheet({
           </div>
         </div>
 
+        {Array.isArray(visibleViewModes) &&
+          visibleViewModes.length > 0 &&
+          typeof setLayoutMode === 'function' && (
+            <div data-testid="filter-group-view-mode">
+              <p className="mb-1.5 text-xs font-medium text-muted">
+                Visualização
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {visibleViewModes.map((mode) => {
+                  const Icon = mode.icon;
+                  const isActive = layoutMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setLayoutMode(mode.id)}
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                        isActive
+                          ? 'border-accent bg-accent text-accent-ink'
+                          : 'border-line bg-app text-muted hover:text-ink'
+                      }`}
+                    >
+                      {Icon && <Icon className="h-3.5 w-3.5" strokeWidth={1.6} />}
+                      <span>{mode.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         {collections.length > 0 && (
           <div>
             <p className="mb-1.5 text-xs font-medium text-muted">Coleção</p>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
+                aria-pressed={selectedCollectionId === 'all'}
                 onClick={() => setSelectedCollectionId('all')}
                 className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                   selectedCollectionId === 'all'
@@ -107,6 +233,7 @@ export function ListFilterSheet({
                 <button
                   key={col.id}
                   type="button"
+                  aria-pressed={selectedCollectionId === col.id}
                   onClick={() => setSelectedCollectionId(col.id)}
                   className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                     selectedCollectionId === col.id
@@ -127,6 +254,7 @@ export function ListFilterSheet({
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
+                aria-pressed={selectedGenre === 'all'}
                 onClick={() => setSelectedGenre('all')}
                 className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                   selectedGenre === 'all'
@@ -140,6 +268,7 @@ export function ListFilterSheet({
                 <button
                   key={g.name}
                   type="button"
+                  aria-pressed={selectedGenre === g.name}
                   onClick={() => setSelectedGenre(g.name)}
                   className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium tabular-nums ${
                     selectedGenre === g.name
@@ -162,6 +291,7 @@ export function ListFilterSheet({
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
+                aria-pressed={selectedFormat === 'all'}
                 onClick={() => setSelectedFormat('all')}
                 className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                   selectedFormat === 'all'
@@ -175,6 +305,7 @@ export function ListFilterSheet({
                 <button
                   key={f.name}
                   type="button"
+                  aria-pressed={selectedFormat === f.name}
                   onClick={() => setSelectedFormat(f.name)}
                   className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                     selectedFormat === f.name
@@ -197,6 +328,7 @@ export function ListFilterSheet({
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
+                aria-pressed={selectedAudioFormat === 'all'}
                 onClick={() => setSelectedAudioFormat('all')}
                 className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                   selectedAudioFormat === 'all'
@@ -210,6 +342,7 @@ export function ListFilterSheet({
                 <button
                   key={a.name}
                   type="button"
+                  aria-pressed={selectedAudioFormat === a.name}
                   onClick={() => setSelectedAudioFormat(a.name)}
                   className={`min-h-[44px] rounded-[10px] border px-3 text-xs font-medium ${
                     selectedAudioFormat === a.name
@@ -256,6 +389,7 @@ export function ListFilterSheet({
               <button
                 key={m.id}
                 type="button"
+                aria-pressed={titleMode === m.id}
                 onClick={() => setTitleMode(m.id)}
                 className={`min-h-[44px] rounded-[10px] border text-xs font-medium ${
                   titleMode === m.id
@@ -280,7 +414,7 @@ export function ListFilterSheet({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] flex-1 rounded-[12px] bg-accent text-xs font-semibold text-accent-ink"
+            className="min-h-[44px] flex-1 rounded-[12px] bg-accent text-xs font-semibold tabular-nums text-accent-ink"
           >
             Aplicar ({filteredCount})
           </button>

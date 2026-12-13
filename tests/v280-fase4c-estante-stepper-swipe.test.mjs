@@ -287,7 +287,10 @@ describe('OMNIPRISM v2.8.0 — Fase 4C: Estante, Visões Salvas, NativeStepper (
 
   it('4. ListScreen integra primitivos nativos, pull-to-refresh, content-visibility, flags e preserva todas as funções', async () => {
     const listSrc = readText('src/screens/ListScreen.jsx');
-    assert.match(listSrc, /<NativeLargeTitleHeader\b/);
+    const shellSrc = readText('src/components/native/NativeShell.jsx');
+    // Cabeçalho editorial único na Estante (NativeLargeTitleHeader vive somente no NativeShell, sem duplicar título)
+    assert.match(listSrc, /data-testid="estante-header"/);
+    assert.match(shellSrc, /<NativeLargeTitleHeader\b/);
     assert.match(listSrc, /<NativePullToRefresh\b/);
     assert.match(listSrc, /<NativeSwipeActions\b/);
     assert.match(listSrc, /<NativeContextMenu\b/);

@@ -38,7 +38,6 @@ import { StatusBadge } from '../components/StatusBadge';
 import { WorkCard } from '../components/WorkCard';
 import { NativeContextMenu } from '../components/native/NativeContextMenu';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
-import { NativeLargeTitleHeader } from '../components/native/NativeLargeTitleHeader';
 import { NativePullToRefresh } from '../components/native/NativePullToRefresh';
 import { NativeSkeleton } from '../components/native/NativeSkeleton';
 import { NativeSwipeActions } from '../components/native/NativeSwipeActions';
@@ -65,8 +64,9 @@ import { hasPhysicalOwnership } from '../lib/akashicFields';
 import { buildEditionLinkPatch } from '../lib/bookEditions';
 import { computeOneTapCardProgressPatch } from '../lib/quickProgress';
 import {
-  buildWorldContextualFilters,
-  matchesWorldContextualFilter,
+  buildWorldAdvancedFilterGroups,
+  listActiveWorldAdvancedFilterChips,
+  matchesWorldAdvancedFilters,
 } from '../lib/worldExperienceHelpers';
 import {
   CATALOG_PAGE_BATCH_SIZE,
@@ -229,17 +229,49 @@ export function ListScreen({
   const savedViewsEnabled = Boolean(featureFlags.savedViews);
 
   const [selectedDomain, setSelectedDomain] = useState(() =>
-    normalizeDomainId(activeDomain)
+    requestedListFilter?.domain === 'all'
+      ? 'all'
+      : normalizeDomainId(requestedListFilter?.domain || activeDomain)
   );
+  const prevActiveDomainRef = useRef(normalizeDomainId(activeDomain));
   useEffect(() => {
-    setSelectedDomain(normalizeDomainId(activeDomain));
+    const normalized = normalizeDomainId(activeDomain);
+    if (prevActiveDomainRef.current === normalized) return;
+    prevActiveDomainRef.current = normalized;
+    setSelectedDomain(normalized);
     setSelectedWorkType('all');
-    setSelectedWorldContextFilter('');
+    setSelectedWorldFilters({});
   }, [activeDomain]);
 
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [batchColTarget, setBatchColTarget] = useState('');
+  const [selectedStatus, setSelectedStatus] = useState(
+    () => requestedListFilter?.status || 'all'
+  );
+  const [selectedWorkType, setSelectedWorkType] = useState('all');
+  const [selectedCollectionId, setSelectedCollectionId] = useState('all');
+  const [selectedGenre, setSelectedGenre] = useState('all');
+  const [selectedFormat, setSelectedFormat] = useState('all');
+  const [selectedAudioFormat, setSelectedAudioFormat] = useState('all');
+  const [onlyPhysical, setOnlyPhysical] = useState(false);
+  const [selectedWorldFilters, setSelectedWorldFilters] = useState(() =>
+    requestedListFilter?.worldFilters &&
+    typeof requestedListFilter.worldFilters === 'object'
+      ? { ...requestedListFilter.worldFilters }
+      : {}
+  );
+  const [linkedEpubWorkIds, setLinkedEpubWorkIds] = useState(() => new Set());
+
+  const prevSelectedDomainRef = useRef(selectedDomain);
   useEffect(() => {
-    setSelectedWorldContextFilter('');
-    if (selectedDomain !== 'reading') return undefined;
+    if (prevSelectedDomainRef.current !== selectedDomain) {
+      prevSelectedDomainRef.current = selectedDomain;
+      setSelectedWorldFilters({});
+    }
+    if (selectedDomain !== 'reading' && selectedWorkType !== 'domain:reading') {
+      return undefined;
+    }
     let cancelled = false;
     import('../services/bookStorage')
       .then((mod) => mod.listBookFiles({ includeBlob: false }))
@@ -256,20 +288,7 @@ export function ListScreen({
     return () => {
       cancelled = true;
     };
-  }, [selectedDomain]);
-
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [batchColTarget, setBatchColTarget] = useState('');
-  const [selectedStatus, setSelectedStatus] = useState('all');
-  const [selectedWorkType, setSelectedWorkType] = useState('all');
-  const [selectedCollectionId, setSelectedCollectionId] = useState('all');
-  const [selectedGenre, setSelectedGenre] = useState('all');
-  const [selectedFormat, setSelectedFormat] = useState('all');
-  const [selectedAudioFormat, setSelectedAudioFormat] = useState('all');
-  const [onlyPhysical, setOnlyPhysical] = useState(false);
-  const [selectedWorldContextFilter, setSelectedWorldContextFilter] = useState('');
-  const [linkedEpubWorkIds, setLinkedEpubWorkIds] = useState(() => new Set());
+  }, [selectedDomain, selectedWorkType]);
   const [shelfGroupByTheme, setShelfGroupByTheme] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
@@ -326,6 +345,15 @@ export function ListScreen({
     [selectedDomain]
   );
 
+  const selectedWorldDisplayLabel = useMemo(() => {
+    if (selectedDomain === 'all') return 'Todos os mundos';
+    return (
+      getDomainMeta(selectedDomain)?.tabLabel ||
+      getDomainMeta(selectedDomain)?.shortLabel ||
+      'Todos'
+    );
+  }, [selectedDomain]);
+
   const domainHeadingTitle = useMemo(() => {
     if (selectedDomain === 'all') return list.title;
     const domLabel =
@@ -362,6 +390,11 @@ export function ListScreen({
       setSelectedFormat(f.selectedFormat || 'all');
       setSelectedAudioFormat(f.selectedAudioFormat || 'all');
       setOnlyPhysical(Boolean(f.onlyPhysical));
+      setSelectedWorldFilters(
+        f.selectedWorldFilters && typeof f.selectedWorldFilters === 'object'
+          ? { ...f.selectedWorldFilters }
+          : {}
+      );
       setLocalQuery(f.query || '');
       setSortBy(view.sortBy || 'recent');
       setLayoutMode(view.layoutMode || 'grid');
@@ -392,6 +425,12 @@ export function ListScreen({
     }
     if (requestedListFilter.status) {
       setSelectedStatus(requestedListFilter.status);
+    }
+    if (
+      requestedListFilter.worldFilters &&
+      typeof requestedListFilter.worldFilters === 'object'
+    ) {
+      setSelectedWorldFilters({ ...requestedListFilter.worldFilters });
     }
     setActiveSavedViewId(null);
     onConsumeRequestedListFilter?.();
@@ -474,6 +513,37 @@ export function ListScreen({
       .map(([name, count]) => ({ name, count }));
   }, [domainScopedItems]);
 
+  const effectiveFilterDomain = useMemo(() => {
+    if (selectedDomain !== 'all') return selectedDomain;
+    if (selectedWorkType.startsWith('domain:')) {
+      return normalizeDomainId(selectedWorkType.slice('domain:'.length));
+    }
+    return 'all';
+  }, [selectedDomain, selectedWorkType]);
+
+  const hasActiveWorldFilters = useMemo(
+    () =>
+      Object.values(selectedWorldFilters || {}).some(
+        (v) => typeof v === 'string' && v.trim().length > 0
+      ),
+    [selectedWorldFilters]
+  );
+
+  const handleToggleWorldFilter = useCallback((groupId, optionId) => {
+    if (!groupId || !optionId) return;
+    hapticTap();
+    setSelectedWorldFilters((prev) => {
+      const next = { ...(prev || {}) };
+      if (next[groupId] === optionId) {
+        delete next[groupId];
+      } else {
+        next[groupId] = optionId;
+      }
+      return next;
+    });
+    setActiveSavedViewId(null);
+  }, []);
+
   const syncFilteredItems = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     const filtered = domainScopedItems.filter((item) => {
@@ -519,8 +589,8 @@ export function ListScreen({
         return false;
       }
       if (
-        selectedWorldContextFilter &&
-        !matchesWorldContextualFilter(item, selectedWorldContextFilter, {
+        hasActiveWorldFilters &&
+        !matchesWorldAdvancedFilters(item, selectedWorldFilters, {
           linkedEpubWorkIds,
         })
       ) {
@@ -616,16 +686,21 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
-    selectedWorldContextFilter,
+    hasActiveWorldFilters,
+    selectedWorldFilters,
     linkedEpubWorkIds,
     deferredQuery,
     sortBy,
     cardFields.rating,
   ]);
 
-  const worldContextualPills = useMemo(
-    () => buildWorldContextualFilters(selectedDomain, domainScopedItems),
-    [selectedDomain, domainScopedItems]
+  const worldFilterGroups = useMemo(
+    () =>
+      buildWorldAdvancedFilterGroups(effectiveFilterDomain, domainScopedItems, {
+        selectedWorkType,
+        linkedEpubWorkIds,
+      }),
+    [effectiveFilterDomain, domainScopedItems, selectedWorkType, linkedEpubWorkIds]
   );
 
   const physicalCount = useMemo(
@@ -639,7 +714,7 @@ export function ListScreen({
       selectedWorkType.startsWith('domain:') ||
       selectedDomain !== 'cinema' ||
       onlyPhysical ||
-      Boolean(selectedWorldContextFilter)
+      hasActiveWorldFilters
     ) {
       setWorkerResult(null);
       return undefined;
@@ -676,7 +751,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
-    selectedWorldContextFilter,
+    hasActiveWorldFilters,
     deferredQuery,
     sortBy,
     cardFields.creator,
@@ -686,7 +761,7 @@ export function ListScreen({
   const filteredAndSortedItems =
     domainScopedItems.length > WORKER_ITEM_THRESHOLD &&
     !onlyPhysical &&
-    !selectedWorldContextFilter &&
+    !hasActiveWorldFilters &&
     Array.isArray(workerResult)
       ? workerResult
       : syncFilteredItems;
@@ -702,7 +777,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
-    selectedWorldContextFilter,
+    selectedWorldFilters,
     deferredQuery,
     sortBy,
     layoutMode,
@@ -1122,24 +1197,6 @@ export function ListScreen({
     [items, onUpdateItem, showToast]
   );
 
-  const extraFilterCount = useMemo(() => {
-    let count = 0;
-    if (selectedWorkType !== 'all') count += 1;
-    if (selectedCollectionId !== 'all') count += 1;
-    if (selectedGenre !== 'all') count += 1;
-    if (selectedFormat !== 'all') count += 1;
-    if (selectedAudioFormat !== 'all') count += 1;
-    if (onlyPhysical) count += 1;
-    return count;
-  }, [
-    selectedWorkType,
-    selectedCollectionId,
-    selectedGenre,
-    selectedFormat,
-    selectedAudioFormat,
-    onlyPhysical,
-  ]);
-
   const filterTabs = [
     { id: 'all', label: list.allTabLabel, count: domainScopedItems.length },
     ...statuses.map((status) => ({
@@ -1176,8 +1233,121 @@ export function ListScreen({
     ];
   }, [domainScopedItems, selectedDomain]);
 
+  const activeAdvancedFilters = useMemo(() => {
+    const chips = [];
+    const worldChips = listActiveWorldAdvancedFilterChips(
+      selectedWorldFilters,
+      worldFilterGroups
+    );
+    worldChips.forEach((chip) => {
+      chips.push({
+        key: `world:${chip.groupId}`,
+        label: chip.label,
+        onRemove: () => handleToggleWorldFilter(chip.groupId, chip.optionId),
+      });
+    });
+
+    if (selectedWorkType !== 'all') {
+      const wtLabel =
+        formatQuickTabs.find((opt) => opt.id === selectedWorkType)?.label ||
+        selectedWorkType;
+      chips.push({
+        key: 'workType',
+        label: wtLabel,
+        onRemove: () => {
+          hapticTap();
+          setSelectedWorkType('all');
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    if (selectedCollectionId !== 'all') {
+      const colName =
+        collections.find((c) => String(c.id) === String(selectedCollectionId))
+          ?.name || 'Coleção';
+      chips.push({
+        key: 'collection',
+        label: colName,
+        onRemove: () => {
+          hapticTap();
+          setSelectedCollectionId('all');
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    if (selectedGenre !== 'all') {
+      chips.push({
+        key: 'genre',
+        label: selectedGenre,
+        onRemove: () => {
+          hapticTap();
+          setSelectedGenre('all');
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    if (selectedFormat !== 'all') {
+      chips.push({
+        key: 'format',
+        label: selectedFormat,
+        onRemove: () => {
+          hapticTap();
+          setSelectedFormat('all');
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    if (selectedAudioFormat !== 'all') {
+      chips.push({
+        key: 'audio',
+        label: selectedAudioFormat,
+        onRemove: () => {
+          hapticTap();
+          setSelectedAudioFormat('all');
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    if (onlyPhysical) {
+      chips.push({
+        key: 'physical',
+        label: 'Físicos',
+        onRemove: () => {
+          hapticTap();
+          setOnlyPhysical(false);
+          setActiveSavedViewId(null);
+        },
+      });
+    }
+
+    return chips;
+  }, [
+    selectedWorldFilters,
+    worldFilterGroups,
+    handleToggleWorldFilter,
+    selectedWorkType,
+    formatQuickTabs,
+    selectedCollectionId,
+    collections,
+    selectedGenre,
+    selectedFormat,
+    selectedAudioFormat,
+    onlyPhysical,
+  ]);
+
+  const extraFilterCount = activeAdvancedFilters.length;
+
   const handleDomainSelect = (nextDomain) => {
     setSelectedWorkType('all');
+    setSelectedWorldFilters({});
+    setSelectedGenre('all');
+    setSelectedFormat('all');
+    setSelectedAudioFormat('all');
     setActiveSavedViewId(null);
     if (nextDomain === 'all') {
       setSelectedDomain('all');
@@ -1188,6 +1358,18 @@ export function ListScreen({
     onSelectDomain?.(clean);
   };
 
+  const clearAdvancedFilters = () => {
+    hapticTap();
+    setSelectedWorldFilters({});
+    setSelectedWorkType('all');
+    setSelectedCollectionId('all');
+    setSelectedGenre('all');
+    setSelectedFormat('all');
+    setSelectedAudioFormat('all');
+    setOnlyPhysical(false);
+    setActiveSavedViewId(null);
+  };
+
   const clearAllFilters = () => {
     setSelectedStatus('all');
     setSelectedWorkType('all');
@@ -1196,6 +1378,7 @@ export function ListScreen({
     setSelectedFormat('all');
     setSelectedAudioFormat('all');
     setOnlyPhysical(false);
+    setSelectedWorldFilters({});
     setLocalQuery('');
     setCreatorFilterBanner('');
     setActiveSavedViewId(null);
@@ -1222,6 +1405,7 @@ export function ListScreen({
         selectedFormat,
         selectedAudioFormat,
         onlyPhysical,
+        selectedWorldFilters,
         query: localQuery,
       },
       sortBy,
@@ -1443,6 +1627,21 @@ export function ListScreen({
     ]
   );
 
+  const activeViewMode =
+    visibleViewModes.find((m) => m.id === layoutMode) ||
+    visibleViewModes[0] ||
+    VIEW_MODES[0];
+  const ActiveViewModeIcon = activeViewMode?.icon || LayoutGrid;
+  const handleCycleLayoutMode = () => {
+    if (visibleViewModes.length <= 1) return;
+    const idx = visibleViewModes.findIndex((m) => m.id === layoutMode);
+    const next = visibleViewModes[(idx + 1) % visibleViewModes.length];
+    if (next) {
+      hapticTap();
+      setLayoutMode(next.id);
+    }
+  };
+
   return (
     <NativePullToRefresh
       onRefresh={async () => {
@@ -1453,43 +1652,58 @@ export function ListScreen({
       isRefreshing={isSyncing}
       className="pb-24"
     >
-      <div className="space-y-3.5">
-        {/* Elemento 1: Título Estante + 1 ação primária (+ Adicionar) + menu ⋯ */}
-        <NativeLargeTitleHeader
-          title={domainHeadingTitle}
-          subtitle={`${filteredAndSortedItems.length} ${filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}`}
-          className="-mx-1"
-          trailing={
-            <div className="flex items-center justify-end gap-1.5">
-              {typeof onNavigateAdd === 'function' && (
-                <button
-                  type="button"
-                  data-testid="estante-add-btn"
-                  onClick={() => {
-                    hapticTap();
-                    onNavigateAdd(
-                      '',
-                      selectedDomain === 'all' ? activeDomain : selectedDomain
-                    );
-                  }}
-                  aria-label="Adicionar obra à Estante"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
-                >
-                  <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                  <span>Adicionar</span>
-                </button>
-              )}
+      <div className="space-y-3">
+        {/* Elemento 1: Cabeçalho editorial único (Estante + [Mundo] · [N] obras) na mesma linha das ações (+ Adicionar e ⋯) */}
+        <header
+          data-testid="estante-header"
+          className="flex items-center justify-between gap-3 pt-0.5"
+        >
+          <div className="min-w-0 flex-1">
+            <h1
+              className="truncate font-editorial text-2xl font-bold tracking-tight text-ink sm:text-[28px]"
+              style={{ lineHeight: 1.12 }}
+            >
+              {list.title}
+            </h1>
+            <p
+              data-testid="estante-header-subtitle"
+              className="mt-0.5 truncate text-xs font-medium tabular-nums text-subtle"
+            >
+              {selectedWorldDisplayLabel} · {filteredAndSortedItems.length}{' '}
+              {filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}
+            </p>
+          </div>
 
-              <NativeContextMenu
-                triggerLabel="Mais ações da Estante"
-                items={shelfOverflowItems}
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
+            {typeof onNavigateAdd === 'function' && (
+              <button
+                type="button"
+                data-testid="estante-add-btn"
+                onClick={() => {
+                  hapticTap();
+                  onNavigateAdd(
+                    '',
+                    selectedDomain === 'all' ? activeDomain : selectedDomain
+                  );
+                }}
+                aria-label="Adicionar obra à Estante"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
               >
-                <span className="sr-only">Mais ações da Estante</span>
-              </NativeContextMenu>
-            </div>
-          }
-        />
+                <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>Adicionar</span>
+              </button>
+            )}
 
+            <NativeContextMenu
+              triggerLabel="Mais ações da Estante"
+              items={shelfOverflowItems}
+            >
+              <span className="sr-only">Mais ações da Estante</span>
+            </NativeContextMenu>
+          </div>
+        </header>
+
+        {/* Elemento 2: Barra horizontal limpa de abas editoriais dos 4 mundos */}
         <DomainSwitcherBar
           compact
           includeAll
@@ -1499,42 +1713,11 @@ export function ListScreen({
           themeMode={themeMode}
         />
 
-        {/* Pílulas contextuais inteligentes apenas quando um mundo específico está selecionado */}
-        {selectedDomain !== 'all' && worldContextualPills.length > 0 && (
-          <div
-            data-testid="estante-world-contextual-filters"
-            role="group"
-            aria-label="Filtros contextuais do mundo"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
-          >
-            {worldContextualPills.map((pill) => {
-              const active = selectedWorldContextFilter === pill.id;
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    hapticTap();
-                    setSelectedWorldContextFilter((curr) =>
-                      curr === pill.id ? '' : pill.id
-                    );
-                  }}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-[10px] border px-3 text-xs font-medium transition-colors ${
-                    active
-                      ? 'border-accent bg-accent text-accent-ink'
-                      : 'border-line bg-card text-muted hover:text-ink'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Elemento 2: Busca integrada + 1 ação secundária (Filtrar) + Seletor Grade/Lista/Estante */}
-        <div className="flex items-center gap-2">
+        {/* Elemento 3: Busca respirada + Filtrar (com contador discreto) + Seletor compacto de visualização */}
+        <div
+          data-testid="estante-toolbar"
+          className="flex items-center gap-1.5 sm:gap-2"
+        >
           <div className="relative min-w-0 flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle"
@@ -1542,6 +1725,7 @@ export function ListScreen({
             />
             <input
               type="search"
+              data-testid="estante-search-input"
               value={localQuery}
               onChange={(e) => {
                 setLocalQuery(e.target.value);
@@ -1549,16 +1733,18 @@ export function ListScreen({
               }}
               placeholder={listVocab.searchPlaceholder}
               aria-label={listVocab.searchPlaceholder}
-              className="min-h-[44px] w-full rounded-[12px] border border-line bg-card py-1.5 pl-8 pr-8 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+              className={`min-h-[44px] w-full rounded-[12px] border border-line bg-card py-1.5 pl-8 text-[13px] text-ink placeholder:text-subtle focus:border-accent focus:outline-none ${
+                localQuery ? 'pr-11' : 'pr-3'
+              }`}
             />
             {localQuery && (
               <button
                 type="button"
                 onClick={() => setLocalQuery('')}
                 aria-label="Limpar busca"
-                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-subtle hover:text-ink"
+                className="absolute right-0 top-1/2 flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-subtle hover:text-ink"
               >
-                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <X className="h-3.5 w-3.5" strokeWidth={1.6} />
               </button>
             )}
           </div>
@@ -1567,31 +1753,51 @@ export function ListScreen({
             type="button"
             onClick={() => setFiltersOpen(true)}
             aria-expanded={filtersOpen}
-            aria-label="Filtrar e ordenar Estante"
+            aria-label={
+              extraFilterCount > 0
+                ? `Filtrar e ordenar Estante (${extraFilterCount} ativos)`
+                : 'Filtrar e ordenar Estante'
+            }
             title="Filtrar"
             data-testid="list-filter-button"
-            className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
               extraFilterCount > 0
-                ? 'border-accent bg-accent/15 text-ink'
+                ? 'border-accent bg-card text-ink'
                 : 'border-line bg-card text-muted hover:text-ink'
             }`}
           >
             <SlidersHorizontal
-              className="h-3.5 w-3.5 text-accent"
-              strokeWidth={1.5}
+              className="h-3.5 w-3.5 shrink-0 text-accent"
+              strokeWidth={1.6}
             />
             <span>Filtrar</span>
             {extraFilterCount > 0 && (
-              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-accent-ink">
-                {extraFilterCount}
+              <span
+                data-testid="list-filter-active-count"
+                className="font-semibold tabular-nums text-accent"
+              >
+                · {extraFilterCount}
               </span>
             )}
           </button>
 
+          {/* Alternador compacto em 1 toque no mobile para dar máxima largura útil à busca */}
+          <button
+            type="button"
+            data-testid="estante-view-mode-cycle"
+            onClick={handleCycleLayoutMode}
+            aria-label={`Visualização: ${activeViewMode.label}. Toque para alternar`}
+            title={`Visualização: ${activeViewMode.label}`}
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[12px] border border-line bg-card text-ink transition-colors hover:border-muted sm:hidden"
+          >
+            <ActiveViewModeIcon className="h-4 w-4" strokeWidth={1.6} />
+          </button>
+
+          {/* Seletor segmentado direto em telas >= sm */}
           <div
             role="group"
             aria-label="Modo de visualização"
-            className="flex shrink-0 items-center rounded-[12px] border border-line bg-card p-0.5"
+            className="hidden shrink-0 items-center rounded-[12px] border border-line bg-card p-0.5 sm:flex"
           >
             {visibleViewModes.map((mode) => {
               const Icon = mode.icon;
@@ -1620,8 +1826,9 @@ export function ListScreen({
           </div>
         </div>
 
-        {/* Elemento 3: Fita segmentada de Status no vocabulário do domínio ativo */}
+        {/* Elemento 4: Única fileira horizontal limpa de Status no vocabulário do mundo ativo */}
         <div
+          data-testid="estante-status-bar"
           data-horizontal-carousel="true"
           className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
           role="tablist"
@@ -1640,7 +1847,7 @@ export function ListScreen({
                   setSelectedStatus(tab.id);
                   setActiveSavedViewId(null);
                 }}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium tabular-nums transition-colors ${
                   active
                     ? 'border-accent bg-accent text-accent-ink'
                     : 'border-line bg-card text-muted hover:text-ink'
@@ -1648,38 +1855,48 @@ export function ListScreen({
               >
                 <span>{tab.label}</span>
                 <span
-                  className={`text-[10px] ${active ? 'opacity-90' : 'text-subtle'}`}
+                  className={`text-[11px] tabular-nums ${
+                    active ? 'opacity-90' : 'text-subtle'
+                  }`}
                 >
                   {tab.count}
                 </span>
               </button>
             );
           })}
-          {(physicalCount > 0 || onlyPhysical) && (
+        </div>
+
+        {/* Chips discretos APENAS dos filtros avançados realmente ativados + botão compacto Limpar */}
+        {activeAdvancedFilters.length > 0 && (
+          <div
+            data-testid="estante-active-filters"
+            role="group"
+            aria-label="Filtros avançados ativos"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {activeAdvancedFilters.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                data-testid={`estante-active-chip-${chip.key}`}
+                aria-label={`Remover filtro ${chip.label}`}
+                onClick={chip.onRemove}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-accent/50 bg-card px-3 text-xs font-medium text-ink transition-colors hover:border-accent"
+              >
+                <span>{chip.label}</span>
+                <X className="h-3.5 w-3.5 text-subtle" strokeWidth={1.75} />
+              </button>
+            ))}
             <button
               type="button"
-              data-testid="list-physical-quick-filter"
-              aria-pressed={onlyPhysical}
-              onClick={() => {
-                hapticTap();
-                setOnlyPhysical((prev) => !prev);
-                setActiveSavedViewId(null);
-              }}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
-                onlyPhysical
-                  ? 'border-accent bg-accent text-accent-ink'
-                  : 'border-line bg-card text-muted hover:text-ink'
-              }`}
+              data-testid="estante-clear-active-filters"
+              onClick={clearAdvancedFilters}
+              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-xs font-semibold text-accent transition-opacity hover:opacity-85"
             >
-              <span>Físicos</span>
-              <span
-                className={`text-[10px] ${onlyPhysical ? 'opacity-90' : 'text-subtle'}`}
-              >
-                {physicalCount}
-              </span>
+              Limpar
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Filtro ativo por Diretor/Estúdio + Descoberta limitada a 6 */}
         {creatorFilterBanner && (
@@ -2196,12 +2413,24 @@ export function ListScreen({
             isOpen={filtersOpen}
             onClose={() => setFiltersOpen(false)}
             selectedDomain={selectedDomain}
+            filterTabs={filterTabs}
+            selectedStatus={selectedStatus}
+            setSelectedStatus={(next) => {
+              setSelectedStatus(next);
+              setActiveSavedViewId(null);
+            }}
+            worldFilterGroups={worldFilterGroups}
+            selectedWorldFilters={selectedWorldFilters}
+            onToggleWorldFilter={handleToggleWorldFilter}
             formatQuickTabs={formatQuickTabs}
             selectedWorkType={selectedWorkType}
             setSelectedWorkType={setSelectedWorkType}
             sortOptions={list.sortOptions}
             sortBy={sortBy}
             setSortBy={setSortBy}
+            visibleViewModes={visibleViewModes}
+            layoutMode={layoutMode}
+            setLayoutMode={setLayoutMode}
             collections={collections}
             selectedCollectionId={selectedCollectionId}
             setSelectedCollectionId={setSelectedCollectionId}

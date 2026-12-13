@@ -6,8 +6,12 @@
  * - Estante: filtros contextuais inteligentes por mundo (ocultos quando "Todos" esta ativo)
  */
 
-import { inferDomainFromWork } from '../config/domainConfig.js';
+import {
+  inferDomainFromWork,
+  normalizeWorkTypeForDomain,
+} from '../config/domainConfig.js';
 import { getTodayLocalISO, isEpisodicWork } from '../utils/backlogHelpers.js';
+import { extractAkashicWorkFields, hasPhysicalOwnership } from './akashicFields.js';
 
 export const ANIME_WATCH_MODE_OPTIONS = Object.freeze([
   { id: '', label: 'Não definido' },
@@ -412,4 +416,430 @@ export function matchesWorldContextualFilter(
   }
 
   return true;
+}
+
+export const GAME_FILTER_PLATFORM_PRESETS = Object.freeze([
+  'PS2',
+  'PS4',
+  'PS5',
+  'PC',
+  'Switch',
+  'Emulador',
+]);
+
+const EMULATOR_HINT_RE =
+  /emulador|retroarch|pcsx2|mgba|dolphin|ppsspp|duckstation|citra|yuzu|ryujinx|\bretro\b/i;
+
+function normalizeGamePlatformLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (/^(?:retro\s*\/\s*)?emulador$/i.test(clean)) return 'Emulador';
+  const presetMatch = GAME_FILTER_PLATFORM_PRESETS.find(
+    (p) => p.toLowerCase() === clean.toLowerCase()
+  );
+  return presetMatch || clean;
+}
+
+/**
+ * Avalia uma opção específica de filtro avançado da gaveta "Filtrar" por mundo.
+ */
+export function matchesWorldAdvancedFilterOption(
+  item,
+  optionId,
+  { linkedEpubWorkIds = null } = {}
+) {
+  if (!optionId || !item) return true;
+  const ak = extractAkashicWorkFields(item);
+  const id = String(optionId);
+
+  if (id === 'platform:Emulador') {
+    const hay = [
+      item.gamePlatform,
+      item.platform,
+      item.storeOrLauncher,
+      item.gameStore,
+      item.playMethod,
+      ak.playMethod,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return EMULATOR_HINT_RE.test(hay);
+  }
+
+  if (id.startsWith('platform:')) {
+    const wanted = id.slice('platform:'.length).trim().toLowerCase();
+    const candidates = [item.gamePlatform, item.platform]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean);
+    return candidates.some((c) => c === wanted);
+  }
+
+  if (id === 'platinum_100') {
+    return (
+      item.gameGoal === 'platinum_100' ||
+      /100%|platina/i.test(String(item.completionType || '')) ||
+      Boolean(
+        item.achievements?.total > 0 &&
+          item.achievements?.unlocked >= item.achievements?.total
+      )
+    );
+  }
+
+  if (id === 'main_story') {
+    return (
+      item.gameGoal === 'main_story' ||
+      /hist[oó]ria principal|campanha|zerado/i.test(String(item.completionType || ''))
+    );
+  }
+
+  if (id === 'multiplayer') {
+    return (
+      item.gameGoal === 'multiplayer' ||
+      /multiplayer|ranked|co-?op|online/i.test(String(item.completionType || ''))
+    );
+  }
+
+  if (id === 'with_epub') {
+    if (linkedEpubWorkIds instanceof Set && linkedEpubWorkIds.has(String(item.id))) {
+      return true;
+    }
+    return Boolean(
+      item.localBookId ||
+        /\bepub\b|e-?book/i.test(String(item.bookFormat || item.format || ''))
+    );
+  }
+
+  if (id === 'physical_book') {
+    return (
+      hasPhysicalOwnership(item) ||
+      /f[ií]sic|capa dura|brochura|impresso/i.test(
+        String(item.bookFormat || item.format || '')
+      )
+    );
+  }
+
+  if (id === 'kindle') {
+    const hay = [
+      item.bookFormat,
+      item.format,
+      item.platform,
+      item.storeOrLauncher,
+      item.edition,
+      ...(Array.isArray(item.tags) ? item.tags : []),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return /kindle|kobo|e-?reader|azw|mobi/i.test(hay);
+  }
+
+  if (id === 'rereads' || id === 'rewatched') {
+    return (
+      item.status === 'rewatching' ||
+      Number(item.rewatchCount) > 0 ||
+      Boolean(item.wantToRevisit) ||
+      (Array.isArray(item.reexperiences) && item.reexperiences.length > 0)
+    );
+  }
+
+  if (id === 'venue_cinema') {
+    const hay = [item.watchVenue, ak.watchVenue, item.medium, ak.medium, item.format]
+      .filter(Boolean)
+      .join(' ');
+    return /cinema|imax|\bsala\b/i.test(hay);
+  }
+
+  if (id === 'venue_streaming') {
+    const hay = [item.watchVenue, ak.watchVenue, item.medium, ak.medium, item.format]
+      .filter(Boolean)
+      .join(' ');
+    return /stream|netflix|prime|disney|max|hbo|apple tv|mubi|crunchyroll/i.test(hay);
+  }
+
+  if (id === 'ongoing_seasons') {
+    return (
+      isEpisodicWork(item) &&
+      (item.status === 'playing' ||
+        item.status === 'rewatching' ||
+        (Number(item.currentSeason) > 1 && item.status !== 'completed') ||
+        (Number(item.currentEpisode) > 0 && item.status !== 'completed'))
+    );
+  }
+
+  if (id === 'anime_weekly') {
+    return (
+      item.animeWatchMode === 'weekly' ||
+      (normalizeWorkTypeForDomain(item.workType, 'cinema') === 'anime' &&
+        /exibi[cç][aã]o|semanal|airing/i.test(String(item.pubStatus || '')))
+    );
+  }
+
+  if (id === 'anime_binge') {
+    return item.animeWatchMode === 'binge';
+  }
+
+  if (id === 'anime_completed') {
+    const isAnime =
+      normalizeWorkTypeForDomain(item.workType, 'cinema') === 'anime' ||
+      Boolean(item.animeWatchMode);
+    return isAnime && item.status === 'completed';
+  }
+
+  if (id === 'music_album') {
+    const rawType = String(item.workType || item.mediaType || '').trim().toLowerCase();
+    const relFmt = String(item.releaseFormat || item.format || '').trim();
+    if (/[áa]lbum/i.test(relFmt)) return true;
+    if (/\bep\b|\bsingle\b|faixa|ao vivo|\blive\b|\bshow\b/i.test(relFmt)) return false;
+    return rawType === 'album' || (Boolean(rawType) && normalizeWorkTypeForDomain(rawType, 'music') === 'album');
+  }
+
+  if (id === 'music_ep') {
+    const rawType = String(item.workType || item.mediaType || '').trim().toLowerCase();
+    const relFmt = String(item.releaseFormat || item.format || '').trim();
+    if (/\bep\b/i.test(relFmt) || rawType === 'ep') return true;
+    if (/\bsingle\b|faixa/i.test(relFmt)) return false;
+    return rawType === 'ep_single';
+  }
+
+  if (id === 'music_single') {
+    const rawType = String(item.workType || item.mediaType || '').trim().toLowerCase();
+    const relFmt = String(item.releaseFormat || item.format || '').trim();
+    if (
+      /\bsingle\b|faixa individual/i.test(relFmt) ||
+      rawType === 'single' ||
+      rawType === 'track'
+    ) {
+      return true;
+    }
+    if (/\bep\b/i.test(relFmt)) return false;
+    return rawType === 'ep_single';
+  }
+
+  if (id === 'music_live') {
+    const relFmt = String(item.releaseFormat || item.format || '').trim();
+    return (
+      normalizeWorkTypeForDomain(item.workType, 'music') === 'live_show' ||
+      /ao vivo|\blive\b|\bshow\b/i.test(relFmt)
+    );
+  }
+
+  return matchesWorldContextualFilter(item, id, { linkedEpubWorkIds });
+}
+
+/**
+ * Avalia um mapa `{ [groupId]: optionId }` de filtros avançados ativos (combinação AND entre grupos).
+ */
+export function matchesWorldAdvancedFilters(
+  item,
+  selectedWorldFilters = {},
+  ctx = {}
+) {
+  if (!item || !selectedWorldFilters || typeof selectedWorldFilters !== 'object') {
+    return true;
+  }
+  const activeOptionIds = Object.values(selectedWorldFilters).filter(
+    (v) => typeof v === 'string' && v.trim().length > 0
+  );
+  if (activeOptionIds.length === 0) return true;
+  return activeOptionIds.every((optId) =>
+    matchesWorldAdvancedFilterOption(item, optId, ctx)
+  );
+}
+
+/**
+ * Constrói os grupos estruturados de filtros específicos de cada mundo para a gaveta `Filtrar` (`NativeSheet`).
+ * Preserva 100% das opções de Games, Livros, Cinema & Séries, Anime e Música sem poluir a barra principal.
+ */
+export function buildWorldAdvancedFilterGroups(
+  selectedDomain = 'all',
+  items = [],
+  { selectedWorkType = 'all', linkedEpubWorkIds = null } = {}
+) {
+  if (!selectedDomain || selectedDomain === 'all') return [];
+  const list = Array.isArray(items) ? items : [];
+  const ctx = { linkedEpubWorkIds };
+
+  const withCounts = (options) =>
+    options.map((opt) => ({
+      ...opt,
+      count: list.reduce(
+        (acc, it) =>
+          acc + (matchesWorldAdvancedFilterOption(it, opt.id, ctx) ? 1 : 0),
+        0
+      ),
+    }));
+
+  if (selectedDomain === 'games') {
+    const seenByLower = new Map();
+    const dynamicCounts = new Map();
+
+    for (const item of list) {
+      const raw = normalizeGamePlatformLabel(item?.gamePlatform || item?.platform);
+      if (raw) {
+        const key = raw.toLowerCase();
+        if (!seenByLower.has(key)) seenByLower.set(key, raw);
+        dynamicCounts.set(key, (dynamicCounts.get(key) || 0) + 1);
+      }
+      if (matchesWorldAdvancedFilterOption(item, 'platform:Emulador', ctx)) {
+        seenByLower.set('emulador', 'Emulador');
+      }
+    }
+
+    for (const preset of GAME_FILTER_PLATFORM_PRESETS) {
+      const key = preset.toLowerCase();
+      if (!seenByLower.has(key)) {
+        seenByLower.set(key, preset);
+      }
+    }
+
+    const platformOptions = Array.from(seenByLower.entries())
+      .map(([key, label]) => {
+        const id = `platform:${label}`;
+        const count = list.reduce(
+          (acc, it) =>
+            acc + (matchesWorldAdvancedFilterOption(it, id, ctx) ? 1 : 0),
+          0
+        );
+        const presetIndex = GAME_FILTER_PLATFORM_PRESETS.findIndex(
+          (p) => p.toLowerCase() === key
+        );
+        return {
+          id,
+          label,
+          count,
+          _presetIndex: presetIndex === -1 ? 999 : presetIndex,
+          _dynCount: dynamicCounts.get(key) || count,
+        };
+      })
+      .sort((a, b) => {
+        if ((b.count > 0) !== (a.count > 0)) return b.count > 0 ? 1 : -1;
+        if (b.count !== a.count) return b.count - a.count;
+        if (a._presetIndex !== b._presetIndex) return a._presetIndex - b._presetIndex;
+        return a.label.localeCompare(b.label, 'pt-BR');
+      })
+      .map(({ id, label, count }) => ({ id, label, count }));
+
+    return [
+      {
+        id: 'platform',
+        label: 'Plataforma',
+        options: platformOptions,
+      },
+      {
+        id: 'gameGoal',
+        label: 'Conquista / Objetivo',
+        options: withCounts([
+          { id: 'platinum_100', label: 'Platina / 100%' },
+          { id: 'main_story', label: 'História Principal' },
+          { id: 'multiplayer', label: 'Multiplayer' },
+        ]),
+      },
+    ];
+  }
+
+  if (selectedDomain === 'reading') {
+    return [
+      {
+        id: 'bookFormat',
+        label: 'Formato / Arquivo',
+        options: withCounts([
+          { id: 'with_epub', label: 'Com EPUB' },
+          { id: 'physical_book', label: 'Físico' },
+          { id: 'kindle', label: 'Kindle' },
+        ]),
+      },
+      {
+        id: 'rereads',
+        label: 'Releituras',
+        options: withCounts([{ id: 'rereads', label: 'Releituras' }]),
+      },
+    ];
+  }
+
+  if (selectedDomain === 'cinema') {
+    const groups = [
+      {
+        id: 'cinemaContext',
+        label: 'Formato / Contexto',
+        options: withCounts([
+          { id: 'venue_cinema', label: 'Cinema' },
+          { id: 'venue_streaming', label: 'Streaming' },
+          { id: 'ongoing_seasons', label: 'Temporadas em andamento' },
+          { id: 'rewatched', label: 'Reassistidas' },
+        ]),
+      },
+    ];
+
+    if (selectedWorkType !== 'movie') {
+      groups.push({
+        id: 'animeTracking',
+        label: 'Anime · Acompanhamento',
+        options: withCounts([
+          { id: 'anime_weekly', label: 'Em exibição semanal' },
+          { id: 'anime_binge', label: 'Maratonando' },
+          { id: 'anime_completed', label: 'Concluídos' },
+        ]),
+      });
+    }
+
+    return groups;
+  }
+
+  if (selectedDomain === 'music') {
+    return [
+      {
+        id: 'musicFormat',
+        label: 'Formato',
+        options: withCounts([
+          { id: 'music_album', label: 'Álbum' },
+          { id: 'music_ep', label: 'EP' },
+          { id: 'music_single', label: 'Single' },
+          { id: 'music_live', label: 'Ao vivo' },
+        ]),
+      },
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * Converte o mapa `selectedWorldFilters` em lista legível de chips ativos para exibição discreta na Estante.
+ */
+export function listActiveWorldAdvancedFilterChips(
+  selectedWorldFilters = {},
+  groups = []
+) {
+  if (!selectedWorldFilters || typeof selectedWorldFilters !== 'object') return [];
+  const optionLookup = new Map();
+  for (const group of Array.isArray(groups) ? groups : []) {
+    for (const opt of Array.isArray(group?.options) ? group.options : []) {
+      optionLookup.set(`${group.id}::${opt.id}`, {
+        groupId: group.id,
+        groupLabel: group.label,
+        optionId: opt.id,
+        label: opt.label,
+      });
+    }
+  }
+
+  const chips = [];
+  for (const [groupId, optionId] of Object.entries(selectedWorldFilters)) {
+    const cleanOpt = String(optionId || '').trim();
+    if (!cleanOpt) continue;
+    const found = optionLookup.get(`${groupId}::${cleanOpt}`);
+    if (found) {
+      chips.push(found);
+    } else {
+      const fallbackLabel = cleanOpt.startsWith('platform:')
+        ? cleanOpt.slice('platform:'.length)
+        : cleanOpt;
+      chips.push({
+        groupId,
+        groupLabel: groupId,
+        optionId: cleanOpt,
+        label: fallbackLabel,
+      });
+    }
+  }
+  return chips;
 }
