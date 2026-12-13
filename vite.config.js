@@ -112,6 +112,8 @@ export default defineConfig({
           '**/ShareStudioModal-*.js',
           '**/collectionShareCard-*.js',
           '**/shareBackground-*.js',
+          '**/shareCardLayout-*.js',
+          '**/shareCardGlassRenderer-*.js',
           '**/NativeGalleryDev-*.js',
           '**/DiagnosticsPanel-*.js',
           '**/OracleWidget-*.js',

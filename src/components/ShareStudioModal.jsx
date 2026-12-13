@@ -68,6 +68,18 @@ const RATIO_OPTIONS = Object.freeze([
   { value: 'post', label: 'Post (1080×1350)' },
 ]);
 
+const WORK_RATIO_OPTIONS = Object.freeze([
+  { value: 'story', label: 'Story' },
+  { value: 'post', label: 'Post' },
+  { value: 'square', label: '1:1' },
+]);
+
+const WORK_RATIO_META = Object.freeze({
+  story: { width: 1080, height: 1920, aspectCss: '9 / 16' },
+  post: { width: 1080, height: 1350, aspectCss: '4 / 5' },
+  square: { width: 1080, height: 1080, aspectCss: '1 / 1' },
+});
+
 const MONTH_SELECT_OPTIONS = Object.freeze([
   { value: 1, label: 'Janeiro' },
   { value: 2, label: 'Fevereiro' },
@@ -161,6 +173,7 @@ export function ShareStudioModal({
   const bgInputRef = useRef(null);
   const bgReleaseRef = useRef(() => {});
   const coversReleaseRef = useRef([]);
+  const glassControllerRef = useRef(null);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
@@ -249,6 +262,7 @@ export function ShareStudioModal({
   // Limpa canvases, bitmaps e ObjectURLs ao fechar/desmontar
   useEffect(() => {
     if (isOpen) return undefined;
+    glassControllerRef.current?.cancelAll?.();
     bgReleaseRef.current?.();
     bgReleaseRef.current = () => {};
     setCustomBgDrawable(null);
@@ -261,6 +275,12 @@ export function ShareStudioModal({
     }
     return undefined;
   }, [isOpen]);
+
+  useEffect(() => {
+    if (origin !== 'work' && ratio === 'square') {
+      setRatio('story');
+    }
+  }, [origin, ratio]);
 
   useEffect(() => {
     return () => {
@@ -455,17 +475,19 @@ export function ShareStudioModal({
     };
   }, [palette, customBgDrawable, customBgMeta?.avgLuminance, veilIntensity]);
 
-  // Carrega capas da página atual UMA POR VEZ (reduzidas, revogando ObjectURLs/ImageBitmaps)
+  // Carrega capas da página atual UMA POR VEZ para origens multiobra (obra única usa pipeline Glass sem taint)
   const pageWorkIdsKey = (currentPage?.items || []).map((w) => w.id).join('|');
   useEffect(() => {
-    if (!isOpen || !currentPage || currentPage.items.length === 0) return undefined;
+    if (!isOpen || origin === 'work' || !currentPage || currentPage.items.length === 0) {
+      return undefined;
+    }
     let cancelled = false;
     const localReleases = [];
 
     (async () => {
       const nextMap = new Map();
-      const targetMaxW = origin === 'work' ? 600 : 380;
-      const targetMaxH = origin === 'work' ? 900 : 570;
+      const targetMaxW = 380;
+      const targetMaxH = 570;
 
       for (const work of currentPage.items) {
         if (cancelled) break;
@@ -543,11 +565,64 @@ export function ShareStudioModal({
     ]
   );
 
-  // Preview ao vivo
+  // Preview ao vivo (Obra -> Cartão Glass em escala 0.5 com cancelamento; Multiobra -> Share Studio clássico)
   useEffect(() => {
-    if (!isOpen || !canvasRef.current || isEmpty) return;
-    renderPageToCanvas(canvasRef.current, currentPage, coverImagesMap);
-  }, [isOpen, isEmpty, currentPage, coverImagesMap, renderPageToCanvas]);
+    if (!isOpen || !canvasRef.current || isEmpty) return undefined;
+    if (origin !== 'work') {
+      renderPageToCanvas(canvasRef.current, currentPage, coverImagesMap);
+      return undefined;
+    }
+
+    let disposed = false;
+    const targetCanvas = canvasRef.current;
+    const targetWork = resolvedWork;
+    const bgMode =
+      palette === 'custom' && customBgDrawable
+        ? 'custom'
+        : palette === 'world'
+          ? 'gradient'
+          : 'auto';
+    const glassVeil =
+      veilIntensity === 'strong' ? 'dark' : veilIntensity === 'soft' ? 'light' : 'auto';
+
+    import('../services/shareCardGlassRenderer.js')
+      .then(async (mod) => {
+        if (disposed || !targetWork || !targetCanvas) return;
+        if (!glassControllerRef.current) {
+          glassControllerRef.current = mod.createGlassRenderController();
+        }
+        await mod.renderGlassCardPipeline({
+          canvas: targetCanvas,
+          work: targetWork,
+          format: ratio,
+          mode: 'preview',
+          backgroundMode: bgMode,
+          customBackgroundImage: customBgDrawable,
+          customBackgroundBlob: customBgMeta?.blob || null,
+          veilMode: glassVeil,
+          renderController: glassControllerRef.current,
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      glassControllerRef.current?.cancelAll?.();
+    };
+  }, [
+    isOpen,
+    isEmpty,
+    origin,
+    resolvedWork,
+    ratio,
+    palette,
+    customBgDrawable,
+    customBgMeta,
+    veilIntensity,
+    currentPage,
+    coverImagesMap,
+    renderPageToCanvas,
+  ]);
 
   const handleBackgroundFileSelected = async (event) => {
     const file = event.target.files?.[0];
@@ -601,6 +676,30 @@ export function ShareStudioModal({
 
   const renderAllPagesToPngEntries = async () => {
     if (isEmpty) return [];
+
+    if (origin === 'work' && resolvedWork) {
+      const mod = await import('../services/shareCardGlassRenderer.js');
+      const bgMode =
+        palette === 'custom' && customBgDrawable
+          ? 'custom'
+          : palette === 'world'
+            ? 'gradient'
+            : 'auto';
+      const glassVeil =
+        veilIntensity === 'strong' ? 'dark' : veilIntensity === 'soft' ? 'light' : 'auto';
+      const exportRes = await mod.renderGlassCardPipeline({
+        work: resolvedWork,
+        format: ratio,
+        mode: 'export',
+        backgroundMode: bgMode,
+        customBackgroundImage: customBgDrawable,
+        customBackgroundBlob: customBgMeta?.blob || null,
+        veilMode: glassVeil,
+      });
+      if (!exportRes?.blob) return [];
+      return [{ blob: exportRes.blob, filename: buildShareCardFilename(resolvedWork, ratio) }];
+    }
+
     const results = [];
     const offscreen = document.createElement('canvas');
 
@@ -697,11 +796,12 @@ export function ShareStudioModal({
         navigatorImpl: { share: null },
       });
       hapticSuccess();
+      const meta = origin === 'work' ? WORK_RATIO_META[ratio] || WORK_RATIO_META.story : SHARE_CARD_RATIOS[ratio] || SHARE_CARD_RATIOS.story;
       showToast?.({
         message:
           entries.length > 1
             ? `${entries.length} cartões salvos em PNG.`
-            : `Cartão salvo em PNG (${SHARE_CARD_RATIOS[ratio].width}×${SHARE_CARD_RATIOS[ratio].height}).`,
+            : `Cartão salvo em PNG (${meta.width}×${meta.height}).`,
         type: 'success',
       });
     } finally {
@@ -743,7 +843,10 @@ export function ShareStudioModal({
     }
   };
 
-  const ratioMeta = SHARE_CARD_RATIOS[ratio] || SHARE_CARD_RATIOS.story;
+  const ratioMeta =
+    origin === 'work'
+      ? WORK_RATIO_META[ratio] || WORK_RATIO_META.story
+      : SHARE_CARD_RATIOS[ratio] || SHARE_CARD_RATIOS.story;
   const charCount = countShareReviewChars(caption);
   const showReadingHoursToggle =
     origin === 'month' && (worldFilter === 'reading' || worldFilter === 'all');
@@ -985,10 +1088,10 @@ export function ShareStudioModal({
           )}
         </div>
 
-        {/* 4. Formato (Story vs Post) */}
+        {/* 4. Formato (Story / Post / 1:1 para Obra) */}
         <NativeSegmentedControl
           ariaLabel="Escolher formato do cartão"
-          options={RATIO_OPTIONS}
+          options={origin === 'work' ? WORK_RATIO_OPTIONS : RATIO_OPTIONS}
           value={ratio}
           onChange={(val) => {
             hapticTap();
@@ -1178,7 +1281,7 @@ async function decodeBgBlob(blob) {
   if (!blob) return null;
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(blob);
+      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
       return {
         image: bitmap,
         release: () => {
