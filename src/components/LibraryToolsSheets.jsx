@@ -1946,6 +1946,7 @@ export function KindleSyncSheet({
       hapticSuccess();
     } catch (err) {
       if (err?.name !== 'AbortError') {
+        console.error('[OmniPrism][Central Kindle] Erro ao preparar EPUB para Kindle:', err, err?.stack);
         hapticWarning();
         setErrorMsg(err?.message || 'Erro ao preparar EPUB para o Kindle.');
       }

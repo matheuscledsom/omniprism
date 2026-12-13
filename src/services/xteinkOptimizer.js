@@ -945,6 +945,11 @@ export async function optimizeEpubForXteink(
     return RASTER_IMAGE_EXT_RE.test(href) || RASTER_IMAGE_MIME_RE.test(mime);
   });
 
+  const resolvedImageProcessor =
+    typeof imageProcessor === 'function'
+      ? imageProcessor
+      : processRasterImageInBrowserCanvas;
+
   if (shouldTransformImages && imageItems.length > 0) {
     for (let i = 0; i < imageItems.length; i += 1) {
       throwIfAborted(signal);
@@ -962,7 +967,7 @@ export async function optimizeEpubForXteink(
           : null;
       if (!rawImgBytes) continue;
       const isCover = /\bcover-image\b/i.test(item.attrs.properties || '');
-      const result = await imageProcessor(rawImgBytes, item.attrs['media-type'] || 'image/jpeg', {
+      const result = await resolvedImageProcessor(rawImgBytes, item.attrs['media-type'] || 'image/jpeg', {
         maxWidth: profile.width,
         resize: Boolean(opts.resizeImages),
         grayscale: Boolean(opts.grayscaleImages),
@@ -1251,7 +1256,10 @@ export async function optimizeCollectionEpubsToZip(
       maxMbThreshold,
       fat32Safe,
       signal,
-      imageProcessor,
+      imageProcessor:
+        typeof imageProcessor === 'function'
+          ? imageProcessor
+          : processRasterImageInBrowserCanvas,
     });
 
     if (!outcome.ok || !outcome.bytes) {

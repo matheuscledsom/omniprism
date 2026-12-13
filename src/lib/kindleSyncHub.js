@@ -92,7 +92,7 @@ export async function prepareEpubForKindle(
     fileName = 'livro.epub',
     signal = null,
     onProgress = null,
-    imageProcessor = null,
+    imageProcessor = undefined,
     asciiOnly = false,
   } = {}
 ) {
@@ -101,7 +101,7 @@ export async function prepareEpubForKindle(
     fileName,
     signal,
     onProgress,
-    imageProcessor,
+    ...(typeof imageProcessor === 'function' ? { imageProcessor } : {}),
     fat32Safe: asciiOnly,
   });
 
