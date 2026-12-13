@@ -230,6 +230,11 @@ export function ShareStudioModal({
     return map;
   }, [backlogItems]);
 
+  const resolvedWork = useMemo(
+    () => catalogById.get(selectedWorkId) || backlogItems[0] || null,
+    [catalogById, selectedWorkId, backlogItems]
+  );
+
   // Reinicializa parâmetros de entrada apenas quando abre + lembra preferências globais (formato/fundo/véu)
   useEffect(() => {
     if (!isOpen) return;
@@ -426,11 +431,6 @@ export function ShareStudioModal({
     });
     return Array.from(set).sort((a, b) => b - a);
   }, [backlogItems, now]);
-
-  const resolvedWork = useMemo(
-    () => catalogById.get(selectedWorkId) || backlogItems[0] || null,
-    [catalogById, selectedWorkId, backlogItems]
-  );
 
   // Resolve a lista de obras para origens multi-obra (Seleção, Mês/Ano, Coleção)
   const multiOriginResolution = useMemo(() => {
