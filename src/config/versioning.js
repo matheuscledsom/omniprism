@@ -24,10 +24,10 @@ export const CODICE_RELEASE = {
   version: OMNIPRISM_VERSION,
   codename: '',
   label: OMNIPRISM_VERSION_LABEL,
-  releaseType: 'patch',
+  releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.12.1 (Hotfix Share Studio): corrige ReferenceError (TDZ) ao abrir Compartilhar causado pelo uso de resolvedWork na lista de dependências de um useEffect antes da sua declaração em ShareStudioModal.jsx, e adiciona teste de regressão contra ciclo de imports e avaliação do bundle minificado.',
+    'OmniPrism v2.13.0 (Share Studio iOS, Capas Reais Filmes/Games, Tags de Sentimento, Emblemas Coloridos e Controle de Desfoque): pipeline resiliente de capas reais sem taint via CORS e proxy same-origin anti-SSRF (/api/image-proxy) com cache local em codice_image_cache_v1; catálogo lazy de 40 tags de sentimento (10 por mundo, máx. 3 por obra persistidas em JSONB/backup v2); emblemas vetoriais coloridos estilo squircle iOS para plataformas dos 4 mundos (Netflix, YouTube, Prime Video, Disney+, Max/HBO, Crunchyroll, Cinema/IMAX, Steam, Epic, PS1/PS2/PCSX2/PS5, Xbox, Switch, Kindle, Xteink, Físico, Spotify, YouTube Music, Apple Music, Deezer e Vinil); Cartão Glass com cabeçalho REVIEW OMNIPRISM + prisma vetorial (sem ícone de compartilhar), Nota OmniPrism, datas Comecei/Terminei/Desisti e desfoque configurável (Nítido/Suave/Médio/Intenso sem ctx.filter); e redesign completo estilo iOS do Share Studio com 4 abas compactas (Fundo, Cartão, Tags e Obras com seleção manual, Top 6/Top 12 e switches nativos).',
 };
 
 export const RELEASE_HISTORY = [
@@ -35,9 +35,23 @@ export const RELEASE_HISTORY = [
     version: OMNIPRISM_VERSION,
     codename: '',
     label: OMNIPRISM_VERSION_LABEL,
-    releaseType: 'patch',
+    releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Capas Reais Filmes & Games (S1): resolveWorkShareCoverImage e shareCardGlassRenderer agora baixam capas/backdrops de CDNs permitidos (TMDB, RAWG, IGDB, AniList, OpenLibrary, CoverArtArchive, Steam) via CORS ou /api/image-proxy anti-SSRF, salvando em codice_image_cache_v1 sem contaminar o canvas.',
+      'Tags de Sentimento & Emblemas Coloridos (S2): 40 tags curadas (10 por mundo, máx. 3 em reactionTags) na Ficha da Obra e no Share Studio; emblemas vetoriais coloridos estilo squircle iOS com frase adaptada (Assistido no / Lido no / Jogado no / Ouvido no); cabeçalho REVIEW OMNIPRISM com logo do prisma; datas Comecei / Terminei / Desisti; e controle de desfoque Nítido · Suave · Médio · Intenso sem ctx.filter.',
+      'Share Studio Estilo iOS (S3): preview protagonista com Story · Post · 1:1, 4 abas compactas (Fundo, Cartão com switches nativos em lista agrupada e chips rápidos de plataforma, Tags e Obras com busca, miniaturas, checkmarks nativos e atalhos Top 6 / Top 12 / Limpar) mantendo DB v6 intacta.',
+    ],
+  },
+  {
+    version: '2.12.1',
+    codename: '',
+    label: 'v2.12.1',
+    releaseType: 'patch',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.12.1 (Hotfix Share Studio): corrige ReferenceError (TDZ) ao abrir Compartilhar causado pelo uso de resolvedWork na lista de dependências de um useEffect antes da sua declaração em ShareStudioModal.jsx, e adiciona teste de regressão contra ciclo de imports e avaliação do bundle minificado.',
     highlights: [
       'Hotfix Compartilhar (v2.12.1): move a declaração de resolvedWork (useMemo) para antes do useEffect que sincroniza as pílulas da obra no ShareStudioModal.jsx, eliminando o erro "Cannot access \'z\' before initialization" no bundle minificado.',
       'Regressão Automatizada: novo teste tests/v212-1-share-tdz-regression.test.mjs validando grafo acíclico de imports e avaliação limpa dos chunks de produção.',

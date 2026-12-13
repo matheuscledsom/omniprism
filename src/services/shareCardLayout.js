@@ -57,9 +57,9 @@ export const GLASS_CARD_METRICS = Object.freeze({
   headerPillFontSize: 22,
   headerPillStarRadius: 11,
   headerPillPaddingX: 24,
-  headerPillGap: 10,
-  headerPillLabel: 'MINHA NOTA',
-  shareIconSize: 28,
+  headerPillGap: 12,
+  headerPillLabel: 'REVIEW OMNIPRISM',
+  ratingPrefixLabel: 'Nota OmniPrism:',
   coverWidth: 246,
   coverRadius: 20,
   heroColumnGap: 34,
@@ -81,7 +81,11 @@ export const GLASS_CARD_METRICS = Object.freeze({
   noteLineSteps: Object.freeze([6, 4, 3]),
   pillHeight: 51,
   pillFontSize: 24,
-  pillGap: 14,
+  pillGap: 12,
+  tagPillHeight: 40,
+  tagPillFontSize: 21,
+  tagPillGap: 10,
+  tagPillPadX: 18,
   motifWidth: 343,
   motifHeight: 43,
   footerFontSize: 20,
@@ -633,6 +637,16 @@ export function computeGlassCardLayout(
     model.personalRating.formattedValue
       ? model.personalRating
       : null;
+  const reactionTagsInput = Array.isArray(model?.reactionTags)
+    ? model.reactionTags
+        .filter((t) => t && String(t.label || '').trim())
+        .slice(0, 3)
+        .map((t) => ({
+          id: String(t.id || t.label),
+          label: String(t.label).trim(),
+          tone: t.tone === 'positive' || t.tone === 'negative' ? t.tone : 'neutral',
+        }))
+    : [];
   const hasFooter = Boolean(model?.footer && (model.footer.brandText || model.footer.motif));
 
   // Sequência de compactação: primeiro reduz linhas da observação (6 -> 4 -> 3), depois espaçamentos
@@ -659,13 +673,13 @@ export function computeGlassCardLayout(
 
     let y = pad;
 
-    // 1. Cabeçalho: pílula "MINHA NOTA" centralizada + ícone de compartilhar no canto superior direito
+    // 1. Cabeçalho: pílula centralizada "REVIEW OMNIPRISM" com logo vetorial do prisma (sem ícone de compartilhar)
     const pillTextW = measure(M.headerPillLabel, M.headerPillFontSize, 600);
-    const starBoxW = M.headerPillStarRadius * 2;
-    const maxPillW = Math.max(160, innerWidth - (M.shareIconSize + 24) * 2);
+    const logoBoxW = M.headerPillStarRadius * 2;
+    const maxPillW = Math.max(200, innerWidth);
     const pillW = Math.min(
       maxPillW,
-      Math.round(M.headerPillPaddingX * 2 + starBoxW + M.headerPillGap + pillTextW)
+      Math.round(M.headerPillPaddingX * 2 + logoBoxW + M.headerPillGap + pillTextW)
     );
     const pillH = M.headerPillHeight;
     const pillX = M.cardX + Math.round((M.cardWidth - pillW) / 2);
@@ -677,16 +691,14 @@ export function computeGlassCardLayout(
       radius: M.headerPillRadius,
       label: M.headerPillLabel,
       fontSize: M.headerPillFontSize,
+      logoCx: pillX + M.headerPillPaddingX + M.headerPillStarRadius,
+      logoCy: y + pillH / 2,
+      logoSize: logoBoxW,
       starCx: pillX + M.headerPillPaddingX + M.headerPillStarRadius,
       starCy: y + pillH / 2,
       starRadius: M.headerPillStarRadius,
-      textX: pillX + M.headerPillPaddingX + starBoxW + M.headerPillGap,
+      textX: pillX + M.headerPillPaddingX + logoBoxW + M.headerPillGap,
       textY: y + pillH / 2,
-    };
-    const shareIcon = {
-      x: innerLeft + innerWidth - M.shareIconSize,
-      y: y + Math.round((pillH - M.shareIconSize) / 2),
-      size: M.shareIconSize,
     };
 
     y += pillH + gHeaderToHero;
@@ -734,10 +746,10 @@ export function computeGlassCardLayout(
     // Slot opcional do Selo Público (Parte 2; ausente na Parte 1 -> 0px)
     const publicBadgeH = publicBadgeInput ? M.publicBadgeHeight : 0;
 
-    // Bloco "Minha nota:" + estrela dourada + valor bold tabular-nums
+    // Bloco "Nota OmniPrism:" + estrela dourada + valor bold tabular-nums
     let ratingLayout = null;
     if (personalRatingInput) {
-      const prefixLabel = 'Minha nota:';
+      const prefixLabel = M.ratingPrefixLabel || 'Nota OmniPrism:';
       const ratingStr = String(personalRatingInput.formattedValue).trim();
       let labelSize = M.ratingLabelFontSize;
       let valSize = M.ratingValueFontSize;
@@ -901,20 +913,69 @@ export function computeGlassCardLayout(
       y += noteLayout.height;
     }
 
-    // 5. Slot opcional de Pílulas "Onde & Quando" (Parte 2; omitido quando vazio -> 0px)
+    // 4B. Slot opcional de Tags de Sentimento (até 3 tags escolhidas, logo abaixo da Observação)
+    let tagsLayout = null;
+    if (reactionTagsInput.length > 0) {
+      y += Math.round((noteLayout ? 20 : gSection) * plan.gapScale);
+      const tagRowGap = Math.round(10 * plan.gapScale);
+      const tagH = M.tagPillHeight;
+      const tagItems = [];
+      let tx = innerLeft;
+      let ty = y;
+
+      for (const tag of reactionTagsInput) {
+        const textW = measure(tag.label, M.tagPillFontSize, 600);
+        const w = Math.min(innerWidth, Math.round(M.tagPillPadX * 2 + textW));
+        if (tx > innerLeft && tx + w > innerLeft + innerWidth) {
+          tx = innerLeft;
+          ty += tagH + tagRowGap;
+        }
+        const availW = Math.max(40, w - M.tagPillPadX * 2);
+        const wrappedTag = wrapGraphemeText(
+          (s) => measure(s, M.tagPillFontSize, 600),
+          tag.label,
+          availW,
+          { maxLines: 1, forceFallback: forceFallbackGraphemes }
+        );
+        tagItems.push({
+          ...tag,
+          label: wrappedTag.lines[0] || tag.label,
+          x: tx,
+          y: ty,
+          width: w,
+          height: tagH,
+          fontSize: M.tagPillFontSize,
+          padX: M.tagPillPadX,
+        });
+        tx += w + M.tagPillGap;
+      }
+
+      const tagsBlockH = ty - y + tagH;
+      tagsLayout = {
+        x: innerLeft,
+        y,
+        height: tagsBlockH,
+        items: tagItems,
+      };
+      y += tagsBlockH;
+    }
+
+    // 5. Slot opcional de Pílulas de Status, Datas (Comecei/Terminei/Desisti) e Onde Consumi (até 3)
     let pillsLayout = null;
     if (pillsInput.length > 0) {
       y += gSection;
-      const pillPadX = 20;
-      const iconW = 24;
+      const pillPadX = 18;
       const iconGap = 10;
-      const computedPills = pillsInput.slice(0, 2).map((pill) => {
+      const rowGap = Math.round(12 * plan.gapScale);
+      const computedPills = pillsInput.slice(0, 3).map((pill) => {
+        const iconW = pill.platformBadge ? 26 : 22;
         const labelPart = pill.label ? `${pill.label} ` : '';
-        const labelW = measure(labelPart, M.pillFontSize, 400);
+        const labelW = labelPart ? measure(labelPart, M.pillFontSize, 400) : 0;
         const valueW = measure(pill.value, M.pillFontSize, 600);
         const naturalW = Math.round(pillPadX * 2 + iconW + iconGap + labelW + valueW);
         return {
           ...pill,
+          iconWidth: iconW,
           labelPart,
           labelWidth: labelW,
           naturalWidth: naturalW,
@@ -922,52 +983,38 @@ export function computeGlassCardLayout(
         };
       });
 
-      const twoSideBySide =
-        computedPills.length === 2 &&
-        computedPills[0].naturalWidth + computedPills[1].naturalWidth + M.pillGap <= innerWidth;
-
       const items = [];
-      let pillsBlockH = 0;
+      let px = innerLeft;
+      let py = y;
 
-      if (twoSideBySide) {
-        let px = innerLeft;
-        for (const p of computedPills) {
-          items.push({
-            ...p,
-            x: px,
-            y,
-            width: p.naturalWidth,
-            valueMaxWidth: Math.max(40, p.naturalWidth - pillPadX * 2 - iconW - iconGap - p.labelWidth),
-          });
-          px += p.naturalWidth + M.pillGap;
+      for (const p of computedPills) {
+        const clampedW = Math.min(innerWidth, p.naturalWidth);
+        if (px > innerLeft && px + clampedW > innerLeft + innerWidth) {
+          px = innerLeft;
+          py += M.pillHeight + rowGap;
         }
-        pillsBlockH = M.pillHeight;
-      } else {
-        let py = y;
-        for (const p of computedPills) {
-          const clampedW = Math.min(innerWidth, p.naturalWidth);
-          const availValW = Math.max(40, clampedW - pillPadX * 2 - iconW - iconGap - p.labelWidth);
-          const wrappedVal = wrapGraphemeText(
-            (s) => measure(s, M.pillFontSize, 600),
-            p.value,
-            availValW,
-            { maxLines: 1, forceFallback: forceFallbackGraphemes }
-          );
-          items.push({
-            ...p,
-            value: wrappedVal.lines[0] || p.value,
-            x: innerLeft,
-            y: py,
-            width: clampedW,
-            valueMaxWidth: availValW,
-          });
-          py += M.pillHeight + Math.round(12 * plan.gapScale);
-        }
-        pillsBlockH =
-          computedPills.length * M.pillHeight +
-          Math.max(0, computedPills.length - 1) * Math.round(12 * plan.gapScale);
+        const availValW = Math.max(40, clampedW - pillPadX * 2 - p.iconWidth - iconGap - p.labelWidth);
+        const wrappedVal =
+          clampedW < p.naturalWidth
+            ? wrapGraphemeText(
+                (s) => measure(s, M.pillFontSize, 600),
+                p.value,
+                availValW,
+                { maxLines: 1, forceFallback: forceFallbackGraphemes }
+              )
+            : { lines: [p.value] };
+        items.push({
+          ...p,
+          value: wrappedVal.lines[0] || p.value,
+          x: px,
+          y: py,
+          width: clampedW,
+          valueMaxWidth: availValW,
+        });
+        px += clampedW + M.pillGap;
       }
 
+      const pillsBlockH = py - y + M.pillHeight;
       pillsLayout = {
         x: innerLeft,
         y,
@@ -1033,13 +1080,11 @@ export function computeGlassCardLayout(
         pill: {
           ...headerPill,
           y: shiftY(headerPill.y),
+          logoCy: shiftY(headerPill.logoCy),
           starCy: shiftY(headerPill.starCy),
           textY: shiftY(headerPill.textY),
         },
-        shareIcon: {
-          ...shareIcon,
-          y: shiftY(shareIcon.y),
-        },
+        shareIcon: null,
       },
       hero: {
         topY: shiftY(heroTopY),
@@ -1069,6 +1114,13 @@ export function computeGlassCardLayout(
             y: shiftY(noteLayout.y),
             headerY: shiftY(noteLayout.headerY),
             textY: shiftY(noteLayout.textY),
+          }
+        : null,
+      tags: tagsLayout
+        ? {
+            ...tagsLayout,
+            y: shiftY(tagsLayout.y),
+            items: tagsLayout.items.map((t) => ({ ...t, y: shiftY(t.y) })),
           }
         : null,
       pills: pillsLayout

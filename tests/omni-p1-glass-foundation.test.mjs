@@ -473,7 +473,7 @@ describe('Parte 1 — Blur uniforme sem borda escura, ZERO ctx.filter e contrast
     });
     assert.equal(drawn.width, 540);
     assert.equal(drawn.height, 960);
-    assert.ok(target._ops().some((op) => Array.isArray(op) && op[0] === 'fillText' && op[1] === 'MINHA NOTA'));
+    assert.ok(target._ops().some((op) => Array.isArray(op) && op[0] === 'fillText' && op[1] === 'REVIEW OMNIPRISM'));
     assert.ok(target._ops().some((op) => Array.isArray(op) && op[0] === 'fillText' && op[1] === 'Interestelar'));
     assert.ok(target._ops().some((op) => Array.isArray(op) && op[0] === 'fillText' && op[1] === '4,5/5'));
   });

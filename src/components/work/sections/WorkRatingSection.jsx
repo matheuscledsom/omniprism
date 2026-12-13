@@ -1,5 +1,5 @@
 import { Bookmark, Heart, RotateCcw } from 'lucide-react';
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import {
   GAME_COMPLETION_TYPES,
   GAME_PLATFORM_UNSET_LABEL,
@@ -36,7 +36,28 @@ export function WorkRatingSection({
   onOpenApiSettings,
   onUpdateItem,
 }) {
+  const [reactionTagsMod, setReactionTagsMod] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    import('../../../services/worldReactionTags.js')
+      .then((mod) => {
+        if (active) setReactionTagsMod(mod);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   if (!item) return null;
+
+  const availableReactionTags = reactionTagsMod
+    ? reactionTagsMod.getWorldReactionTags(workDomain)
+    : [];
+  const selectedReactionTagIds = reactionTagsMod
+    ? reactionTagsMod.normalizeReactionTags(item.reactionTags || [], workDomain)
+    : [];
 
   return (
     <div
@@ -325,6 +346,61 @@ export function WorkRatingSection({
             <span>{workVocab.wishlistToggleLabel}</span>
           </button>
         </div>
+
+        {availableReactionTags.length > 0 && (
+          <div
+            data-testid="work-reaction-tags-block"
+            className="space-y-2 border-t border-line pt-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted">
+                Tags de sentimento
+              </span>
+              <span className="text-[11px] text-muted tabular-nums">
+                {selectedReactionTagIds.length}/3
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {availableReactionTags.map((tag) => {
+                const isSelected = selectedReactionTagIds.includes(tag.id);
+                const limitReached = !isSelected && selectedReactionTagIds.length >= 3;
+                const toneClasses =
+                  tag.tone === 'positive'
+                    ? isSelected
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-ink'
+                      : 'border-line bg-app text-muted hover:text-ink'
+                    : tag.tone === 'negative'
+                      ? isSelected
+                        ? 'border-rose-500/60 bg-rose-500/15 text-ink'
+                        : 'border-line bg-app text-muted hover:text-ink'
+                      : isSelected
+                        ? 'border-accent/60 bg-accent/15 text-ink'
+                        : 'border-line bg-app text-muted hover:text-ink';
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    disabled={limitReached}
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      if (!reactionTagsMod) return;
+                      hapticTap();
+                      const next = reactionTagsMod.toggleReactionTag(
+                        selectedReactionTagIds,
+                        tag.id,
+                        workDomain
+                      );
+                      onUpdateItem(item.id, { reactionTags: next });
+                    }}
+                    className={`inline-flex min-h-[44px] items-center rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${toneClasses}`}
+                  >
+                    {tag.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

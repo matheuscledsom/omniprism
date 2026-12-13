@@ -10,10 +10,17 @@ import {
   inferDomainFromWork,
   normalizeDomainId,
 } from '../config/domainConfig.js';
+import {
+  buildSameOriginImageProxyUrl,
+  isAllowedCoverImageUrl,
+} from './coverProxyAllowlist.js';
 import { getManualCoverFromIdb } from './manualCovers.js';
 import { resolveWorkRatingState, roundToHalfStar } from './ratingModel.js';
 import { drawCoverCroppedBackground } from './shareBackground.js';
-import { getAnyCachedThumbnailForUrl } from '../services/imagePipeline.js';
+import {
+  cacheRemoteImageBlobInIdb,
+  getAnyCachedThumbnailForUrl,
+} from '../services/imagePipeline.js';
 import { segmentGraphemesSafe } from '../services/shareCardLayout.js';
 
 export const SHARE_CARD_MAX_REVIEW_CHARS = 140;
@@ -928,45 +935,102 @@ async function decodeDataOrLocalUrl(url, resizeOpts = {}) {
   return direct.image ? { image: direct.image, release: () => {} } : null;
 }
 
+function isImageResponseSafe(res) {
+  if (!res || !res.ok || res.type === 'opaque') return false;
+  const ct = String(res.headers?.get?.('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (ct && (!ct.startsWith('image/') || ct.includes('svg'))) return false;
+  return typeof res.blob === 'function';
+}
+
+async function fetchImageBlobWithTimeout(doFetch, url, fetchOpts, timeoutMs) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), timeoutMs);
+  try {
+    const res = await doFetch(url, {
+      ...fetchOpts,
+      signal: controller?.signal,
+    });
+    clearTimeout(timer);
+    if (!isImageResponseSafe(res)) return null;
+    const blob = await res.blob();
+    return blob && blob.size > 0 ? blob : null;
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
 async function loadNetworkCorsCover(
   url,
-  { timeoutMs = 4500, fetchImpl = null, maxWidth = 600, maxHeight = 900 } = {}
+  {
+    timeoutMs = 4500,
+    fetchImpl = null,
+    maxWidth = 600,
+    maxHeight = 900,
+    proxyBase = '/api/image-proxy',
+    onBlobFetched = null,
+  } = {}
 ) {
   const cleanUrl = String(url || '').trim();
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
-    return { image: null, corsBlocked: false, release: () => {} };
+    return { image: null, source: 'fallback', corsBlocked: false, release: () => {} };
   }
 
   const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (doFetch) {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = setTimeout(() => controller?.abort(), timeoutMs);
-    try {
-      // mode: 'cors' garante que o Service Worker acione a rota CORS (status 200),
-      // evitando respostas opacas (status 0) guardadas para <img> sem CORS.
-      const res = await doFetch(cleanUrl, {
-        mode: 'cors',
-        credentials: 'omit',
-        signal: controller?.signal,
-      });
-      clearTimeout(timer);
-      if (res && res.ok && res.type !== 'opaque') {
-        const blob = await res.blob();
-        if (blob && blob.size > 0) {
-          const decoded = await decodeBlobResized(blob, { maxWidth, maxHeight });
-          if (decoded) {
-            return { image: decoded.image, corsBlocked: false, release: decoded.release };
-          }
+    // 1. Fetch direto com CORS (zero taint)
+    const directBlob = await fetchImageBlobWithTimeout(
+      doFetch,
+      cleanUrl,
+      { mode: 'cors', credentials: 'omit' },
+      timeoutMs
+    );
+    if (directBlob) {
+      const decoded = await decodeBlobResized(directBlob, { maxWidth, maxHeight });
+      if (decoded) {
+        onBlobFetched?.(cleanUrl, directBlob);
+        return {
+          image: decoded.image,
+          source: 'network_cors',
+          corsBlocked: false,
+          release: decoded.release,
+        };
+      }
+    }
+
+    // 2. Fallback via proxy same-origin /api/image-proxy para hosts permitidos (TMDB, RAWG, IGDB, AniList, etc.)
+    const proxyUrl = isAllowedCoverImageUrl(cleanUrl)
+      ? buildSameOriginImageProxyUrl(cleanUrl, proxyBase)
+      : '';
+    if (proxyUrl) {
+      const proxyBlob = await fetchImageBlobWithTimeout(
+        doFetch,
+        proxyUrl,
+        { method: 'GET', credentials: 'same-origin' },
+        timeoutMs
+      );
+      if (proxyBlob) {
+        const decoded = await decodeBlobResized(proxyBlob, { maxWidth, maxHeight });
+        if (decoded) {
+          onBlobFetched?.(cleanUrl, proxyBlob);
+          return {
+            image: decoded.image,
+            source: 'same_origin_proxy',
+            corsBlocked: false,
+            release: decoded.release,
+          };
         }
       }
-    } catch {
-      clearTimeout(timer);
     }
   }
 
   const fallback = await loadSafeCorsCoverImage(cleanUrl, { timeoutMs });
   return {
     image: fallback.image,
+    source: fallback.image ? 'network_cors' : 'fallback',
     corsBlocked: Boolean(fallback.corsBlocked),
     release: () => {},
   };
@@ -975,6 +1039,8 @@ async function loadNetworkCorsCover(
 function collectCandidateHttpUrls(work = {}) {
   const rawList = [
     work?.coverUrl,
+    work?.posterUrl,
+    work?.poster,
     ...(Array.isArray(work?.coverSources) ? work.coverSources : []),
   ];
   const out = [];
@@ -993,9 +1059,10 @@ function collectCandidateHttpUrls(work = {}) {
  * seguindo estritamente a ordem:
  *   1) manual_covers (IndexedDB)
  *   2) manualCoverDataUrl / coverDataUrl
- *   3) codice_image_cache_v1 (thumbnails)
+ *   3) codice_image_cache_v1 (full / thumbnails)
  *   4) blob / objectURL local
- *   5) rede com crossOrigin anonymous / mode: 'cors'
+ *   5) fetch seguro para Blob local (CORS direto -> fallback proxy same-origin /api/image-proxy),
+ *      gravando no cache local para reuso instantâneo (omitido quando offline)
  *   6) só então fallback tipográfico (image: null, source: 'fallback')
  */
 export async function resolveWorkShareCoverImage(
@@ -1007,8 +1074,11 @@ export async function resolveWorkShareCoverImage(
     idbFactory = null,
     getManualCover = null,
     getCachedThumb = null,
+    cacheBlob = null,
     fetchImpl = null,
     decodeSource = null,
+    proxyBase = '/api/image-proxy',
+    online = undefined,
   } = {}
 ) {
   if (!work || typeof work !== 'object') {
@@ -1108,42 +1178,95 @@ export async function resolveWorkShareCoverImage(
     if (res) return res;
   }
 
-  // 5. Rede com crossOrigin="anonymous" / fetch mode: 'cors' (uma por vez)
+  // 5. Fetch seguro para Blob local (CORS direto -> fallback proxy same-origin /api/image-proxy)
+  const isOnline =
+    typeof online === 'boolean'
+      ? online
+      : typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+        ? navigator.onLine
+        : true;
+  const persistBlob =
+    typeof cacheBlob === 'function'
+      ? (u, b) => cacheBlob(u, b)
+      : (u, b) => {
+          cacheRemoteImageBlobInIdb(u, b, { sizeKey: 'full', itemKey: work.id || '', idbFactory }).catch(
+            () => {}
+          );
+        };
+
   let anyCorsBlocked = false;
-  for (const url of httpCandidates) {
-    if (typeof decodeSource === 'function') {
-      const customNet = await decodeSource(url, 'network_cors', {
+  if (isOnline) {
+    const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    for (const url of httpCandidates) {
+      if (typeof decodeSource === 'function') {
+        if (doFetch) {
+          const directBlob = await fetchImageBlobWithTimeout(
+            doFetch,
+            url,
+            { mode: 'cors', credentials: 'omit' },
+            timeoutMs
+          );
+          if (directBlob) {
+            const decodedDirect = await tryDecode(directBlob, 'network_cors');
+            if (decodedDirect) {
+              persistBlob(url, directBlob);
+              return decodedDirect;
+            }
+          }
+          const proxyUrl = isAllowedCoverImageUrl(url)
+            ? buildSameOriginImageProxyUrl(url, proxyBase)
+            : '';
+          if (proxyUrl) {
+            const proxyBlob = await fetchImageBlobWithTimeout(
+              doFetch,
+              proxyUrl,
+              { method: 'GET', credentials: 'same-origin' },
+              timeoutMs
+            );
+            if (proxyBlob) {
+              const decodedProxy = await tryDecode(proxyBlob, 'same_origin_proxy');
+              if (decodedProxy) {
+                persistBlob(url, proxyBlob);
+                return decodedProxy;
+              }
+            }
+          }
+        }
+        const customNet = await decodeSource(url, 'network_cors', {
+          maxWidth,
+          maxHeight,
+          fetchImpl,
+        });
+        if (customNet) {
+          return {
+            image: customNet.image || customNet,
+            source: 'network_cors',
+            corsBlocked: false,
+            release: typeof customNet.release === 'function' ? customNet.release : () => {},
+          };
+        }
+        anyCorsBlocked = true;
+        continue;
+      }
+
+      const net = await loadNetworkCorsCover(url, {
+        timeoutMs,
+        fetchImpl,
         maxWidth,
         maxHeight,
-        fetchImpl,
+        proxyBase,
+        onBlobFetched: persistBlob,
       });
-      if (customNet) {
+      if (net.image) {
         return {
-          image: customNet.image || customNet,
-          source: 'network_cors',
+          image: net.image,
+          source: net.source || 'network_cors',
           corsBlocked: false,
-          release: typeof customNet.release === 'function' ? customNet.release : () => {},
+          release: net.release,
         };
       }
-      anyCorsBlocked = true;
-      continue;
+      if (net.corsBlocked) anyCorsBlocked = true;
     }
-
-    const net = await loadNetworkCorsCover(url, {
-      timeoutMs,
-      fetchImpl,
-      maxWidth,
-      maxHeight,
-    });
-    if (net.image) {
-      return {
-        image: net.image,
-        source: 'network_cors',
-        corsBlocked: false,
-        release: net.release,
-      };
-    }
-    if (net.corsBlocked) anyCorsBlocked = true;
   }
 
   // 6. Fallback tipográfico apenas para esta capa
