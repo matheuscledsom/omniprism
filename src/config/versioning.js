@@ -24,10 +24,10 @@ export const CODICE_RELEASE = {
   version: OMNIPRISM_VERSION,
   codename: '',
   label: OMNIPRISM_VERSION_LABEL,
-  releaseType: 'minor',
+  releaseType: 'patch',
   date: '2026-12',
   summary:
-    'OmniPrism v2.12.0 (Cartão Glass nos 4 Mundos & Substituto do Calibre): motor de Cartão Glass em 3 fases (layout puro sem canvas, desfoque escalonado sem ctx.filter, contraste WCAG adaptativo e exportação segura) com conteúdo dedicado por mundo (Cinema/Séries/Anime, Leitura, Games e Música), motivos vetoriais determinísticos no rodapé e Share Studio ao vivo; motor não destrutivo de preparo de EPUB (metadados OPF 2/3, capa JPEG <= 1200 px, TOC NCX+NAV, verificador com bloqueio de DRM e preservação de fontes ofuscadas, sugestões de limpeza e pareamento); entrega pela nuvem via Cloudflare Pages Function (/api/send-kindle com Resend/Brevo, validação estrita @kindle.com e fallback automático); cópia segura por pasta (File System Access API) para Kindle USB e cartão SD do Xteink com importação de My Clippings.txt e Xteink Wi-Fi; e folha unificada Enviar para o Leitor em 3 passos com envio em lote, histórico persistido e configuração em Perfil -> Dispositivos E-ink.',
+    'OmniPrism v2.12.1 (Hotfix Share Studio): corrige ReferenceError (TDZ) ao abrir Compartilhar causado pelo uso de resolvedWork na lista de dependências de um useEffect antes da sua declaração em ShareStudioModal.jsx, e adiciona teste de regressão contra ciclo de imports e avaliação do bundle minificado.',
 };
 
 export const RELEASE_HISTORY = [
@@ -35,9 +35,22 @@ export const RELEASE_HISTORY = [
     version: OMNIPRISM_VERSION,
     codename: '',
     label: OMNIPRISM_VERSION_LABEL,
-    releaseType: 'minor',
+    releaseType: 'patch',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Hotfix Compartilhar (v2.12.1): move a declaração de resolvedWork (useMemo) para antes do useEffect que sincroniza as pílulas da obra no ShareStudioModal.jsx, eliminando o erro "Cannot access \'z\' before initialization" no bundle minificado.',
+      'Regressão Automatizada: novo teste tests/v212-1-share-tdz-regression.test.mjs validando grafo acíclico de imports e avaliação limpa dos chunks de produção.',
+    ],
+  },
+  {
+    version: '2.12.0',
+    codename: '',
+    label: 'v2.12.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.12.0 (Cartão Glass nos 4 Mundos & Substituto do Calibre): motor de Cartão Glass em 3 fases (layout puro sem canvas, desfoque escalonado sem ctx.filter, contraste WCAG adaptativo e exportação segura) com conteúdo dedicado por mundo (Cinema/Séries/Anime, Leitura, Games e Música), motivos vetoriais determinísticos no rodapé e Share Studio ao vivo; motor não destrutivo de preparo de EPUB (metadados OPF 2/3, capa JPEG <= 1200 px, TOC NCX+NAV, verificador com bloqueio de DRM e preservação de fontes ofuscadas, sugestões de limpeza e pareamento); entrega pela nuvem via Cloudflare Pages Function (/api/send-kindle com Resend/Brevo, validação estrita @kindle.com e fallback automático); cópia segura por pasta (File System Access API) para Kindle USB e cartão SD do Xteink com importação de My Clippings.txt e Xteink Wi-Fi; e folha unificada Enviar para o Leitor em 3 passos com envio em lote, histórico persistido e configuração em Perfil -> Dispositivos E-ink.',
     highlights: [
       'Cartão Glass nos 4 Mundos (Partes 1–2): arquitetura em 3 fases (entradas assíncronas, layout puro em shareCardLayout.js e desenho em shareCardGlassRenderer.js) com formatos Story/Post/1:1, vidro com desfoque escalonado sem halo e véu adaptativo WCAG >= 4.5:1; modelo puro por mundo (subtítulo, nota pessoal na escala do app, selo público validado, observação com grafemas/emojis, pílulas Onde & Quando sem erro de fuso) e 4 motivos vetoriais determinísticos no rodapé com controles ao vivo no Share Studio.',
       'Motor de Preparo de EPUB (Parte 3): omniKindleEngine.js lazy e não destrutivo com verificador rápido (DRM real bloqueado, ofuscação de fonte preservada), metadados OPF EPUB 2/3 escapados em XML, capa JPEG com fundo branco sobre transparência <= 1200 px, TOC toc.ncx + nav.xhtml, mimetype primeiro sem compressão, nomes sanitizados e sugestões de limpeza/pareamento sem aplicação automática.',

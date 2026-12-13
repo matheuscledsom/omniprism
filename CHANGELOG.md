@@ -17,6 +17,12 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.12.1] - 2026-12-13
+
+**Resumo:** OmniPrism v2.12.1 — Hotfix de abertura do Share Studio:
+- **Correção de TDZ ao abrir Compartilhar:** em `src/components/ShareStudioModal.jsx`, movida a declaração de `resolvedWork` (`useMemo`) para antes do `useEffect` que depende de `resolvedWork?.id`, eliminando o `ReferenceError: Cannot access 'z' before initialization` no bundle minificado em produção.
+- **Regressão de Bundle:** adicionado `tests/v212-1-share-tdz-regression.test.mjs` validando ausência de ciclos de importação nos módulos de compartilhamento e avaliação limpa dos chunks de produção.
+
 ## [2.12.0] - 2026-12-13
 
 **Resumo:** OmniPrism v2.12.0 — Cartão Glass nos 4 Mundos & Substituto do Calibre:
