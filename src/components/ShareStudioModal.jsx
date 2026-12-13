@@ -2,6 +2,7 @@ import {
   BookmarkPlus,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   ImagePlus,
   Share2,
@@ -79,6 +80,21 @@ const WORK_RATIO_META = Object.freeze({
   post: { width: 1080, height: 1350, aspectCss: '4 / 5' },
   square: { width: 1080, height: 1080, aspectCss: '1 / 1' },
 });
+
+const GLASS_BG_OPTIONS = Object.freeze([
+  { id: 'backdrop', label: 'Arte da obra' },
+  { id: 'cover', label: 'Capa desfocada' },
+  { id: 'custom', label: 'Minha imagem' },
+  { id: 'gradient', label: 'Cor do mundo' },
+]);
+
+const GLASS_VEIL_OPTIONS = Object.freeze([
+  { value: 'auto', label: 'Automático' },
+  { value: 'light', label: 'Claro' },
+  { value: 'dark', label: 'Escuro' },
+]);
+
+const GLASS_PREVIEW_DEBOUNCE_MS = 150;
 
 const MONTH_SELECT_OPTIONS = Object.freeze([
   { value: 1, label: 'Janeiro' },
@@ -166,6 +182,29 @@ export function ShareStudioModal({
   const [veilIntensity, setVeilIntensity] = useState('medium');
   const [bgError, setBgError] = useState('');
 
+  // Controles do Cartão Glass (Obra — Parte 2)
+  const [glassBgMode, setGlassBgMode] = useState('backdrop');
+  const [glassVeilMode, setGlassVeilMode] = useState('auto');
+  const [showPublicBadge, setShowPublicBadge] = useState(true);
+  const [showNoteBlock, setShowNoteBlock] = useState(true);
+  const [showPillsBlock, setShowPillsBlock] = useState(true);
+  const [showMotifBlock, setShowMotifBlock] = useState(true);
+  const [pillWhenOverride, setPillWhenOverride] = useState('');
+  const [pillWhereOverride, setPillWhereOverride] = useState('');
+  const [pillMetaLabels, setPillMetaLabels] = useState({
+    whenLabel: 'Visto em:',
+    whereLabel: 'Assistido no:',
+  });
+  const [copyingImage, setCopyingImage] = useState(false);
+
+  const canCopyImageToClipboard = useMemo(
+    () =>
+      typeof ClipboardItem !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.clipboard?.write === 'function',
+    []
+  );
+
   // Capas decodificadas para a página visível (uma por vez, liberadas no unmount)
   const [coverImagesMap, setCoverImagesMap] = useState(() => new Map());
 
@@ -174,6 +213,7 @@ export function ShareStudioModal({
   const bgReleaseRef = useRef(() => {});
   const coversReleaseRef = useRef([]);
   const glassControllerRef = useRef(null);
+  const glassModelModRef = useRef(null);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
@@ -190,28 +230,83 @@ export function ShareStudioModal({
     return map;
   }, [backlogItems]);
 
-  // Reinicializa parâmetros de entrada apenas quando abre
+  // Reinicializa parâmetros de entrada apenas quando abre + lembra preferências globais (formato/fundo/véu)
   useEffect(() => {
     if (!isOpen) return;
-    setOrigin(initialOrigin || 'month');
+    const nextOrigin = initialOrigin || 'month';
+    setOrigin(nextOrigin);
     setWorldFilter(initialDomain || 'all');
-    setSelectedWorkId(initialWorkId || backlogItems[0]?.id || '');
+    const nextWorkId = initialWorkId || backlogItems[0]?.id || '';
+    setSelectedWorkId(nextWorkId);
     setSelectedCollectionKey(
       initialCollectionId ? `${initialCollectionKind || 'catalog'}:${initialCollectionId}` : ''
     );
     setPageIndex(0);
     setOnlyTop12(false);
     setBgError('');
+
+    const targetWork = nextWorkId && catalogById.has(nextWorkId) ? catalogById.get(nextWorkId) : null;
     const cleanInitialCaption = String(initialCaption || '').trim();
     if (cleanInitialCaption) {
-      setCaption(cleanInitialCaption.slice(0, 140));
-    } else if (initialOrigin === 'work' && initialWorkId && catalogById.has(initialWorkId)) {
-      setCaption(getDefaultShareReview(catalogById.get(initialWorkId)));
+      setCaption(nextOrigin === 'work' ? cleanInitialCaption : cleanInitialCaption.slice(0, 140));
+    } else if (nextOrigin === 'work' && targetWork) {
+      setCaption(
+        String(
+          targetWork.favoriteScene ||
+            targetWork.notes ||
+            getDefaultShareReview(targetWork) ||
+            ''
+        ).trim()
+      );
     } else {
       setCaption('');
     }
+
+    // Carrega preferências globais de formato/fundo/véu + defaults das pílulas da obra atual
+    import('../services/shareCardModel.js')
+      .then((mod) => {
+        glassModelModRef.current = mod;
+        const prefs = mod.loadGlassSharePrefs();
+        if (nextOrigin === 'work') {
+          setRatio(prefs.format);
+        }
+        setGlassBgMode(prefs.backgroundMode);
+        setGlassVeilMode(prefs.veilMode);
+        if (targetWork) {
+          const built = mod.buildShareModel(targetWork);
+          setPillMetaLabels({
+            whenLabel: built.pillDefaults.whenLabel,
+            whereLabel: built.pillDefaults.whereLabel,
+          });
+          setPillWhenOverride(built.pillDefaults.whenValue);
+          setPillWhereOverride(built.pillDefaults.whereValue);
+        }
+      })
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialOrigin, initialDomain, initialWorkId, initialCollectionId, initialCollectionKind, initialCaption]);
+
+  // Atualiza defaults das pílulas ao trocar de obra (somente estado local do cartão, nunca grava na obra)
+  useEffect(() => {
+    if (!isOpen || origin !== 'work' || !resolvedWork) return undefined;
+    let cancelled = false;
+    import('../services/shareCardModel.js')
+      .then((mod) => {
+        if (cancelled) return;
+        glassModelModRef.current = mod;
+        const built = mod.buildShareModel(resolvedWork);
+        setPillMetaLabels({
+          whenLabel: built.pillDefaults.whenLabel,
+          whereLabel: built.pillDefaults.whereLabel,
+        });
+        setPillWhenOverride(built.pillDefaults.whenValue);
+        setPillWhereOverride(built.pillDefaults.whereValue);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, origin, resolvedWork?.id]);
 
   // Carrega coleções da Biblioteca, livros e sessões de leitura da Fase 2 sob demanda
   useEffect(() => {
@@ -565,7 +660,27 @@ export function ShareStudioModal({
     ]
   );
 
-  // Preview ao vivo (Obra -> Cartão Glass em escala 0.5 com cancelamento; Multiobra -> Share Studio clássico)
+  // Persiste escolhas globais de formato / fundo / véu do Cartão Glass (nunca por obra)
+  const persistGlassPrefs = useCallback((nextFormat, nextBg, nextVeil) => {
+    const save = (mod) =>
+      mod.saveGlassSharePrefs({
+        format: nextFormat,
+        backgroundMode: nextBg,
+        veilMode: nextVeil,
+      });
+    if (glassModelModRef.current) {
+      save(glassModelModRef.current);
+      return;
+    }
+    import('../services/shareCardModel.js')
+      .then((mod) => {
+        glassModelModRef.current = mod;
+        save(mod);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Preview ao vivo (Obra -> Cartão Glass em baixa resolução 0.5 com debounce 150ms e cancelamento; Multiobra -> Share Studio clássico)
   useEffect(() => {
     if (!isOpen || !canvasRef.current || isEmpty) return undefined;
     if (origin !== 'work') {
@@ -576,37 +691,45 @@ export function ShareStudioModal({
     let disposed = false;
     const targetCanvas = canvasRef.current;
     const targetWork = resolvedWork;
-    const bgMode =
-      palette === 'custom' && customBgDrawable
-        ? 'custom'
-        : palette === 'world'
-          ? 'gradient'
-          : 'auto';
-    const glassVeil =
-      veilIntensity === 'strong' ? 'dark' : veilIntensity === 'soft' ? 'light' : 'auto';
-
-    import('../services/shareCardGlassRenderer.js')
-      .then(async (mod) => {
-        if (disposed || !targetWork || !targetCanvas) return;
-        if (!glassControllerRef.current) {
-          glassControllerRef.current = mod.createGlassRenderController();
-        }
-        await mod.renderGlassCardPipeline({
-          canvas: targetCanvas,
-          work: targetWork,
-          format: ratio,
-          mode: 'preview',
-          backgroundMode: bgMode,
-          customBackgroundImage: customBgDrawable,
-          customBackgroundBlob: customBgMeta?.blob || null,
-          veilMode: glassVeil,
-          renderController: glassControllerRef.current,
-        });
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      Promise.all([
+        import('../services/shareCardGlassRenderer.js'),
+        import('../services/shareCardModel.js'),
+      ])
+        .then(async ([rendererMod, modelMod]) => {
+          if (disposed || !targetWork || !targetCanvas) return;
+          glassModelModRef.current = modelMod;
+          if (!glassControllerRef.current) {
+            glassControllerRef.current = rendererMod.createGlassRenderController();
+          }
+          const shareModel = modelMod.buildShareModel(targetWork, null, {
+            showPublicBadge,
+            showNote: showNoteBlock,
+            showPills: showPillsBlock,
+            showMotif: showMotifBlock,
+            noteOverride: caption,
+            whenOverride: pillWhenOverride,
+            whereOverride: pillWhereOverride,
+          });
+          await rendererMod.renderGlassCardPipeline({
+            canvas: targetCanvas,
+            work: targetWork,
+            model: shareModel,
+            format: ratio,
+            mode: 'preview',
+            backgroundMode: glassBgMode,
+            customBackgroundImage: customBgDrawable,
+            customBackgroundBlob: customBgMeta?.blob || null,
+            veilMode: glassVeilMode,
+            renderController: glassControllerRef.current,
+          });
+        })
+        .catch(() => {});
+    }, GLASS_PREVIEW_DEBOUNCE_MS);
 
     return () => {
       disposed = true;
+      clearTimeout(timer);
       glassControllerRef.current?.cancelAll?.();
     };
   }, [
@@ -615,10 +738,17 @@ export function ShareStudioModal({
     origin,
     resolvedWork,
     ratio,
-    palette,
+    glassBgMode,
+    glassVeilMode,
+    showPublicBadge,
+    showNoteBlock,
+    showPillsBlock,
+    showMotifBlock,
+    caption,
+    pillWhenOverride,
+    pillWhereOverride,
     customBgDrawable,
     customBgMeta,
-    veilIntensity,
     currentPage,
     coverImagesMap,
     renderPageToCanvas,
@@ -645,7 +775,12 @@ export function ShareStudioModal({
       bgReleaseRef.current = decoded?.release || (() => {});
       setCustomBgMeta({ ...processed, veilIntensity });
       setCustomBgDrawable(decoded?.image || null);
-      setPalette('custom');
+      if (origin === 'work') {
+        setGlassBgMode('custom');
+        persistGlassPrefs(ratio, 'custom', glassVeilMode);
+      } else {
+        setPalette('custom');
+      }
       hapticSuccess();
     } catch (err) {
       setBgError(err?.message || 'Não foi possível aplicar a imagem de fundo.');
@@ -660,6 +795,10 @@ export function ShareStudioModal({
     setCustomBgDrawable(null);
     setBgError('');
     if (palette === 'custom') setPalette('paper');
+    if (glassBgMode === 'custom') {
+      setGlassBgMode('backdrop');
+      persistGlassPrefs(ratio, 'backdrop', glassVeilMode);
+    }
     hapticTap();
   };
 
@@ -678,23 +817,28 @@ export function ShareStudioModal({
     if (isEmpty) return [];
 
     if (origin === 'work' && resolvedWork) {
-      const mod = await import('../services/shareCardGlassRenderer.js');
-      const bgMode =
-        palette === 'custom' && customBgDrawable
-          ? 'custom'
-          : palette === 'world'
-            ? 'gradient'
-            : 'auto';
-      const glassVeil =
-        veilIntensity === 'strong' ? 'dark' : veilIntensity === 'soft' ? 'light' : 'auto';
-      const exportRes = await mod.renderGlassCardPipeline({
+      const [rendererMod, modelMod] = await Promise.all([
+        import('../services/shareCardGlassRenderer.js'),
+        import('../services/shareCardModel.js'),
+      ]);
+      const shareModel = modelMod.buildShareModel(resolvedWork, null, {
+        showPublicBadge,
+        showNote: showNoteBlock,
+        showPills: showPillsBlock,
+        showMotif: showMotifBlock,
+        noteOverride: caption,
+        whenOverride: pillWhenOverride,
+        whereOverride: pillWhereOverride,
+      });
+      const exportRes = await rendererMod.renderGlassCardPipeline({
         work: resolvedWork,
+        model: shareModel,
         format: ratio,
         mode: 'export',
-        backgroundMode: bgMode,
+        backgroundMode: glassBgMode,
         customBackgroundImage: customBgDrawable,
         customBackgroundBlob: customBgMeta?.blob || null,
-        veilMode: glassVeil,
+        veilMode: glassVeilMode,
       });
       if (!exportRes?.blob) return [];
       return [{ blob: exportRes.blob, filename: buildShareCardFilename(resolvedWork, ratio) }];
@@ -806,6 +950,29 @@ export function ShareStudioModal({
       });
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleCopyImage = async () => {
+    if (!canCopyImageToClipboard || isEmpty || exporting || copyingImage) return;
+    setCopyingImage(true);
+    try {
+      const entries = await renderAllPagesToPngEntries();
+      const firstBlob = entries[0]?.blob;
+      if (!firstBlob) {
+        hapticWarning();
+        showToast?.({ message: 'Não foi possível gerar a imagem para copiar.', type: 'error' });
+        return;
+      }
+      const clipItem = new ClipboardItem({ 'image/png': firstBlob });
+      await navigator.clipboard.write([clipItem]);
+      hapticSuccess();
+      showToast?.({ message: 'Imagem copiada para a área de transferência.', type: 'success' });
+    } catch {
+      hapticWarning();
+      showToast?.({ message: 'O navegador não permitiu copiar a imagem.', type: 'error' });
+    } finally {
+      setCopyingImage(false);
     }
   };
 
@@ -1096,146 +1263,350 @@ export function ShareStudioModal({
           onChange={(val) => {
             hapticTap();
             setRatio(val);
+            if (origin === 'work') {
+              persistGlassPrefs(val, glassBgMode, glassVeilMode);
+            }
           }}
         />
 
-        {/* 5. Paletas (3 editoriais + Imagem Personalizada) */}
-        <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Paleta
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            {SHARE_CARD_PALETTES.map((pal) => {
-              const active = palette === pal.id;
-              const previewColors = resolveShareCardColors(pal.id, previewThemeDomain);
-              return (
-                <button
-                  key={pal.id}
-                  type="button"
-                  data-testid={`share-card-palette-${pal.id}`}
-                  aria-pressed={active}
-                  onClick={() => {
-                    hapticTap();
-                    setPalette(pal.id);
-                  }}
-                  className={`flex min-h-[44px] items-center gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors ${
-                    active
-                      ? 'border-accent bg-elevated text-ink'
-                      : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-4 w-4 shrink-0 rounded-full border"
-                    style={{
-                      backgroundColor: previewColors.bg,
-                      borderColor: previewColors.accent,
-                    }}
-                  />
-                  <span className="truncate text-xs font-semibold">{pal.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {palette === 'custom' && (
-            <div
-              data-testid="share-custom-bg-panel"
-              className="space-y-2.5 rounded-[10px] border border-line bg-card p-3"
-            >
-              <p className="text-[11px] leading-relaxed text-muted">
-                {SHARE_BG_RECOMMENDATIONS.hint}
+        {/* 5. Controles de Fundo / Véu / Blocos (Obra = Cartão Glass; Multiobra = Paletas clássicas) */}
+        {origin === 'work' ? (
+          <div data-testid="share-glass-controls" className="space-y-3">
+            {/* Fundo */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Fundo
               </p>
-
-              {bgError && (
-                <p role="alert" className="text-xs text-rose-400">
-                  {bgError}
-                </p>
-              )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="share-choose-bg-btn"
-                  onClick={() => bgInputRef.current?.click()}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20"
-                >
-                  <ImagePlus className="h-4 w-4" strokeWidth={1.75} />
-                  <span>{customBgDrawable ? 'Trocar imagem' : 'Escolher imagem'}</span>
-                </button>
-
-                {customBgDrawable && (
-                  <button
-                    type="button"
-                    data-testid="share-remove-bg-btn"
-                    onClick={handleRemoveBackground}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-rose-400"
-                  >
-                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                    <span>Remover fundo</span>
-                  </button>
-                )}
-
-                <input
-                  ref={bgInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleBackgroundFileSelected}
-                  className="hidden"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                {GLASS_BG_OPTIONS.map((opt) => {
+                  const active = glassBgMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`share-glass-bg-${opt.id}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        hapticTap();
+                        setGlassBgMode(opt.id);
+                        persistGlassPrefs(ratio, opt.id, glassVeilMode);
+                      }}
+                      className={`flex min-h-[44px] items-center justify-center rounded-[10px] border px-3 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'border-accent bg-elevated text-ink'
+                          : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {customBgDrawable && (
-                <div className="space-y-1">
-                  <span className="block text-[11px] font-medium text-muted">
-                    Intensidade do véu
-                  </span>
-                  <NativeSegmentedControl
-                    ariaLabel="Intensidade do véu sobre o fundo"
-                    options={SHARE_BG_VEIL_OPTIONS.map((v) => ({
-                      value: v.id,
-                      label: v.label,
-                    }))}
-                    value={veilIntensity}
-                    onChange={handleChangeVeil}
-                  />
+              {glassBgMode === 'custom' && (
+                <div
+                  data-testid="share-custom-bg-panel"
+                  className="space-y-2 rounded-[10px] border border-line bg-card p-3"
+                >
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    {SHARE_BG_RECOMMENDATIONS.hint}
+                  </p>
+                  {bgError && (
+                    <p role="alert" className="text-xs text-rose-400">
+                      {bgError}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="share-choose-bg-btn"
+                      onClick={() => bgInputRef.current?.click()}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20"
+                    >
+                      <ImagePlus className="h-4 w-4" strokeWidth={1.75} />
+                      <span>{customBgDrawable ? 'Trocar imagem' : 'Escolher imagem'}</span>
+                    </button>
+                    {customBgDrawable && (
+                      <button
+                        type="button"
+                        data-testid="share-remove-bg-btn"
+                        onClick={handleRemoveBackground}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-rose-400"
+                      >
+                        <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                        <span>Remover</span>
+                      </button>
+                    )}
+                    <input
+                      ref={bgInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleBackgroundFileSelected}
+                      className="hidden"
+                    />
+                  </div>
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* 6. Legenda opcional (até 140 caracteres) */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="share-studio-caption"
-              className="text-xs font-semibold uppercase tracking-wider text-muted"
-            >
-              {origin === 'work' ? 'Mini-review (opcional)' : 'Legenda (opcional)'}
-            </label>
-            <span
-              data-testid="share-card-char-counter"
-              className="text-xs font-semibold tabular-nums text-subtle"
-            >
-              {charCount}/{SHARE_CARD_MAX_REVIEW_CHARS}
-            </span>
+            {/* Véu do vidro */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Véu do vidro
+              </p>
+              <NativeSegmentedControl
+                ariaLabel="Escolher tom do véu de vidro"
+                options={GLASS_VEIL_OPTIONS}
+                value={glassVeilMode}
+                onChange={(val) => {
+                  hapticTap();
+                  setGlassVeilMode(val);
+                  persistGlassPrefs(ratio, glassBgMode, val);
+                }}
+              />
+            </div>
+
+            {/* Elementos visíveis no cartão */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Elementos no cartão
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  {
+                    id: 'public-badge',
+                    label: 'Selo público',
+                    checked: showPublicBadge,
+                    toggle: () => setShowPublicBadge((v) => !v),
+                  },
+                  {
+                    id: 'note',
+                    label: 'Observação',
+                    checked: showNoteBlock,
+                    toggle: () => setShowNoteBlock((v) => !v),
+                  },
+                  {
+                    id: 'pills',
+                    label: 'Onde e Quando',
+                    checked: showPillsBlock,
+                    toggle: () => setShowPillsBlock((v) => !v),
+                  },
+                  {
+                    id: 'motif',
+                    label: 'Motivo do mundo',
+                    checked: showMotifBlock,
+                    toggle: () => setShowMotifBlock((v) => !v),
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`share-glass-toggle-${item.id}`}
+                    aria-pressed={item.checked}
+                    onClick={() => {
+                      hapticTap();
+                      item.toggle();
+                    }}
+                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-[10px] border px-3 text-xs font-medium transition-colors ${
+                      item.checked
+                        ? 'border-accent bg-elevated text-ink'
+                        : 'border-line bg-card text-muted'
+                    }`}
+                  >
+                    <span className="truncate">{item.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                        item.checked ? 'bg-accent' : 'bg-line'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Ajuste das 2 pílulas somente para este cartão (não altera a obra) */}
+            {showPillsBlock && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium text-muted">
+                    {pillMetaLabels.whenLabel}
+                  </span>
+                  <input
+                    type="text"
+                    data-testid="share-glass-pill-when"
+                    value={pillWhenOverride}
+                    onChange={(e) => setPillWhenOverride(e.target.value)}
+                    placeholder="Ex.: 10/12/2026"
+                    className="min-h-[44px] w-full rounded-[10px] border border-line bg-app px-3 text-xs tabular-nums text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium text-muted">
+                    {pillMetaLabels.whereLabel}
+                  </span>
+                  <input
+                    type="text"
+                    data-testid="share-glass-pill-where"
+                    value={pillWhereOverride}
+                    onChange={(e) => setPillWhereOverride(e.target.value)}
+                    placeholder="Opcional"
+                    className="min-h-[44px] w-full rounded-[10px] border border-line bg-app px-3 text-xs text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+                  />
+                </label>
+              </div>
+            )}
           </div>
-          <textarea
-            id="share-studio-caption"
-            data-testid="share-card-review-textarea"
-            rows={2}
-            value={caption}
-            maxLength={SHARE_CARD_MAX_REVIEW_CHARS}
-            onChange={(e) =>
-              setCaption(clampShareReviewText(e.target.value, SHARE_CARD_MAX_REVIEW_CHARS))
-            }
-            placeholder="Escreva uma frase curta para o cartão..."
-            className="w-full rounded-[10px] border border-line bg-app px-3 py-2 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
-          />
-        </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+              Paleta
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {SHARE_CARD_PALETTES.map((pal) => {
+                const active = palette === pal.id;
+                const previewColors = resolveShareCardColors(pal.id, previewThemeDomain);
+                return (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    data-testid={`share-card-palette-${pal.id}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticTap();
+                      setPalette(pal.id);
+                    }}
+                    className={`flex min-h-[44px] items-center gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors ${
+                      active
+                        ? 'border-accent bg-elevated text-ink'
+                        : 'border-line bg-card text-muted hover:border-muted hover:text-ink'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 rounded-full border"
+                      style={{
+                        backgroundColor: previewColors.bg,
+                        borderColor: previewColors.accent,
+                      }}
+                    />
+                    <span className="truncate text-xs font-semibold">{pal.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* 7. Ações: Compartilhar, Baixar PNG e Salvar no Perfil */}
+            {palette === 'custom' && (
+              <div
+                data-testid="share-custom-bg-panel"
+                className="space-y-2.5 rounded-[10px] border border-line bg-card p-3"
+              >
+                <p className="text-[11px] leading-relaxed text-muted">
+                  {SHARE_BG_RECOMMENDATIONS.hint}
+                </p>
+
+                {bgError && (
+                  <p role="alert" className="text-xs text-rose-400">
+                    {bgError}
+                  </p>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="share-choose-bg-btn"
+                    onClick={() => bgInputRef.current?.click()}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20"
+                  >
+                    <ImagePlus className="h-4 w-4" strokeWidth={1.75} />
+                    <span>{customBgDrawable ? 'Trocar imagem' : 'Escolher imagem'}</span>
+                  </button>
+
+                  {customBgDrawable && (
+                    <button
+                      type="button"
+                      data-testid="share-remove-bg-btn"
+                      onClick={handleRemoveBackground}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-line bg-app px-3 text-xs font-medium text-muted hover:text-rose-400"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                      <span>Remover fundo</span>
+                    </button>
+                  )}
+
+                  <input
+                    ref={bgInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleBackgroundFileSelected}
+                    className="hidden"
+                  />
+                </div>
+
+                {customBgDrawable && (
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-medium text-muted">
+                      Intensidade do véu
+                    </span>
+                    <NativeSegmentedControl
+                      ariaLabel="Intensidade do véu sobre o fundo"
+                      options={SHARE_BG_VEIL_OPTIONS.map((v) => ({
+                        value: v.id,
+                        label: v.label,
+                      }))}
+                      value={veilIntensity}
+                      onChange={handleChangeVeil}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 6. Observação (Obra) ou Legenda opcional (Multiobra até 140 chars) */}
+        {(origin !== 'work' || showNoteBlock) && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="share-studio-caption"
+                className="text-xs font-semibold uppercase tracking-wider text-muted"
+              >
+                {origin === 'work' ? 'Observação (somente no cartão)' : 'Legenda (opcional)'}
+              </label>
+              {origin !== 'work' && (
+                <span
+                  data-testid="share-card-char-counter"
+                  className="text-xs font-semibold tabular-nums text-subtle"
+                >
+                  {charCount}/{SHARE_CARD_MAX_REVIEW_CHARS}
+                </span>
+              )}
+            </div>
+            <textarea
+              id="share-studio-caption"
+              data-testid="share-card-review-textarea"
+              rows={origin === 'work' ? 3 : 2}
+              value={caption}
+              maxLength={origin === 'work' ? 600 : SHARE_CARD_MAX_REVIEW_CHARS}
+              onChange={(e) =>
+                setCaption(
+                  origin === 'work'
+                    ? e.target.value
+                    : clampShareReviewText(e.target.value, SHARE_CARD_MAX_REVIEW_CHARS)
+                )
+              }
+              placeholder={
+                origin === 'work'
+                  ? 'Escreva uma observação para este cartão (vazia oculta o bloco)...'
+                  : 'Escreva uma frase curta para o cartão...'
+              }
+              className="w-full rounded-[10px] border border-line bg-app px-3 py-2 text-sm text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+          </div>
+        )}
+
+        {/* 7. Ações: Compartilhar, Salvar PNG, Copiar imagem (quando suportado) e Salvar no Perfil */}
         <div className="space-y-2 pt-1">
           <div className="flex items-center gap-2">
             <button
@@ -1257,9 +1628,22 @@ export function ShareStudioModal({
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[10px] border border-line bg-card px-4 text-xs font-semibold text-ink hover:border-accent disabled:opacity-45"
             >
               <Download className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} />
-              <span>{pages.length > 1 ? `Baixar PNG (${pages.length})` : 'Baixar PNG'}</span>
+              <span>{pages.length > 1 ? `Salvar PNG (${pages.length})` : 'Salvar PNG'}</span>
             </button>
           </div>
+
+          {canCopyImageToClipboard && origin === 'work' && (
+            <button
+              type="button"
+              data-testid="share-card-copy-image-btn"
+              disabled={isEmpty || exporting || savingToProfile || copyingImage}
+              onClick={handleCopyImage}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-card px-4 text-xs font-semibold text-ink hover:border-accent disabled:opacity-45"
+            >
+              <Copy className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.75} />
+              <span>{copyingImage ? 'Copiando imagem...' : 'Copiar imagem'}</span>
+            </button>
+          )}
 
           <button
             type="button"

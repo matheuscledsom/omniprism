@@ -113,6 +113,8 @@ export default defineConfig({
           '**/collectionShareCard-*.js',
           '**/shareBackground-*.js',
           '**/shareCardLayout-*.js',
+          '**/shareCardModel-*.js',
+          '**/shareCardMotifs-*.js',
           '**/shareCardGlassRenderer-*.js',
           '**/NativeGalleryDev-*.js',
           '**/DiagnosticsPanel-*.js',

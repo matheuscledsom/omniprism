@@ -621,7 +621,9 @@ export function computeGlassCardLayout(
   const noteText = String(model?.note ?? '').trim();
   const pillsInput = Array.isArray(model?.pills) ? model.pills.filter((p) => p && p.value) : [];
   const publicBadgeInput =
-    model?.publicBadge && typeof model.publicBadge === 'object' && model.publicBadge.value
+    model?.publicBadge &&
+    typeof model.publicBadge === 'object' &&
+    (model.publicBadge.formattedValue || model.publicBadge.value)
       ? model.publicBadge
       : null;
   const personalRatingInput =

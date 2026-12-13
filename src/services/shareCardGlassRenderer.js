@@ -667,6 +667,283 @@ function drawVectorShareIcon(ctx, x, y, size) {
 }
 
 /**
+ * Ícone vetorial de balão com aspas para a seção "OBSERVAÇÃO" (zero emoji).
+ */
+function drawVectorQuoteBubbleIcon(ctx, x, y, size = 24) {
+  ctx.save();
+  const r = size * 0.24;
+  const bh = size * 0.78;
+  traceRoundedRectPath(ctx, x, y, size, bh, r);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+  ctx.fill();
+
+  // Rabicho do balão
+  ctx.beginPath();
+  ctx.moveTo(x + size * 0.22, y + bh - 1);
+  ctx.lineTo(x + size * 0.14, y + size);
+  ctx.lineTo(x + size * 0.44, y + bh - 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Aspas minimalistas internas em negativo
+  ctx.fillStyle = 'rgba(18, 20, 28, 0.85)';
+  ctx.fillRect(x + size * 0.28, y + bh * 0.34, size * 0.15, bh * 0.28);
+  ctx.fillRect(x + size * 0.56, y + bh * 0.34, size * 0.15, bh * 0.28);
+  ctx.restore();
+}
+
+/**
+ * Ícones vetoriais das pílulas "Onde & Quando" (calendário, claquete, livro, controle, fone).
+ */
+function drawVectorPillIcon(ctx, kind, x, y, size = 22) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.66)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.66)';
+  ctx.lineWidth = 1.9;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (kind === 'calendar') {
+    traceRoundedRectPath(ctx, x + 2, y + 4, size - 4, size - 6, 3.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + 9.5);
+    ctx.lineTo(x + size - 2, y + 9.5);
+    ctx.moveTo(x + 6.5, y + 1.5);
+    ctx.lineTo(x + 6.5, y + 5.5);
+    ctx.moveTo(x + size - 6.5, y + 1.5);
+    ctx.lineTo(x + size - 6.5, y + 5.5);
+    ctx.stroke();
+  } else if (kind === 'book') {
+    // Livro aberto
+    const cx = x + size / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, y + 5);
+    ctx.quadraticCurveTo(x + size * 0.25, y + 3, x + 2, y + 5);
+    ctx.lineTo(x + 2, y + size - 4);
+    ctx.quadraticCurveTo(x + size * 0.25, y + size - 6, cx, y + size - 3.5);
+    ctx.quadraticCurveTo(x + size * 0.75, y + size - 6, x + size - 2, y + size - 4);
+    ctx.lineTo(x + size - 2, y + 5);
+    ctx.quadraticCurveTo(x + size * 0.75, y + 3, cx, y + 5);
+    ctx.moveTo(cx, y + 5);
+    ctx.lineTo(cx, y + size - 3.5);
+    ctx.stroke();
+  } else if (kind === 'gamepad') {
+    traceRoundedRectPath(ctx, x + 1.5, y + 5.5, size - 3, size - 10, 5.5);
+    ctx.stroke();
+    // D-pad à esquerda
+    ctx.beginPath();
+    ctx.moveTo(x + 5.5, y + size / 2 + 0.5);
+    ctx.lineTo(x + 9.5, y + size / 2 + 0.5);
+    ctx.moveTo(x + 7.5, y + size / 2 - 1.5);
+    ctx.lineTo(x + 7.5, y + size / 2 + 2.5);
+    ctx.stroke();
+    // 2 botões à direita
+    ctx.beginPath();
+    ctx.arc(x + size - 7.5, y + size / 2 - 0.8, 1.2, 0, Math.PI * 2);
+    ctx.arc(x + size - 5.2, y + size / 2 + 1.6, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'headphones') {
+    const cx = x + size / 2;
+    ctx.beginPath();
+    ctx.arc(cx, y + size * 0.56, size * 0.38, Math.PI, 0, false);
+    ctx.stroke();
+    traceRoundedRectPath(ctx, x + 2, y + size * 0.5, 4.5, size * 0.36, 2);
+    ctx.fill();
+    traceRoundedRectPath(ctx, x + size - 6.5, y + size * 0.5, 4.5, size * 0.36, 2);
+    ctx.fill();
+  } else {
+    // Claquete (Cinema / Séries / Anime)
+    traceRoundedRectPath(ctx, x + 2, y + 4, size - 4, size - 6, 3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + 9.5);
+    ctx.lineTo(x + size - 2, y + 9.5);
+    ctx.moveTo(x + 6.5, y + 4);
+    ctx.lineTo(x + 9.5, y + 9.5);
+    ctx.moveTo(x + 12.5, y + 4);
+    ctx.lineTo(x + 15.5, y + 9.5);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Desenha o selo de nota pública (somente texto da fonte, estrela dourada vetorial, valor e escala).
+ * Nunca desenha nem inclui logos oficiais de terceiros.
+ */
+function drawPublicRatingBadge(ctx, badgeRect) {
+  if (!badgeRect || !badgeRect.badge) return;
+  const b = badgeRect.badge;
+  const sourceLabel = String(b.sourceLabel || b.source || '').trim();
+  const formattedVal = String(b.formattedValue || b.value || '').trim();
+  const scaleText = String(b.scaleText || b.scale || '').trim();
+  if (!sourceLabel || !formattedVal) return;
+
+  ctx.save();
+  const h = badgeRect.height;
+  const cy = badgeRect.y + h / 2;
+  const padX = 16;
+  const starR = 10;
+  const gap = 10;
+
+  ctx.font = `700 20px ${GLASS_FONT_STACK}`;
+  const srcW = ctx.measureText(sourceLabel).width;
+  ctx.font = `700 22px ${GLASS_FONT_STACK}`;
+  const valW = ctx.measureText(formattedVal).width;
+  ctx.font = `500 20px ${GLASS_FONT_STACK}`;
+  const scaleW = scaleText ? ctx.measureText(scaleText).width : 0;
+
+  const chipPadX = 10;
+  const chipW = srcW + chipPadX * 2;
+  const totalW = Math.min(
+    badgeRect.maxWidth,
+    Math.round(padX + chipW + gap + starR * 2 + 8 + valW + scaleW + padX)
+  );
+
+  // Fundo translúcido da pílula
+  traceRoundedRectPath(ctx, badgeRect.x, badgeRect.y, totalW, h, h / 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Rótulo textual neutro da fonte (zero logo de terceiros)
+  const chipH = h - 12;
+  const chipX = badgeRect.x + 6;
+  const chipY = badgeRect.y + 6;
+  traceRoundedRectPath(ctx, chipX, chipY, chipW, chipH, chipH / 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.font = `700 20px ${GLASS_FONT_STACK}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(sourceLabel, chipX + chipPadX, cy + 0.5);
+
+  // Estrela dourada vetorial
+  const starCx = chipX + chipW + gap + starR;
+  traceVectorStar(ctx, starCx, cy, starR);
+  ctx.fillStyle = 'rgb(250, 204, 21)';
+  ctx.fill();
+
+  // Valor em branco bold + escala em cinza
+  const valX = starCx + starR + 8;
+  ctx.fillStyle = 'rgb(255, 255, 255)';
+  ctx.font = `700 22px ${GLASS_FONT_STACK}`;
+  ctx.fillText(formattedVal, valX, cy + 0.5);
+
+  if (scaleText) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+    ctx.font = `500 20px ${GLASS_FONT_STACK}`;
+    ctx.fillText(scaleText, valX + valW + 1, cy + 0.5);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Desenha as seções da Parte 2 (selo público, observação, pílulas e rodapé/motivo)
+ * somente quando presentes no layout/modelo (zero placeholders quando ausentes).
+ */
+function drawGlassCardContentSections(ctx, layout, model, motifModule = null) {
+  if (layout.hero?.publicBadge) {
+    drawPublicRatingBadge(ctx, layout.hero.publicBadge);
+  }
+
+  if (layout.note && layout.note.lines.length > 0) {
+    const n = layout.note;
+    ctx.save();
+    const iconSize = 24;
+    drawVectorQuoteBubbleIcon(ctx, n.x, n.headerY + 2, iconSize);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+    ctx.font = `600 ${GLASS_CARD_METRICS.noteHeaderFontSize}px ${GLASS_FONT_STACK}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('OBSERVAÇÃO', n.x + iconSize + 10, n.headerY);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.font = `400 ${n.fontSize}px ${GLASS_FONT_STACK}`;
+    n.lines.forEach((line, idx) => {
+      ctx.fillText(line, n.x, n.textY + idx * n.lineHeight);
+    });
+    ctx.restore();
+  }
+
+  if (layout.pills && layout.pills.items.length > 0) {
+    const padX = 20;
+    const iconSize = 22;
+    const iconGap = 10;
+
+    for (const p of layout.pills.items) {
+      ctx.save();
+      traceRoundedRectPath(ctx, p.x, p.y, p.width, p.height, p.height / 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const cy = p.y + p.height / 2;
+      drawVectorPillIcon(ctx, p.icon || 'calendar', p.x + padX, cy - iconSize / 2, iconSize);
+
+      let tx = p.x + padX + iconSize + iconGap;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      if (p.labelPart) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+        ctx.font = `400 ${GLASS_CARD_METRICS.pillFontSize}px ${GLASS_FONT_STACK}`;
+        ctx.fillText(p.labelPart, tx, cy + 0.5);
+        tx += p.labelWidth;
+      }
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.font = `600 ${GLASS_CARD_METRICS.pillFontSize}px ${GLASS_FONT_STACK}`;
+      ctx.fillText(String(p.value || ''), tx, cy + 0.5);
+      ctx.restore();
+    }
+  }
+
+  if (layout.footer) {
+    const f = layout.footer;
+    ctx.save();
+    // Divisor 1px do rodapé
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.fillRect(f.divider.x, f.divider.y, f.divider.width, f.divider.height);
+
+    // Motivo decorativo determinístico por mundo
+    if (f.motifRect && model?.footer?.motif && typeof motifModule?.drawShareCardMotif === 'function') {
+      motifModule.drawShareCardMotif(ctx, f.motifRect, model.footer.motif);
+    }
+
+    // Assinatura vetorial própria OmniPrism
+    if (f.brandText) {
+      const markSize = 20;
+      const markGap = 10;
+      ctx.font = `500 ${f.brandFontSize}px ${GLASS_FONT_STACK}`;
+      const textW = ctx.measureText(f.brandText).width;
+      const totalBrandW = markSize + markGap + textW;
+      const startX = f.centerX - totalBrandW / 2;
+
+      if (typeof motifModule?.drawOmniPrismFooterMark === 'function') {
+        motifModule.drawOmniPrismFooterMark(ctx, startX + markSize / 2, f.brandY, markSize);
+      }
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(f.brandText, startX + markSize + markGap, f.brandY + 0.5);
+    }
+    ctx.restore();
+  }
+}
+
+/**
  * Blur por reduções sucessivas de escala (metade a cada passo até ~1/16, imageSmoothingQuality 'high').
  * NUNCA usa `ctx.filter`.
  * Preserva cor uniforme sem escurecer bordas.
@@ -999,6 +1276,7 @@ export function drawGlassCardToCanvas(
     backgroundSource = null,
     veilMode = 'auto',
     createCanvas = defaultCreateCanvas,
+    motifModule = null,
     onDrawExtraSections = null,
   } = {}
 ) {
@@ -1265,7 +1543,10 @@ export function drawGlassCardToCanvas(
     ctx.fillRect(divider.x, divider.y, divider.width, divider.height);
     ctx.restore();
 
-    // Gancho limpo para Parte 2 (selo público, observação, pílulas e rodapé/motivo)
+    // Seções de conteúdo da Parte 2 (selo público, observação, pílulas, rodapé/motivo) quando presentes no modelo
+    drawGlassCardContentSections(ctx, layout, model, motifModule);
+
+    // Gancho extensível opcional
     if (typeof onDrawExtraSections === 'function') {
       onDrawExtraSections(ctx, layout, model);
     }
@@ -1380,6 +1661,10 @@ export async function renderGlassCardPipeline({
     if (guard.isCancelled()) return { cancelled: true, token: guard.token };
 
     const resolvedModel = model || buildFoundationGlassModel(work);
+    const motifModule = resolvedModel?.footer
+      ? await import('./shareCardMotifs.js')
+      : null;
+    if (guard.isCancelled()) return { cancelled: true, token: guard.token };
 
     // Fase 1B: capa sem taint
     let coverImg = coverImageOverride;
@@ -1420,6 +1705,7 @@ export async function renderGlassCardPipeline({
         backgroundSource: bgRes,
         veilMode,
         createCanvas,
+        motifModule,
         onDrawExtraSections,
       });
 
