@@ -12,9 +12,16 @@ import {
   inferDomainFromWork,
   normalizeDomainId,
 } from '../config/domainConfig.js';
+import {
+  buildSameOriginImageProxyUrl,
+  isAllowedCoverImageUrl,
+} from '../lib/coverProxyAllowlist.js';
 import { getManualCoverFromIdb } from '../lib/manualCovers.js';
 import { formatStarsNumber, resolveWorkRatingState } from '../lib/ratingModel.js';
-import { getAnyCachedThumbnailForUrl } from './imagePipeline.js';
+import {
+  cacheRemoteImageBlobInIdb,
+  getAnyCachedThumbnailForUrl,
+} from './imagePipeline.js';
 import {
   GLASS_CARD_METRICS,
   GLASS_FONT_STACK,
@@ -271,23 +278,26 @@ function isSameOriginProxyUrl(rawUrl, currentOrigin = '') {
   }
 }
 
-async function fetchSameOriginImageBlob(
-  urlStr,
-  {
-    timeoutMs = GLASS_IMAGE_TIMEOUT_MS,
-    fetchImpl = typeof fetch === 'function' ? fetch : null,
-  } = {}
-) {
+function isSafeImageHttpResponse(res) {
+  if (!res || !res.ok || res.type === 'opaque') return false;
+  const ct = String(res.headers?.get?.('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (ct && (!ct.startsWith('image/') || ct.includes('svg'))) return false;
+  return typeof res.blob === 'function';
+}
+
+async function fetchImageBlobSafe(urlStr, fetchOpts, { timeoutMs = GLASS_IMAGE_TIMEOUT_MS, fetchImpl = null } = {}) {
   if (typeof fetchImpl !== 'function') return null;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = setTimeout(() => controller?.abort(), timeoutMs);
   try {
     const res = await fetchImpl(urlStr, {
-      method: 'GET',
-      credentials: 'same-origin',
+      ...fetchOpts,
       signal: controller?.signal,
     });
-    if (!res || !res.ok || typeof res.blob !== 'function') return null;
+    if (!isSafeImageHttpResponse(res)) return null;
     const blob = await res.blob();
     return blob && blob.size > 0 ? blob : null;
   } catch {
@@ -297,14 +307,79 @@ async function fetchSameOriginImageBlob(
   }
 }
 
+async function fetchSameOriginImageBlob(
+  urlStr,
+  {
+    timeoutMs = GLASS_IMAGE_TIMEOUT_MS,
+    fetchImpl = typeof fetch === 'function' ? fetch : null,
+  } = {}
+) {
+  return fetchImageBlobSafe(
+    urlStr,
+    { method: 'GET', credentials: 'same-origin' },
+    { timeoutMs, fetchImpl }
+  );
+}
+
+/**
+ * Busca capa/backdrop de domínio explicitamente permitido (TMDB, RAWG, IGDB, AniList,
+ * OpenLibrary, CoverArtArchive, Steam, etc.) convertendo para Blob local sem contaminar o canvas:
+ *   1) fetch CORS direto (`mode: 'cors', credentials: 'omit'`)
+ *   2) fallback para proxy same-origin `/api/image-proxy?url=...`
+ * Rejeita qualquer host fora da allowlist (evita SSRF e bloqueia terceiros arbitrários).
+ */
+async function fetchAllowlistedRemoteImageBlob(
+  rawUrl,
+  {
+    timeoutMs = GLASS_IMAGE_TIMEOUT_MS,
+    fetchImpl = typeof fetch === 'function' ? fetch : null,
+    proxyBase = '/api/image-proxy',
+    online = undefined,
+  } = {}
+) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl || !isAllowedCoverImageUrl(cleanUrl)) return null;
+
+  const isOnline =
+    typeof online === 'boolean'
+      ? online
+      : typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+        ? navigator.onLine
+        : true;
+  if (!isOnline || typeof fetchImpl !== 'function') return null;
+
+  // 1. Fetch direto com CORS
+  const directBlob = await fetchImageBlobSafe(
+    cleanUrl,
+    { method: 'GET', mode: 'cors', credentials: 'omit' },
+    { timeoutMs, fetchImpl }
+  );
+  if (directBlob) {
+    return { blob: directBlob, source: 'network_cors_blob' };
+  }
+
+  // 2. Fallback proxy same-origin (/api/image-proxy)
+  const proxyUrl = buildSameOriginImageProxyUrl(cleanUrl, proxyBase);
+  if (!proxyUrl) return null;
+
+  const proxyBlob = await fetchSameOriginImageBlob(proxyUrl, { timeoutMs, fetchImpl });
+  if (proxyBlob) {
+    return { blob: proxyBlob, source: 'same_origin_proxy' };
+  }
+
+  return null;
+}
+
 /**
  * FASE 1A — Resolve capa da obra SEM contaminar o canvas:
  *   1) capa manual/local (IndexedDB manual_covers, manualCoverDataUrl/coverDataUrl, coverBlob, blob:)
- *   2) codice_image_cache_v1 (thumbnails)
- *   3) proxy do mesmo domínio (se existir e a URL for same-origin)
- *   4) placeholder tipográfico (image: null, source: 'placeholder')
+ *   2) codice_image_cache_v1 (full / thumbnails)
+ *   3) proxy same-origin explícito ou URL same-origin
+ *   4) fetch seguro para Blob local de hosts permitidos (TMDB/RAWG/IGDB/AniList/etc.:
+ *      CORS direto -> fallback `/api/image-proxy`), gravando em `codice_image_cache_v1`
+ *   5) placeholder tipográfico (image: null, source: 'placeholder')
  *
- * Nunca aplica crossOrigin em URLs de terceiros. Timeout de 8 s; descarta < 8×8 px.
+ * Nunca aplica crossOrigin em URLs de terceiros não permitidos. Timeout de 8 s; descarta < 8×8 px.
  */
 export async function resolveGlassCoverImage(
   work = {},
@@ -314,7 +389,10 @@ export async function resolveGlassCoverImage(
     idbFactory = null,
     getManualCover = null,
     getCachedThumb = null,
+    cacheBlob = null,
     sameOriginProxyUrl = null,
+    proxyBase = '/api/image-proxy',
+    online = undefined,
     currentOrigin = typeof window !== 'undefined' ? window.location?.origin || '' : '',
     fetchImpl = typeof fetch === 'function' ? fetch : null,
     decodeSource = null,
@@ -412,13 +490,20 @@ export async function resolveGlassCoverImage(
     if (res) return res;
   }
 
-  // 2. codice_image_cache_v1 (thumbnails)
+  // 2. codice_image_cache_v1 (full / thumbnails)
+  const seenUrls = new Set();
   const candidateUrls = [
     work.coverUrl,
+    work.posterUrl,
+    work.poster,
     ...(Array.isArray(work.coverSources) ? work.coverSources : []),
   ]
     .map((u) => String(u || '').trim())
-    .filter((u) => /^https?:\/\//i.test(u));
+    .filter((u) => {
+      if (!/^https?:\/\//i.test(u) || seenUrls.has(u)) return false;
+      seenUrls.add(u);
+      return true;
+    });
 
   const readThumb =
     typeof getCachedThumb === 'function'
@@ -437,7 +522,7 @@ export async function resolveGlassCoverImage(
     }
   }
 
-  // 3. Proxy do mesmo domínio (se existir e URL for same-origin; NUNCA crossOrigin em terceiros)
+  // 3. Proxy same-origin explícito ou URL já same-origin
   const proxyCandidates = [];
   if (sameOriginProxyUrl && isSameOriginProxyUrl(sameOriginProxyUrl, currentOrigin)) {
     proxyCandidates.push(sameOriginProxyUrl);
@@ -459,7 +544,33 @@ export async function resolveGlassCoverImage(
     }
   }
 
-  // 4. Placeholder tipográfico (iniciais + cor do mundo)
+  // 4. Fetch seguro para Blob local de hosts permitidos (TMDB, RAWG, IGDB, AniList, etc.)
+  //    CORS direto -> fallback `/api/image-proxy`, salvando em `codice_image_cache_v1` para reuso instantâneo.
+  const persistBlob =
+    typeof cacheBlob === 'function'
+      ? (u, b) => cacheBlob(u, b)
+      : (u, b) => {
+          cacheRemoteImageBlobInIdb(u, b, { sizeKey: 'full', itemKey: work.id || '', idbFactory }).catch(
+            () => {}
+          );
+        };
+
+  for (const url of candidateUrls) {
+    const fetched = await fetchAllowlistedRemoteImageBlob(url, {
+      timeoutMs,
+      fetchImpl,
+      proxyBase,
+      online,
+    });
+    if (!fetched?.blob) continue;
+    const res = await tryDecode(fetched.blob, fetched.source);
+    if (res) {
+      persistBlob(url, fetched.blob);
+      return res;
+    }
+  }
+
+  // 5. Placeholder tipográfico (iniciais + cor do mundo)
   return { image: null, source: 'placeholder', release: () => {} };
 }
 
@@ -479,6 +590,10 @@ export async function resolveGlassBackgroundSource({
   domain = 'cinema',
   idbFactory = null,
   getCachedThumb = null,
+  cacheBlob = null,
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+  proxyBase = '/api/image-proxy',
+  online = undefined,
   decodeSource = null,
   timeoutMs = GLASS_IMAGE_TIMEOUT_MS,
   urlApi = typeof URL !== 'undefined' ? URL : null,
@@ -561,6 +676,43 @@ export async function resolveGlassBackgroundSource({
                 ? await decodeSource(cached, 'backdrop')
                 : await decodeDataOrLocalUrlSafe(cached, { timeoutMs, minEdge: 1, ImageCtor });
             if (decoded && isUsableDrawable(decoded.image || decoded)) {
+              return {
+                kind: 'backdrop',
+                image: decoded.image || decoded,
+                domain: cleanDomain,
+                lightBlur: false,
+                release: typeof decoded.release === 'function' ? decoded.release : () => {},
+              };
+            }
+            decoded?.release?.();
+          }
+
+          // Fetch seguro para Blob local do backdrop (CORS direto -> /api/image-proxy) + cache local
+          const fetchedBackdrop = await fetchAllowlistedRemoteImageBlob(cleanBackdropUrl, {
+            timeoutMs,
+            fetchImpl,
+            proxyBase,
+            online,
+          });
+          if (fetchedBackdrop?.blob) {
+            const decoded =
+              typeof decodeSource === 'function'
+                ? await decodeSource(fetchedBackdrop.blob, 'backdrop')
+                : await decodeLocalBlobImage(fetchedBackdrop.blob, {
+                    timeoutMs,
+                    minEdge: 1,
+                    createImageBitmapImpl,
+                    urlApi,
+                    ImageCtor,
+                  });
+            if (decoded && isUsableDrawable(decoded.image || decoded)) {
+              const persistBackdrop =
+                typeof cacheBlob === 'function'
+                  ? (u, b) => cacheBlob(u, b)
+                  : (u, b) => {
+                      cacheRemoteImageBlobInIdb(u, b, { sizeKey: 'full', idbFactory }).catch(() => {});
+                    };
+              persistBackdrop(cleanBackdropUrl, fetchedBackdrop.blob);
               return {
                 kind: 'backdrop',
                 image: decoded.image || decoded,

@@ -15,6 +15,7 @@ export const THUMB_SIZES = {
   sm: 120,
   md: 240,
   lg: 420,
+  full: 800,
 };
 
 const memoryThumbCache = new Map();
@@ -86,11 +87,89 @@ export async function getCachedThumbnail(url, sizeKey = 'md', { idbFactory = nul
 export async function getAnyCachedThumbnailForUrl(url, { idbFactory = null } = {}) {
   const cleanUrl = String(url || '').trim();
   if (!cleanUrl) return null;
-  for (const sizeKey of ['lg', 'md', 'sm']) {
+  for (const sizeKey of ['full', 'lg', 'md', 'sm']) {
     const hit = await getCachedThumbnail(cleanUrl, sizeKey, { idbFactory });
     if (hit) return hit;
   }
   return null;
+}
+
+const MAX_CACHEABLE_IMAGE_BLOB_BYTES = 2.5 * 1024 * 1024;
+
+async function blobToImageDataUrl(blob) {
+  if (!blob || typeof blob !== 'object' || Number(blob.size || 0) <= 0) return '';
+  if (Number(blob.size) > MAX_CACHEABLE_IMAGE_BLOB_BYTES) return '';
+
+  if (typeof FileReader === 'function') {
+    const fromReader = await new Promise((resolve) => {
+      try {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      } catch {
+        resolve('');
+      }
+    });
+    if (fromReader.startsWith('data:image/')) return fromReader;
+  }
+
+  if (typeof blob.arrayBuffer === 'function') {
+    try {
+      const buf = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.byteLength === 0) return '';
+      const mime =
+        String(blob.type || '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase() || 'image/jpeg';
+      if (!mime.startsWith('image/') || mime.includes('svg')) return '';
+      const chunks = [];
+      const STEP = 30_720;
+      for (let i = 0; i < bytes.byteLength; i += STEP) {
+        const slice = bytes.subarray(i, Math.min(bytes.byteLength, i + STEP));
+        let bin = '';
+        for (let j = 0; j < slice.length; j += 1) bin += String.fromCharCode(slice[j]);
+        chunks.push(
+          typeof btoa === 'function' ? btoa(bin) : Buffer.from(slice).toString('base64')
+        );
+      }
+      return `data:${mime};base64,${chunks.join('')}`;
+    } catch {
+      return '';
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Grava um Blob de imagem (capa/backdrop) já baixado sem taint em `codice_image_cache_v1`
+ * para reuso instantâneo (inclusive offline) no Cartão Glass e no Share Studio.
+ */
+export async function cacheRemoteImageBlobInIdb(
+  url,
+  blob,
+  { sizeKey = 'full', itemKey = '', idbFactory = null } = {}
+) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl || !blob) return null;
+  const dataUrl = await blobToImageDataUrl(blob);
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+
+  const cacheKey = buildThumbCacheKey(cleanUrl, sizeKey);
+  await storeThumbnailInDb(
+    {
+      cacheKey,
+      itemKey: String(itemKey || ''),
+      dataUrl,
+      sizeBytes: Number(blob.size || dataUrl.length),
+      lastUsedAt: Date.now(),
+    },
+    { idbFactory }
+  );
+  return dataUrl;
 }
 
 async function storeThumbnailInDb(record, { idbFactory = null } = {}) {
