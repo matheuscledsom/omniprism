@@ -17,6 +17,13 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.13.0] - 2026-12-13
+
+**Resumo:** OmniPrism v2.13.0 — Share Studio Estilo iOS, Capas Reais Filmes/Games, Tags de Sentimento, Emblemas Coloridos & Desfoque:
+- **Capas Reais Filmes, Séries & Games (S1):** pipeline resiliente em `workShareCard.js` e `shareCardGlassRenderer.js` com fallback automático para a Pages Function `functions/api/image-proxy.js` (allowlist anti-SSRF para TMDB, RAWG, IGDB, AniList, OpenLibrary, CoverArtArchive e Steam), convertendo para Blob local sem taint e gravando em `codice_image_cache_v1` para reuso offline.
+- **40 Tags de Sentimento, Datas/Desisti, Emblemas Coloridos & Desfoque (S2):** catálogo lazy `worldReactionTags.js` (10 tags por mundo, máx. 3 por obra em `reactionTags` preservadas em JSONB/backup v2); renderizador Canvas 2D `platformBadges.js` com emblemas vetoriais coloridos estilo squircle iOS (Netflix, YouTube, Prime Video, Disney+, Max/HBO, Crunchyroll, Cinema/IMAX, Steam, Epic Games, PS1, PCSX2/PS2, PS4/PS5, Xbox, Switch/Emulador, Kindle, Xteink, Físico, Spotify, YouTube Music, Apple Music, Deezer e Vinil); cabeçalho `REVIEW OMNIPRISM` com logo vetorial do prisma (sem ícone de compartilhar), `Nota OmniPrism`, datas `Comecei`/`Terminei`/`Desisti` e desfoque configurável `Nítido · Suave · Médio · Intenso` sem `ctx.filter`.
+- **Share Studio Estilo iOS & Seleção Manual de Obras (S3):** `ShareStudioModal.jsx` reformulado com preview protagonista, `Story · Post · 1:1`, 4 abas compactas (`Fundo`, `Cartão` com lista agrupada iOS + switches nativos + chips rápidos de plataformas, `Tags` e `Obras` com busca, miniaturas, checkmarks e atalhos `Top 6` / `Top 12` / `Limpar`), zero SQL novo e `RELATIONAL_DB_VERSION = 6` preservada.
+
 ## [2.12.1] - 2026-12-13
 
 **Resumo:** OmniPrism v2.12.1 — Hotfix de abertura do Share Studio:
