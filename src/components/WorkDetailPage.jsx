@@ -14,6 +14,7 @@ import {
   Plus,
   Quote,
   RotateCcw,
+  Send,
   Share2,
   SlidersHorizontal,
   Sparkles,
@@ -131,6 +132,37 @@ const WorkShareCardModal = lazy(() =>
     default: m.WorkShareCardModal,
   }))
 );
+const OmniKindleSenderSheet = lazy(() =>
+  import('./library/OmniKindleSenderSheet').then((m) => ({
+    default: m.OmniKindleSenderSheet,
+  }))
+);
+
+function formatLinkedBookSentSummary(book) {
+  if (!book || typeof book !== 'object') return '';
+  const history = Array.isArray(book.sendHistory) ? book.sendHistory : [];
+  const latest = history.find((e) => e && e.ok === true && e.at) || null;
+  const rawDate = latest?.at || book.lastSentToKindleAt || '';
+  if (!rawDate) return '';
+  let dateLabel = '';
+  const str = String(rawDate).trim();
+  const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) {
+    dateLabel = `${dateOnly[3]}/${dateOnly[2]}/${dateOnly[1]}`;
+  } else {
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+      dateLabel = `${String(parsed.getDate()).padStart(2, '0')}/${String(
+        parsed.getMonth() + 1
+      ).padStart(2, '0')}/${parsed.getFullYear()}`;
+    }
+  }
+  if (!dateLabel) return '';
+  const via = latest?.via || book.lastSentVia || 'email';
+  const target =
+    via === 'usb-xteink' ? 'Xteink' : via === 'email' || via === 'usb-kindle' ? 'Kindle' : 'leitor';
+  return `Enviado ao ${target} em ${dateLabel}`;
+}
 
 export function computeNextTop4Patch(item, allItems = []) {
   const currentRank = Number(item?.favoriteRank);
@@ -167,6 +199,7 @@ export function computeNextTop4Patch(item, allItems = []) {
 export function WorkDetailPage({
   item,
   allItems = [],
+  profile = null,
   collections = [],
   geminiKey = '',
   tmdbKey = '',
@@ -213,6 +246,35 @@ export function WorkDetailPage({
   const [reexperienceSheetOpen, setReexperienceSheetOpen] = useState(false);
   const [shareCardModalOpen, setShareCardModalOpen] = useState(false);
   const [shareCardInitialCaption, setShareCardInitialCaption] = useState('');
+  const [linkedLocalBook, setLinkedLocalBook] = useState(null);
+  const [readerSenderOpen, setReaderSenderOpen] = useState(false);
+
+  const refreshLinkedLocalBook = useCallback(async () => {
+    if (!item?.id || normalizeDomainId(inferDomainFromWork(item)) !== 'reading') {
+      setLinkedLocalBook(null);
+      return;
+    }
+    try {
+      const mod = await import('../services/bookStorage.js');
+      const allBooks = await mod.listBookFiles({ includeBlob: false });
+      const found =
+        (Array.isArray(allBooks) ? allBooks : []).find(
+          (b) => b && b.workId === item.id && b.hasLocalFile
+        ) || null;
+      setLinkedLocalBook(found);
+    } catch {
+      setLinkedLocalBook(null);
+    }
+  }, [item]);
+
+  useEffect(() => {
+    refreshLinkedLocalBook();
+  }, [refreshLinkedLocalBook]);
+
+  const linkedBookSentSummary = useMemo(
+    () => formatLinkedBookSentSummary(linkedLocalBook),
+    [linkedLocalBook]
+  );
   const [achManualUnlockedDraft, setAchManualUnlockedDraft] = useState('');
   const [achManualTotalDraft, setAchManualTotalDraft] = useState('');
   const [steamIdDraft, setSteamIdDraft] = useState(
@@ -1209,6 +1271,19 @@ export function WorkDetailPage({
           },
         ]
       : []),
+    ...(linkedLocalBook?.hasLocalFile
+      ? [
+          {
+            id: 'ctx-send-to-reader',
+            label: 'Enviar para o leitor',
+            icon: Send,
+            onSelect: () => {
+              setIsEditDrawerOpen(false);
+              setReaderSenderOpen(true);
+            },
+          },
+        ]
+      : []),
     {
       id: 'ctx-export',
       label: 'Exportar ficha (.md)',
@@ -1606,6 +1681,15 @@ export function WorkDetailPage({
               >
                 {metadataParts.join(' · ')}
               </p>
+
+              {linkedBookSentSummary && (
+                <p
+                  data-testid="work-reader-sent-summary"
+                  className="text-xs font-medium tabular-nums text-muted"
+                >
+                  {linkedBookSentSummary}
+                </p>
+              )}
 
               {/* Entidades clicáveis: Autor, Diretor, Estúdio, Elenco, Banda */}
               {entities.length > 0 && (
@@ -2126,6 +2210,21 @@ export function WorkDetailPage({
             workDomain={workDomain}
             initialCaption={shareCardInitialCaption}
             onSavedProfilePost={onSavedProfilePost}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha sob demanda: Enviar para o Leitor (somente quando há arquivo local vinculado) */}
+      {readerSenderOpen && linkedLocalBook && (
+        <Suspense fallback={null}>
+          <OmniKindleSenderSheet
+            isOpen={readerSenderOpen}
+            onClose={() => setReaderSenderOpen(false)}
+            book={linkedLocalBook}
+            catalogItems={allItems}
+            profile={profile}
+            onLibraryChanged={refreshLinkedLocalBook}
             showToast={showToast}
           />
         </Suspense>

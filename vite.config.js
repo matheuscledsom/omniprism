@@ -112,6 +112,10 @@ export default defineConfig({
           '**/ShareStudioModal-*.js',
           '**/collectionShareCard-*.js',
           '**/shareBackground-*.js',
+          '**/shareCardLayout-*.js',
+          '**/shareCardModel-*.js',
+          '**/shareCardMotifs-*.js',
+          '**/shareCardGlassRenderer-*.js',
           '**/NativeGalleryDev-*.js',
           '**/DiagnosticsPanel-*.js',
           '**/OracleWidget-*.js',
@@ -125,6 +129,11 @@ export default defineConfig({
           '**/mangaEinkConverter-*.js',
           '**/xteinkBookStudio-*.js',
           '**/EinkStudioSheet-*.js',
+          '**/omniKindleEngine-*.js',
+          '**/kindleDelivery-*.js',
+          '**/deviceFolders-*.js',
+          '**/omniKindleSenderLogic-*.js',
+          '**/OmniKindleSenderSheet-*.js',
         ],
         runtimeCaching: [
           {

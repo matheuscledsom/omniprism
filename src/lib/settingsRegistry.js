@@ -98,6 +98,13 @@ export const APP_FUNCTION_LOCATIONS = Object.freeze([
     tapsFromBar: 3,
   },
   {
+    id: 'settings.eink_devices',
+    label: 'Dispositivos E-ink (Kindle @kindle.com, Xteink Wi-Fi, pastas e formato preferido)',
+    area: 'settings',
+    groupId: 'library',
+    tapsFromBar: 3,
+  },
+  {
     id: 'settings.import_catalog_csv',
     label: 'Importar Catálogo (CSV — Letterboxd / IMDb / MAL)',
     area: 'settings',

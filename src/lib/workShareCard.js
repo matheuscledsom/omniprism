@@ -14,6 +14,7 @@ import { getManualCoverFromIdb } from './manualCovers.js';
 import { resolveWorkRatingState, roundToHalfStar } from './ratingModel.js';
 import { drawCoverCroppedBackground } from './shareBackground.js';
 import { getAnyCachedThumbnailForUrl } from '../services/imagePipeline.js';
+import { segmentGraphemesSafe } from '../services/shareCardLayout.js';
 
 export const SHARE_CARD_MAX_REVIEW_CHARS = 140;
 
@@ -179,16 +180,11 @@ export function resolveShareCardColors(
 
 /**
  * Segmenta texto em grafemas (nunca corta emoji composto nem acento combinante ao meio).
- * Usa Intl.Segmenter(granularity: 'grapheme') com fallback seguro para Array.from.
+ * Usa Intl.Segmenter(granularity: 'grapheme') com fallback seguro agrupando ZWJ,
+ * seletores de variação, bandeiras e marcas combinantes.
  */
-export function segmentGraphemes(raw) {
-  const str = String(raw ?? '');
-  if (!str) return [];
-  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-    const segmenter = new Intl.Segmenter('pt-BR', { granularity: 'grapheme' });
-    return Array.from(segmenter.segment(str), (entry) => entry.segment);
-  }
-  return Array.from(str);
+export function segmentGraphemes(raw, opts) {
+  return segmentGraphemesSafe(raw, opts);
 }
 
 export function clampShareReviewText(raw, maxLen = SHARE_CARD_MAX_REVIEW_CHARS) {
@@ -1205,7 +1201,11 @@ export function buildShareCardFilename(work = {}, ratio = 'story') {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 48);
-  const ratioId = normalizeShareCardRatio(ratio);
+  const cleanRatio = String(ratio || '').trim().toLowerCase();
+  const ratioId =
+    cleanRatio === 'square' || cleanRatio === '1:1'
+      ? 'square'
+      : normalizeShareCardRatio(cleanRatio);
   return `omniprism-${slug || 'nota'}-${ratioId}.png`;
 }
 
