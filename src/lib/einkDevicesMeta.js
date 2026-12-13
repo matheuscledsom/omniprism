@@ -13,6 +13,36 @@ export const EINK_DEVICE_TYPE_LABELS = Object.freeze({
 
 export const EINK_PREFERRED_FORMATS = Object.freeze(['epub', 'kepub', 'azw3', 'pdf', 'cbz']);
 
+const KINDLE_EMAIL_RE = /^[^\s@<>",;]+@kindle\.com$/;
+const IPV4_HOST_RE =
+  /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?$/;
+const MDNS_LOCAL_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local(?::\d{1,5})?$/i;
+
+export function normalizeKindleDeviceEmail(raw = '') {
+  const clean = String(raw || '').trim().toLowerCase();
+  return KINDLE_EMAIL_RE.test(clean) ? clean : '';
+}
+
+export function normalizeXteinkWifiHost(raw = '') {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+.*$/, '')
+    .trim();
+  if (!clean || /[\s@\\/?#]/.test(clean)) return '';
+  if (IPV4_HOST_RE.test(clean)) {
+    const portPart = clean.includes(':') ? Number(clean.split(':')[1]) : null;
+    if (portPart !== null && (portPart < 1 || portPart > 65535)) return '';
+    return clean;
+  }
+  if (MDNS_LOCAL_HOST_RE.test(clean)) {
+    const portPart = clean.includes(':') ? Number(clean.split(':')[1]) : null;
+    if (portPart !== null && (portPart < 1 || portPart > 65535)) return '';
+    return clean.toLowerCase();
+  }
+  return '';
+}
+
 function cleanShort(value, maxLen = 80) {
   return String(value || '')
     .replace(/\s+/g, ' ')
@@ -48,6 +78,9 @@ export function normalizeEinkDeviceEntry(raw) {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
   };
+  const kindleEmail = normalizeKindleDeviceEmail(raw.kindleEmail);
+  const xteinkHost = normalizeXteinkWifiHost(raw.xteinkHost);
+
   return {
     id,
     type,
@@ -57,6 +90,8 @@ export function normalizeEinkDeviceEntry(raw) {
     highlightsImportedCount: safeCount(raw.highlightsImportedCount),
     vocabImportedCount: safeCount(raw.vocabImportedCount),
     booksSyncedCount: safeCount(raw.booksSyncedCount),
+    ...(kindleEmail ? { kindleEmail } : {}),
+    ...(xteinkHost ? { xteinkHost } : {}),
   };
 }
 

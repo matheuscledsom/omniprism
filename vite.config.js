@@ -131,6 +131,7 @@ export default defineConfig({
           '**/EinkStudioSheet-*.js',
           '**/omniKindleEngine-*.js',
           '**/kindleDelivery-*.js',
+          '**/deviceFolders-*.js',
         ],
         runtimeCaching: [
           {
