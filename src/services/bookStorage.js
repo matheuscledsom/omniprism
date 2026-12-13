@@ -153,6 +153,63 @@ export function normalizeHighlightEntry(entry = {}, fallbackNow = new Date().toI
   };
 }
 
+export function normalizeBookMetadataOverrides(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  if (typeof raw.title === 'string' && raw.title.trim()) out.title = raw.title.trim().slice(0, 300);
+  if (typeof raw.author === 'string' && raw.author.trim()) out.author = raw.author.trim().slice(0, 300);
+  if (Array.isArray(raw.authors)) {
+    const cleanAuthors = raw.authors.map((a) => String(a || '').trim()).filter(Boolean).slice(0, 12);
+    if (cleanAuthors.length > 0) out.authors = cleanAuthors;
+  }
+  if (typeof raw.fileAs === 'string' && raw.fileAs.trim()) out.fileAs = raw.fileAs.trim().slice(0, 200);
+  if (typeof raw.series === 'string' && raw.series.trim()) out.series = raw.series.trim().slice(0, 200);
+  if (raw.seriesIndex !== undefined && raw.seriesIndex !== null && String(raw.seriesIndex).trim() !== '') {
+    const n = Number(String(raw.seriesIndex).replace(',', '.'));
+    if (Number.isFinite(n) && n >= 0 && n <= 9999) out.seriesIndex = n;
+  }
+  if (typeof raw.language === 'string' && raw.language.trim()) out.language = raw.language.trim().slice(0, 32);
+  if (typeof raw.description === 'string' && raw.description.trim()) {
+    out.description = raw.description.trim().slice(0, 4000);
+  }
+  if (typeof raw.coverDataUrl === 'string' && raw.coverDataUrl.startsWith('data:image/')) {
+    out.coverDataUrl = raw.coverDataUrl;
+  }
+  if (raw.updatedAt) out.updatedAt = String(raw.updatedAt);
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+const VALID_SEND_VIAS = new Set(['email', 'share', 'download', 'usb-kindle', 'usb-xteink']);
+export const MAX_BOOK_SEND_HISTORY = 20;
+
+export function normalizeBookSendHistory(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : '';
+    const via = VALID_SEND_VIAS.has(String(item.via || '').trim())
+      ? String(item.via).trim()
+      : '';
+    const format = String(item.format || 'epub').trim().toLowerCase().slice(0, 16) || 'epub';
+    if (!at || !via) continue;
+    if (item.ok !== true) continue; // Falha nunca entra como ok no histórico
+    out.push({
+      at,
+      via,
+      format,
+      ok: true,
+      ...(typeof item.sha256 === 'string' && item.sha256.trim()
+        ? { sha256: item.sha256.trim().toLowerCase().slice(0, 64) }
+        : {}),
+      ...(typeof item.filename === 'string' && item.filename.trim()
+        ? { filename: item.filename.trim().slice(0, 140) }
+        : {}),
+    });
+  }
+  return out.slice(0, MAX_BOOK_SEND_HISTORY);
+}
+
 export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOString() } = {}) {
   const currentPage = Math.max(0, Math.round(Number(raw.currentPage) || 0));
   const totalPages =
@@ -221,6 +278,21 @@ export function normalizeBookFileRecord(raw = {}, { nowIso = new Date().toISOStr
     rereads: normalizeRereadsList(raw.rereads),
     ...(raw.currentRereadStartedAt
       ? { currentRereadStartedAt: formatLocalDateISO(raw.currentRereadStartedAt) }
+      : {}),
+    ...(normalizeBookMetadataOverrides(raw.metadataOverrides)
+      ? { metadataOverrides: normalizeBookMetadataOverrides(raw.metadataOverrides) }
+      : {}),
+    ...(raw.lastSentToKindleAt
+      ? { lastSentToKindleAt: String(raw.lastSentToKindleAt).trim() }
+      : {}),
+    ...(raw.lastSentFormat
+      ? { lastSentFormat: String(raw.lastSentFormat).trim().toLowerCase() }
+      : {}),
+    ...(raw.lastSentVia && VALID_SEND_VIAS.has(String(raw.lastSentVia).trim())
+      ? { lastSentVia: String(raw.lastSentVia).trim() }
+      : {}),
+    ...(Array.isArray(raw.sendHistory) && normalizeBookSendHistory(raw.sendHistory).length > 0
+      ? { sendHistory: normalizeBookSendHistory(raw.sendHistory) }
       : {}),
     importedAt,
     lastReadAt: raw.lastReadAt || null,
@@ -352,6 +424,20 @@ export function stripBookFileForBackup(book = {}) {
     startedReadingAt: normalized.startedReadingAt || null,
     firstCompletedAt: normalized.firstCompletedAt || null,
     rereads: normalized.rereads || [],
+    ...(normalized.metadataOverrides
+      ? {
+          metadataOverrides: {
+            ...normalized.metadataOverrides,
+            coverDataUrl: undefined,
+          },
+        }
+      : {}),
+    ...(normalized.lastSentToKindleAt
+      ? { lastSentToKindleAt: normalized.lastSentToKindleAt }
+      : {}),
+    ...(normalized.lastSentFormat ? { lastSentFormat: normalized.lastSentFormat } : {}),
+    ...(normalized.lastSentVia ? { lastSentVia: normalized.lastSentVia } : {}),
+    ...(normalized.sendHistory ? { sendHistory: normalized.sendHistory } : {}),
     importedAt: normalized.importedAt,
     lastReadAt: normalized.lastReadAt,
     updatedAt: normalized.updatedAt,

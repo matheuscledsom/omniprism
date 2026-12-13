@@ -129,6 +129,7 @@ export default defineConfig({
           '**/mangaEinkConverter-*.js',
           '**/xteinkBookStudio-*.js',
           '**/EinkStudioSheet-*.js',
+          '**/omniKindleEngine-*.js',
         ],
         runtimeCaching: [
           {
