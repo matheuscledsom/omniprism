@@ -26,6 +26,7 @@ import {
 } from './sectionIds.js';
 import {
   buildFormatVersionBadges,
+  buildOwnershipSummary,
   hasPhysicalOwnership,
 } from '../../../lib/akashicFields.js';
 import { registerFutureEchoesExampleSection } from './WorkDisabledExampleSection';
@@ -178,7 +179,8 @@ export function ensureWorkDetailSectionsRegistered() {
       visibleIf: (ctx) =>
         Boolean(ctx?.item) &&
         (buildFormatVersionBadges(ctx.item, ctx.allItems).length > 0 ||
-          hasPhysicalOwnership(ctx.item)),
+          hasPhysicalOwnership(ctx.item) ||
+          buildOwnershipSummary(ctx.item).hasOwnership),
       render: (ctx) => (
         <Suspense key={WORK_FORMAT_OWNERSHIP_SECTION_ID} fallback={<SectionFallback />}>
           <LazyWorkFormatOwnershipSection
@@ -476,7 +478,8 @@ export function renderFallbackWorkSections(slot, ctx) {
           />
         </Suspense>
         {(buildFormatVersionBadges(ctx.item, ctx.allItems).length > 0 ||
-          hasPhysicalOwnership(ctx.item)) && (
+          hasPhysicalOwnership(ctx.item) ||
+          buildOwnershipSummary(ctx.item).hasOwnership) && (
           <Suspense fallback={<SectionFallback />}>
             <LazyWorkFormatOwnershipSection
               item={ctx.item}

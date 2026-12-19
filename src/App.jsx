@@ -1632,18 +1632,31 @@ export function App() {
     return () => window.removeEventListener('keydown', handleGlobalKeys);
   }, [paletteOpen, importCatalogOpen, backupModalOpen, shortcutsOpen, featureFlags.commandPalette]);
 
-  const handleAddItem = (newItem) => {
+  const handleAddItem = (newItem, meta = {}) => {
     const itemId = String(newItem?.id || createUuid());
     const itemWithId = { ...newItem, id: itemId };
     addItem(itemWithId);
     const itemDomain = inferDomainFromWork(itemWithId);
     const completedLabel = getStatusLabelForDomain('completed', itemDomain);
+    const targetStatusLabel = getStatusLabelForDomain(
+      itemWithId.status || 'queued',
+      itemDomain
+    );
     showToast({
-      message:
-        newItem?.status === 'completed'
+      message: meta?.quickCapture
+        ? `"${itemWithId.title}" salva em ${targetStatusLabel}`
+        : newItem?.status === 'completed'
           ? `Obra catalogada como ${completedLabel}`
           : 'Obra salva no catálogo',
       type: 'success',
+      duration: meta?.quickCapture ? 6500 : 3200,
+      secondaryAction:
+        typeof meta?.onCompleteFicha === 'function'
+          ? {
+              label: 'Completar ficha',
+              onClick: () => meta.onCompleteFicha(itemWithId),
+            }
+          : null,
       action: {
         label: 'Desfazer',
         onClick: () => {
@@ -1676,6 +1689,8 @@ export function App() {
         })
         .catch(() => {});
     }
+
+    return { ok: true, id: itemId, item: itemWithId, toastHandled: true };
   };
 
   const handleUpdateItem = (id, updates) => {
@@ -3064,6 +3079,7 @@ export function App() {
                   themeMode={mode}
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
+                  onRemoveItem={handleRemoveItem}
                   onSelectExisting={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onBack={() => handleChangeTabWithHistory('list')}
                   requestedSearchQuery={requestedAddQuery}
