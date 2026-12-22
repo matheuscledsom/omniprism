@@ -375,7 +375,7 @@ function resolveDefaultWhereText(work = {}, domain = 'cinema') {
   const ak = extractAkashicWorkFields(work);
 
   if (cleanDomain === 'cinema') {
-    const venueLabel = ak.medium || WATCH_VENUE_LABELS[ak.watchVenue] || '';
+    const venueLabel = ak.medium || WATCH_VENUE_LABELS[ak.watchVenue] || ak.watchVenue || '';
     const detail = ak.versionType || ak.audioMode || '';
     if (venueLabel && detail && venueLabel.toLowerCase() !== detail.toLowerCase()) {
       return `${venueLabel} (${detail})`;
@@ -384,7 +384,9 @@ function resolveDefaultWhereText(work = {}, domain = 'cinema') {
   }
 
   if (cleanDomain === 'reading') {
-    const bookFormat = String(work.bookFormat || work.progress_data?.bookFormat || '').trim();
+    const bookFormat = String(
+      ak.readingMedium || work.bookFormat || work.progress_data?.bookFormat || ''
+    ).trim();
     const parts = [bookFormat, ak.binding].filter(Boolean);
     if (parts.length > 0) return parts.join(' · ');
     return ak.physicalFormat || '';
@@ -401,7 +403,7 @@ function resolveDefaultWhereText(work = {}, domain = 'cinema') {
   if (cleanDomain === 'music') {
     const edition = String(work.editionType || '').trim();
     const releaseFmt = String(work.releaseFormat || '').trim();
-    const parts = [ak.physicalFormat, edition || releaseFmt].filter(Boolean);
+    const parts = [ak.audioVenue || ak.physicalFormat, edition || releaseFmt].filter(Boolean);
     return parts.join(' · ');
   }
 
@@ -411,6 +413,7 @@ function resolveDefaultWhereText(work = {}, domain = 'cinema') {
 export function resolveDefaultShareObservation(work = {}) {
   if (!work || typeof work !== 'object') return '';
   const candidates = [
+    work.favoriteQuote,
     work.favoriteScene,
     work.notes,
     Array.isArray(work.quotes) && work.quotes[0]

@@ -648,8 +648,22 @@ export function buildCodiceDatabase({
       rawItem.recommended !== undefined;
 
     if (hasReviewData) {
+      const isLegacyDnaCriteria =
+        rawItem.reviewCriteria &&
+        typeof rawItem.reviewCriteria === 'object' &&
+        !Array.isArray(rawItem.reviewCriteria) &&
+        [
+          'screenplayPace',
+          'directionVisuals',
+          'charactersActing',
+          'soundtrackSound',
+          'worldbuildingAtmosphere',
+          'tensionTwists',
+          'originality',
+          'impactRewatch',
+        ].some((k) => k in rawItem.reviewCriteria);
       const computedRating =
-        rawItem.reviewCriteria && (rawItem.rating === null || rawItem.rating === undefined)
+        isLegacyDnaCriteria && (rawItem.rating === null || rawItem.rating === undefined)
           ? calculateSmartRating(rawItem.reviewCriteria)
           : rawItem.rating !== null && rawItem.rating !== undefined
             ? Number(rawItem.rating)

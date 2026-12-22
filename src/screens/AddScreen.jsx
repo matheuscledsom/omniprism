@@ -25,7 +25,8 @@ import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
 import { NativeGroupedList, NativeRow } from '../components/native/NativeGroupedList';
 import { NativeSkeleton } from '../components/native/NativeSkeleton';
-import { hapticSuccess } from '../lib/haptics';
+import { useToast } from '../context/ToastContext';
+import { hapticSuccess, hapticTap } from '../lib/haptics';
 
 const QuickCatalogSheet = lazy(() =>
   import('../components/catalog/QuickCatalogSheet').then((m) => ({
@@ -171,6 +172,7 @@ export function AddScreen({
   themeMode = 'dark',
   onAddItem,
   onUpdateItem,
+  onRemoveItem = null,
   onSelectExisting,
   onBack = null,
   requestedSearchQuery = '',
@@ -243,7 +245,20 @@ export function AddScreen({
   const [sourceStatusHint, setSourceStatusHint] = useState('');
   const [gameCardOverrides, setGameCardOverrides] = useState({});
 
+  const { showToast } = useToast();
+  const isMountedRef = useRef(true);
+  const latestItemsRef = useRef(items);
+  latestItemsRef.current = items;
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const [draftItem, setDraftItem] = useState(null);
+  const [editingExistingId, setEditingExistingId] = useState(null);
+  const [forceExpandWorldDetails, setForceExpandWorldDetails] = useState(false);
   const [showDraftTypePicker, setShowDraftTypePicker] = useState(false);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [otherPlatformOpen, setOtherPlatformOpen] = useState(false);
@@ -688,24 +703,15 @@ export function AddScreen({
     };
   };
 
-  const handleOpenCandidateDrawer = async (candidate) => {
-    enrichAbortRef.current?.abort();
-    const openToken = ++drawerOpenTokenRef.current;
-    const controller = new AbortController();
-    enrichAbortRef.current = controller;
-    setShowDraftTypePicker(false);
-    setSynopsisExpanded(false);
-    setOtherPlatformOpen(false);
-    setCustomPlatformText('');
-    setConfirmFillFullPages(false);
-
+  const buildBaseCandidateDraft = (candidate) => {
     const candDomain = normalizeDomainId(candidate?.domain || effectiveDomain);
-
     if (candDomain !== 'cinema') {
       const cardOverride = gameCardOverrides[candidate?.id] || {};
       const normalizedType = normalizeWorkTypeForDomain(candidate?.workType, candDomain);
       const draftId = candidate?.id || createUuid();
-      const creatorName = String(candidate?.creator || candidate?.director || candidate?.artist || '').trim();
+      const creatorName = String(
+        candidate?.creator || candidate?.director || candidate?.artist || ''
+      ).trim();
       const genres = Array.isArray(candidate?.genres) ? candidate.genres.slice(0, 4) : [];
       const resolvedEdition =
         candDomain === 'games'
@@ -713,8 +719,7 @@ export function AddScreen({
           : '';
       const gameDepthFields =
         candDomain === 'games' ? extractGameDepthDraftFields(candidate) : {};
-      // Folha rápida enxuta (v2.4.0 Fase 4.1): sem status nem plataforma pré-selecionados
-      const baseDomainDraft = {
+      return {
         id: draftId,
         domain: candDomain,
         workType: normalizedType,
@@ -777,6 +782,201 @@ export function AddScreen({
         monogram: createMonogram(candidate?.title),
         inBacklog: true,
       };
+    }
+
+    const draftBase = buildPrefilledCatalogDraft(candidate, {
+      defaultFormat: mediaFormats[0],
+      defaultAudioFormat: candidate?.workType === 'anime' ? 'Legendado' : audioFormatTags[0],
+    });
+    const draftId = draftBase.id || candidate?.id || createUuid();
+    return {
+      ...draftBase,
+      domain: 'cinema',
+      id: draftId,
+      status: '',
+      rating: null,
+      ratingSource: null,
+      ratingManualOverride: false,
+      lifeWork: false,
+      reviewCriteria: null,
+      reviewCriteria5: null,
+      format: mediaFormats[0],
+      audioFormat: candidate?.workType === 'anime' ? 'Legendado' : audioFormatTags[0],
+    };
+  };
+
+  const triggerBackgroundCinemaEnrichment = (targetWork) => {
+    if (
+      !targetWork?.id ||
+      normalizeDomainId(targetWork.domain || effectiveDomain) !== 'cinema' ||
+      enrichedDraftIdsRef.current.has(targetWork.id) ||
+      !onUpdateItem ||
+      (!workHasAnyExternalIds(targetWork) && !isEpisodicWork(targetWork))
+    ) {
+      return;
+    }
+    Promise.all([
+      workHasAnyExternalIds(targetWork)
+        ? enrichWorkWithExternalRatings(targetWork, {
+            tmdbApiKey: tmdbKey,
+            omdbApiKey: omdbKey,
+            maxConcurrency: 2,
+          }).catch(() => null)
+        : Promise.resolve(null),
+      isEpisodicWork(targetWork) && Number(targetWork.totalSeasons || 1) <= 1
+        ? enrichSeriesAndAnimeSeasons(targetWork, { tmdbApiKey: tmdbKey }).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(([res, seasonRes]) => {
+        if (!res?.work && !seasonRes) return;
+        let patched = res?.work ? applyEnrichedFieldsToWork(targetWork, res.work) : targetWork;
+        if (seasonRes) patched = applyEnrichedFieldsToWork(patched, seasonRes);
+        onUpdateItem(targetWork.id, {
+          ids: patched.ids,
+          tmdbId: patched.tmdbId,
+          imdbId: patched.imdbId,
+          tvmazeId: patched.tvmazeId,
+          anilistId: patched.anilistId,
+          malId: patched.malId,
+          tmdbMediaType: patched.tmdbMediaType,
+          backdropUrl: patched.backdropUrl,
+          externalRatings: patched.externalRatings,
+          belongsToCollection: patched.belongsToCollection,
+          tmdbStatus: patched.tmdbStatus,
+          franchiseName: patched.franchiseName,
+          franchiseRelations: patched.franchiseRelations,
+          director: patched.director,
+          studio: patched.studio,
+          genres: patched.genres,
+          atmosphere: patched.atmosphere,
+          moods: patched.moods,
+          tropes: patched.tropes,
+          tags: patched.tags,
+          totalSeasons: patched.totalSeasons,
+          totalEpisodes: patched.totalEpisodes,
+          episodesPerSeason: patched.episodesPerSeason,
+          episodeList: patched.episodeList,
+          episodeDurationMinutes: patched.episodeDurationMinutes,
+          durationMinutes: patched.durationMinutes,
+          totalSeconds: patched.totalSeconds,
+          synopsis: patched.synopsis,
+          overview: patched.overview,
+        });
+      })
+      .catch(() => {});
+  };
+
+  const handleOpenCompleteExistingDraft = (savedWork) => {
+    if (!savedWork?.id) return;
+    const latestMatch =
+      (Array.isArray(latestItemsRef.current) ? latestItemsRef.current : []).find(
+        (it) => it && String(it.id) === String(savedWork.id)
+      ) || savedWork;
+    if (!isMountedRef.current) {
+      onSelectExisting?.(latestMatch);
+      return;
+    }
+    enrichAbortRef.current?.abort();
+    setEditingExistingId(String(latestMatch.id));
+    setForceExpandWorldDetails(true);
+    setShowDraftTypePicker(false);
+    setSynopsisExpanded(false);
+    setOtherPlatformOpen(false);
+    setCustomPlatformText('');
+    setConfirmFillFullPages(false);
+    setDraftItem({ ...latestMatch });
+  };
+
+  const handleInstantCapture = (candidate, targetStatus = 'queued') => {
+    if (!candidate) return;
+    const baseDraft = buildBaseCandidateDraft(candidate);
+    const candDomain = normalizeDomainId(baseDraft.domain || effectiveDomain);
+    const withStatus = buildQuickCatalogDraftWithStatus(baseDraft, targetStatus);
+    const todayIso = getTodayLocalISO();
+    const finalItem = {
+      ...withStatus,
+      id: withStatus.id || createUuid(),
+      domain: candDomain,
+      status: targetStatus,
+      inBacklog: true,
+      ...(targetStatus === 'playing'
+        ? {
+            startDate: withStatus.startDate || todayIso,
+            ...(candDomain === 'reading'
+              ? { startedReadingAt: withStatus.startedReadingAt || todayIso }
+              : {}),
+          }
+        : {}),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    hapticSuccess();
+    const statusCfg = getStatusConfigForDomain(targetStatus, candDomain);
+    const addRes = onAddItem?.(finalItem, {
+      quickCapture: true,
+      onCompleteFicha: (saved) => handleOpenCompleteExistingDraft(saved || finalItem),
+    });
+
+    if (!addRes?.toastHandled) {
+      showToast({
+        message: `"${finalItem.title}" salva em ${statusCfg?.label || targetStatus}`,
+        type: 'success',
+        duration: 6500,
+        secondaryAction: {
+          label: 'Completar ficha',
+          onClick: () => handleOpenCompleteExistingDraft(finalItem),
+        },
+        action: onRemoveItem
+          ? {
+              label: 'Desfazer',
+              onClick: () => {
+                onRemoveItem(finalItem.id);
+                showToast({ message: 'Adição desfeita', type: 'info' });
+              },
+            }
+          : null,
+      });
+    }
+
+    if (candDomain === 'cinema') {
+      triggerBackgroundCinemaEnrichment(finalItem);
+    } else if (
+      candDomain === 'music' &&
+      finalItem.workType !== 'track' &&
+      finalItem.workType !== 'discography' &&
+      onUpdateItem &&
+      (!Array.isArray(finalItem.tracks) || finalItem.tracks.length === 0)
+    ) {
+      fetchMusicReleaseTracks(candidate)
+        .then((tracks) => {
+          if (Array.isArray(tracks) && tracks.length > 0) {
+            onUpdateItem(finalItem.id, { tracks });
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleOpenCandidateDrawer = async (candidate) => {
+    enrichAbortRef.current?.abort();
+    const openToken = ++drawerOpenTokenRef.current;
+    const controller = new AbortController();
+    enrichAbortRef.current = controller;
+    setEditingExistingId(null);
+    setForceExpandWorldDetails(false);
+    setShowDraftTypePicker(false);
+    setSynopsisExpanded(false);
+    setOtherPlatformOpen(false);
+    setCustomPlatformText('');
+    setConfirmFillFullPages(false);
+
+    const candDomain = normalizeDomainId(candidate?.domain || effectiveDomain);
+
+    if (candDomain !== 'cinema') {
+      const baseDomainDraft = buildBaseCandidateDraft(candidate);
+      const draftId = baseDomainDraft.id;
+      const normalizedType = baseDomainDraft.workType;
       setDraftItem(baseDomainDraft);
 
       if (
@@ -806,25 +1006,8 @@ export function AddScreen({
     }
 
     // Reseta explicitamente rascunho anterior e constrói cópia limpa 100% isolada (sem status pré-selecionado)
-    const draftBase = buildPrefilledCatalogDraft(candidate, {
-      defaultFormat: mediaFormats[0],
-      defaultAudioFormat: candidate.workType === 'anime' ? 'Legendado' : audioFormatTags[0],
-    });
-    const draftId = draftBase.id || candidate.id || createUuid();
-    const initialDraft = {
-      ...draftBase,
-      domain: 'cinema',
-      id: draftId,
-      status: '',
-      rating: null,
-      ratingSource: null,
-      ratingManualOverride: false,
-      lifeWork: false,
-      reviewCriteria: null,
-      reviewCriteria5: null,
-      format: mediaFormats[0],
-      audioFormat: candidate.workType === 'anime' ? 'Legendado' : audioFormatTags[0],
-    };
+    const initialDraft = buildBaseCandidateDraft(candidate);
+    const draftId = initialDraft.id;
     setDraftItem(initialDraft);
 
     const needsSeasonLookup =
@@ -883,82 +1066,55 @@ export function AddScreen({
       Number(draftItem.totalPages) > 0;
     const resolvedPlatform =
       draftDomain === 'games'
-        ? String(draftItem.platform || customPlatformText || '').trim()
+        ? String(draftItem.gamePlatform || draftItem.platform || customPlatformText || '').trim()
         : draftItem.platform || '';
     const finalDraft = {
       ...draftItem,
       domain: draftDomain,
       id: draftItem.id || createUuid(),
       platform: resolvedPlatform,
+      ...(draftDomain === 'games' && resolvedPlatform
+        ? { gamePlatform: resolvedPlatform }
+        : {}),
       pagesRead: shouldFillPages
         ? Number(draftItem.totalPages)
         : Math.max(0, Number(draftItem.pagesRead) || 0),
       creator:
         draftItem.creator || draftItem.director || draftItem.author || draftItem.studio || '',
     };
+    const isUpdatingExisting =
+      Boolean(editingExistingId) && String(editingExistingId) === String(finalDraft.id);
     const alreadyEnriched = enrichedDraftIdsRef.current.has(finalDraft.id);
-    onAddItem(finalDraft);
+
+    if (isUpdatingExisting && onUpdateItem) {
+      onUpdateItem(finalDraft.id, {
+        ...finalDraft,
+        updatedAt: new Date().toISOString(),
+      });
+      showToast({
+        message: `Ficha de "${finalDraft.title}" atualizada.`,
+        type: 'success',
+      });
+    } else {
+      onAddItem(finalDraft);
+    }
+
     hapticSuccess();
     setDraftItem(null);
+    setEditingExistingId(null);
+    setForceExpandWorldDetails(false);
     setShowDraftTypePicker(false);
     setSynopsisExpanded(false);
     setConfirmFillFullPages(false);
 
     if (
+      !isUpdatingExisting &&
       draftDomain === 'cinema' &&
       !alreadyEnriched &&
       onUpdateItem &&
       (workHasAnyExternalIds(finalDraft) || isEpisodicWork(finalDraft))
     ) {
-      Promise.all([
-        workHasAnyExternalIds(finalDraft)
-          ? enrichWorkWithExternalRatings(finalDraft, {
-              tmdbApiKey: tmdbKey,
-              omdbApiKey: omdbKey,
-              maxConcurrency: 2,
-            }).catch(() => null)
-          : Promise.resolve(null),
-        isEpisodicWork(finalDraft) && Number(finalDraft.totalSeasons || 1) <= 1
-          ? enrichSeriesAndAnimeSeasons(finalDraft, { tmdbApiKey: tmdbKey }).catch(() => null)
-          : Promise.resolve(null),
-      ])
-        .then(([res, seasonRes]) => {
-          if (!res?.work && !seasonRes) return;
-          let patched = res?.work ? applyEnrichedFieldsToWork(finalDraft, res.work) : finalDraft;
-          if (seasonRes) patched = applyEnrichedFieldsToWork(patched, seasonRes);
-          onUpdateItem(finalDraft.id, {
-            ids: patched.ids,
-            tmdbId: patched.tmdbId,
-            imdbId: patched.imdbId,
-            tvmazeId: patched.tvmazeId,
-            anilistId: patched.anilistId,
-            malId: patched.malId,
-            tmdbMediaType: patched.tmdbMediaType,
-            backdropUrl: patched.backdropUrl,
-            externalRatings: patched.externalRatings,
-            belongsToCollection: patched.belongsToCollection,
-            tmdbStatus: patched.tmdbStatus,
-            franchiseName: patched.franchiseName,
-            franchiseRelations: patched.franchiseRelations,
-            director: patched.director,
-            studio: patched.studio,
-            genres: patched.genres,
-            atmosphere: patched.atmosphere,
-            moods: patched.moods,
-            tropes: patched.tropes,
-            tags: patched.tags,
-            totalSeasons: patched.totalSeasons,
-            totalEpisodes: patched.totalEpisodes,
-            episodesPerSeason: patched.episodesPerSeason,
-            episodeList: patched.episodeList,
-            episodeDurationMinutes: patched.episodeDurationMinutes,
-            durationMinutes: patched.durationMinutes,
-            totalSeconds: patched.totalSeconds,
-            synopsis: patched.synopsis,
-            overview: patched.overview,
-          });
-        })
-        .catch(() => {});
+      triggerBackgroundCinemaEnrichment(finalDraft);
     }
   };
 
@@ -1383,20 +1539,42 @@ export function AddScreen({
         {recognizedLink && (
           <div
             data-testid="pasted-link-detected-pill"
-            className="flex items-center justify-between gap-2 rounded-[8px] border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-ink"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-ink"
           >
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 flex-1 truncate">
               Link reconhecido ({recognizedLink.providerLabel}):{' '}
               <strong className="font-semibold">{recognizedLink.cleanQuery}</strong>
             </span>
-            <button
-              type="button"
-              onClick={() => setRecognizedLink(null)}
-              aria-label="Dispensar aviso de link reconhecido"
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] text-muted hover:text-ink"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.6} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {results[0] && !findExisting(results[0]) && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="pasted-link-quick-queue-btn"
+                    onClick={() => handleInstantCapture(results[0], 'queued')}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-line bg-card px-2.5 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                  >
+                    + Fila
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pasted-link-quick-now-btn"
+                    onClick={() => handleInstantCapture(results[0], 'playing')}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-accent px-2.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                  >
+                    + Agora
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setRecognizedLink(null)}
+                aria-label="Dispensar aviso de link reconhecido"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[6px] text-muted hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1490,11 +1668,31 @@ export function AddScreen({
                 >
                   {isbnFeedback.message}
                 </span>
+                {isbnFeedback.type === 'ok' && results[0] && !findExisting(results[0]) && (
+                  <div className="flex items-center gap-1.5" data-testid="isbn-quick-capture-actions">
+                    <button
+                      type="button"
+                      data-testid="isbn-quick-queue-btn"
+                      onClick={() => handleInstantCapture(results[0], 'queued')}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-line bg-app px-3 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                    >
+                      + Fila
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="isbn-quick-now-btn"
+                      onClick={() => handleInstantCapture(results[0], 'playing')}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                    >
+                      + Agora
+                    </button>
+                  </div>
+                )}
                 {isbnFeedback.type === 'not_found' && (
                   <button
                     type="button"
                     onClick={() => handleOpenManualModal({ isbnOrDoi: cleanIsbn(isbnInput) })}
-                    className="min-h-[36px] font-semibold text-accent underline underline-offset-2"
+                    className="min-h-[44px] font-semibold text-accent underline underline-offset-2"
                   >
                     Cadastrar manualmente com este ISBN
                   </button>
@@ -1912,14 +2110,31 @@ export function AddScreen({
                       <span className="truncate">{add.inListBadge}</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCandidateDrawer(candidate)}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1 rounded-[6px] border border-line bg-card px-2.5 text-xs font-semibold text-ink hover:border-accent hover:text-accent"
+                    <div
+                      className="grid grid-cols-2 gap-1.5"
+                      data-testid="quick-capture-actions"
                     >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>Catalogar</span>
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="quick-capture-queue-btn"
+                        onClick={() => handleInstantCapture(candidate, 'queued')}
+                        aria-label={`Adicionar ${titles.primary} à fila (${getStatusConfigForDomain('queued', candDomain).label})`}
+                        title={getStatusConfigForDomain('queued', candDomain).label}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-line bg-card px-2 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent"
+                      >
+                        <span>+ Fila</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="quick-capture-now-btn"
+                        onClick={() => handleInstantCapture(candidate, 'playing')}
+                        aria-label={`Começar ${titles.primary} agora (${getStatusConfigForDomain('playing', candDomain).label})`}
+                        title={getStatusConfigForDomain('playing', candDomain).label}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-accent/45 bg-accent/12 px-2 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+                      >
+                        <span>+ Agora</span>
+                      </button>
+                    </div>
                   )}
                 </article>
               );
@@ -1971,10 +2186,14 @@ export function AddScreen({
             draftItem={draftItem}
             effectiveDomain={effectiveDomain}
             enrichingCandidate={enrichingCandidate}
-            draftDuplicate={draftDuplicate}
+            draftDuplicate={editingExistingId ? null : draftDuplicate}
+            isCompletingExisting={Boolean(editingExistingId)}
+            initialExpandDetails={forceExpandWorldDetails}
             onClose={() => {
               enrichAbortRef.current?.abort();
               setDraftItem(null);
+              setEditingExistingId(null);
+              setForceExpandWorldDetails(false);
               setShowDraftTypePicker(false);
               setSynopsisExpanded(false);
               setOtherPlatformOpen(false);

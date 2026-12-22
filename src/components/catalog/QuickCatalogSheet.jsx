@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import {
   BOOK_FORMATS,
   MUSIC_RELEASE_FORMATS,
@@ -30,6 +30,12 @@ import { NativeStepper } from '../native/NativeStepper.jsx';
 // Garante registro dos chips rapidos de Games no registro extensivel
 import './GamesQuickFields.jsx';
 
+const WorldCatalogFieldsSection = lazy(() =>
+  import('./WorldCatalogFieldsSection.jsx').then((m) => ({
+    default: m.WorldCatalogFieldsSection,
+  }))
+);
+
 const QUICK_STATUS_IDS = ['queued', 'playing', 'completed'];
 
 const MUSIC_QUICK_TYPES = [
@@ -54,10 +60,17 @@ export function QuickCatalogSheet({
   setCustomPlatformText,
   confirmFillFullPages = false,
   setConfirmFillFullPages,
+  isCompletingExisting = false,
+  initialExpandDetails = false,
   reducedMotion = null,
 }) {
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
-  const [moreDetailsOpen, setMoreDetailsOpen] = useState(false);
+  const [moreDetailsOpen, setMoreDetailsOpen] = useState(Boolean(initialExpandDetails));
+  useEffect(() => {
+    if (initialExpandDetails) {
+      setMoreDetailsOpen(true);
+    }
+  }, [initialExpandDetails]);
 
   if (!draftItem) return null;
 
@@ -92,9 +105,19 @@ export function QuickCatalogSheet({
     <NativeSheet
       isOpen={Boolean(draftItem)}
       onClose={onClose}
-      title={draftItem.title || 'Catalogar obra'}
-      cancelLabel="Cancelar"
-      saveLabel={draftItem.status ? draftVocab.addButtonLabel : 'Adicionar'}
+      title={
+        isCompletingExisting
+          ? `Completar ficha · ${draftItem.title || 'obra'}`
+          : draftItem.title || 'Catalogar obra'
+      }
+      cancelLabel={isCompletingExisting ? 'Fechar' : 'Cancelar'}
+      saveLabel={
+        isCompletingExisting
+          ? 'Salvar ficha'
+          : draftItem.status
+            ? draftVocab.addButtonLabel
+            : 'Adicionar'
+      }
       saveDisabled={!draftItem.status}
       onSave={handleConfirm}
       ariaLabel={`Catalogar ${draftItem.title || 'obra'}`}
@@ -498,8 +521,21 @@ export function QuickCatalogSheet({
           </div>
         )}
 
+        {/* Camada detalhada especifica por mundo (NativeGroupedList + chips tateis estilo iOS) */}
+        {draftItem.status && (draftItem.status !== 'queued' || initialExpandDetails) && (
+          <Suspense fallback={null}>
+            <WorldCatalogFieldsSection
+              item={draftItem}
+              domain={draftDomain}
+              onPatch={(patch) =>
+                onPatchDraft?.((curr) => (curr ? { ...curr, ...patch } : curr))
+              }
+            />
+          </Suspense>
+        )}
+
         {/* "Mais detalhes" recolhido em lista agrupada (nunca polui a folha rapida) */}
-        {draftItem.status !== 'queued' && (
+        {(draftItem.status !== 'queued' || initialExpandDetails) && (
           <NativeGroupedList>
             <NativeRow
               icon={Sparkles}

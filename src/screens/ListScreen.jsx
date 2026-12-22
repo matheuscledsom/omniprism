@@ -133,6 +133,11 @@ const WorkQuickContextSheet = lazy(() =>
     default: m.WorkQuickContextSheet,
   }))
 );
+const SmartOrganizeSheet = lazy(() =>
+  import('../components/list/SmartOrganizeSheet').then((m) => ({
+    default: m.SmartOrganizeSheet,
+  }))
+);
 const EntitySheetModal = lazy(() =>
   import('../components/EntitySheetModal').then((m) => ({
     default: m.EntitySheetModal,
@@ -291,6 +296,9 @@ export function ListScreen({
   }, [selectedDomain, selectedWorkType]);
   const [shelfGroupByTheme, setShelfGroupByTheme] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [organizeOpen, setOrganizeOpen] = useState(false);
+  const [activeSmartCollectionId, setActiveSmartCollectionId] = useState(null);
+  const [smartCollectionsMod, setSmartCollectionsMod] = useState(null);
   const [collectionManagerOpen, setCollectionManagerOpen] = useState(false);
   const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
   const [savedViewsSheetOpen, setSavedViewsSheetOpen] = useState(false);
@@ -317,6 +325,21 @@ export function ListScreen({
   const [visibleLimit, setVisibleLimit] = useState(LIST_WINDOW_BATCH);
   const [workerResult, setWorkerResult] = useState(null);
   const loadMoreRef = useRef(null);
+
+  useEffect(() => {
+    if ((!activeSmartCollectionId && !organizeOpen) || smartCollectionsMod) {
+      return undefined;
+    }
+    let active = true;
+    import('../services/smartCollectionsEngine.js')
+      .then((mod) => {
+        if (active) setSmartCollectionsMod(mod);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeSmartCollectionId, organizeOpen, smartCollectionsMod]);
 
   useEffect(() => {
     try {
@@ -589,6 +612,13 @@ export function ListScreen({
         return false;
       }
       if (
+        activeSmartCollectionId &&
+        smartCollectionsMod &&
+        !smartCollectionsMod.matchesSmartCollection(item, activeSmartCollectionId)
+      ) {
+        return false;
+      }
+      if (
         hasActiveWorldFilters &&
         !matchesWorldAdvancedFilters(item, selectedWorldFilters, {
           linkedEpubWorkIds,
@@ -640,6 +670,11 @@ export function ListScreen({
     });
 
     return [...filtered].sort((a, b) => {
+      if (selectedStatus === 'queued') {
+        const pA = Boolean(a.isPriority || a.progress_data?.isPriority) ? 1 : 0;
+        const pB = Boolean(b.isPriority || b.progress_data?.isPriority) ? 1 : 0;
+        if (pA !== pB) return pB - pA;
+      }
       if (sortBy === 'rating') {
         const rA =
           typeof a[cardFields.rating] === 'number' ? a[cardFields.rating] : -1;
@@ -686,6 +721,8 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    activeSmartCollectionId,
+    smartCollectionsMod,
     hasActiveWorldFilters,
     selectedWorldFilters,
     linkedEpubWorkIds,
@@ -714,6 +751,7 @@ export function ListScreen({
       selectedWorkType.startsWith('domain:') ||
       selectedDomain !== 'cinema' ||
       onlyPhysical ||
+      activeSmartCollectionId ||
       hasActiveWorldFilters
     ) {
       setWorkerResult(null);
@@ -751,6 +789,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    activeSmartCollectionId,
     hasActiveWorldFilters,
     deferredQuery,
     sortBy,
@@ -761,6 +800,7 @@ export function ListScreen({
   const filteredAndSortedItems =
     domainScopedItems.length > WORKER_ITEM_THRESHOLD &&
     !onlyPhysical &&
+    !activeSmartCollectionId &&
     !hasActiveWorldFilters &&
     Array.isArray(workerResult)
       ? workerResult
@@ -777,6 +817,7 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    activeSmartCollectionId,
     selectedWorldFilters,
     deferredQuery,
     sortBy,
@@ -861,6 +902,28 @@ export function ListScreen({
   );
 
   // Ações individuais com Desfazer (usadas por Swipe Actions e Menu de Contexto)
+  const handleQuickTogglePriority = useCallback(
+    (work) => {
+      if (!work?.id || !onUpdateItem) return;
+      const prevPriority = Boolean(work.isPriority || work.progress_data?.isPriority);
+      const nextPriority = !prevPriority;
+      onUpdateItem(work.id, { isPriority: nextPriority });
+      hapticSuccess();
+      showToast?.({
+        message: nextPriority
+          ? `"${work.title}" marcado como Próximo da Fila.`
+          : `"${work.title}" removido da Fila Prioritária.`,
+        type: 'success',
+        duration: 6000,
+        action: {
+          label: 'Desfazer',
+          onClick: () => onUpdateItem(work.id, { isPriority: prevPriority }),
+        },
+      });
+    },
+    [onUpdateItem, showToast]
+  );
+
   const handleQuickStatusChange = useCallback(
     (work, nextStatus) => {
       if (!work?.id || !onUpdateItem) return;
@@ -986,6 +1049,42 @@ export function ListScreen({
     setSelectionMode(false);
     setSelectedIds([]);
     setBatchColTarget('');
+  };
+
+  const handleBatchTogglePriority = () => {
+    if (selectedIds.length === 0 || !onUpdateItem) return;
+    const selectedWorks = backlogItems.filter((it) =>
+      selectedIds.includes(String(it.id))
+    );
+    if (selectedWorks.length === 0) return;
+    const allAlreadyPriority = selectedWorks.every((it) =>
+      Boolean(it.isPriority || it.progress_data?.isPriority)
+    );
+    const nextPriority = !allAlreadyPriority;
+    const prevSnapshots = selectedWorks.map((it) => ({
+      id: it.id,
+      isPriority: Boolean(it.isPriority || it.progress_data?.isPriority),
+    }));
+    selectedWorks.forEach((it) => {
+      onUpdateItem(it.id, { isPriority: nextPriority });
+    });
+    hapticSuccess();
+    showToast({
+      message: nextPriority
+        ? `${selectedWorks.length} obra(s) marcada(s) como Próximo da Fila.`
+        : `${selectedWorks.length} obra(s) removida(s) da Fila Prioritária.`,
+      type: 'success',
+      duration: 8000,
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          prevSnapshots.forEach((snap) => {
+            onUpdateItem(snap.id, { isPriority: snap.isPriority });
+          });
+        },
+      },
+    });
+    clearSelectionMode();
   };
 
   const handleBatchStatusChange = (nextStatus) => {
@@ -1325,6 +1424,20 @@ export function ListScreen({
       });
     }
 
+    if (activeSmartCollectionId) {
+      const smartLabel =
+        smartCollectionsMod?.getSmartCollectionById(activeSmartCollectionId)?.label ||
+        'Coleção inteligente';
+      chips.push({
+        key: 'smartCollection',
+        label: smartLabel,
+        onRemove: () => {
+          hapticTap();
+          setActiveSmartCollectionId(null);
+        },
+      });
+    }
+
     return chips;
   }, [
     selectedWorldFilters,
@@ -1338,6 +1451,8 @@ export function ListScreen({
     selectedFormat,
     selectedAudioFormat,
     onlyPhysical,
+    activeSmartCollectionId,
+    smartCollectionsMod,
   ]);
 
   const extraFilterCount = activeAdvancedFilters.length;
@@ -1367,6 +1482,7 @@ export function ListScreen({
     setSelectedFormat('all');
     setSelectedAudioFormat('all');
     setOnlyPhysical(false);
+    setActiveSmartCollectionId(null);
     setActiveSavedViewId(null);
   };
 
@@ -1378,6 +1494,7 @@ export function ListScreen({
     setSelectedFormat('all');
     setSelectedAudioFormat('all');
     setOnlyPhysical(false);
+    setActiveSmartCollectionId(null);
     setSelectedWorldFilters({});
     setLocalQuery('');
     setCreatorFilterBanner('');
@@ -1751,6 +1868,26 @@ export function ListScreen({
 
           <button
             type="button"
+            onClick={() => setOrganizeOpen(true)}
+            aria-expanded={organizeOpen}
+            aria-label="Organizar estante e coleções inteligentes"
+            title="Organizar"
+            data-testid="estante-organize-button"
+            className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[12px] border px-3 py-1.5 text-xs font-medium transition-colors ${
+              activeSmartCollectionId
+                ? 'border-accent bg-card text-ink'
+                : 'border-line bg-card text-muted hover:text-ink'
+            }`}
+          >
+            <Bookmark
+              className="h-3.5 w-3.5 shrink-0 text-accent"
+              strokeWidth={1.6}
+            />
+            <span className="hidden sm:inline">Organizar</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setFiltersOpen(true)}
             aria-expanded={filtersOpen}
             aria-label={
@@ -2100,6 +2237,17 @@ export function ListScreen({
                 </select>
               )}
 
+              <button
+                type="button"
+                data-testid="estante-batch-priority-btn"
+                disabled={selectedIds.length === 0}
+                onClick={handleBatchTogglePriority}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-accent/40 bg-accent/10 px-3 text-xs font-semibold text-accent hover:bg-accent/20 disabled:opacity-45"
+              >
+                <Bookmark className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Prioridade</span>
+              </button>
+
               {typeof onOpenShareStudio === 'function' && (
                 <button
                   type="button"
@@ -2313,6 +2461,12 @@ export function ListScreen({
                         onSelect: () => handleWorkCardClick(item),
                       },
                       {
+                        id: 'priority',
+                        label: item.isPriority ? 'Remover da Fila Prioritária' : 'Próximo da Fila',
+                        icon: Bookmark,
+                        onSelect: () => handleQuickTogglePriority(item),
+                      },
+                      {
                         id: 'status',
                         label: 'Mudar status',
                         icon: Check,
@@ -2455,6 +2609,24 @@ export function ListScreen({
         </Suspense>
       )}
 
+      {/* Folha lazy de Organizar Estante & Coleções Inteligentes */}
+      {organizeOpen && (
+        <Suspense fallback={null}>
+          <SmartOrganizeSheet
+            isOpen={organizeOpen}
+            onClose={() => setOrganizeOpen(false)}
+            items={domainScopedItems}
+            activeSmartCollectionId={activeSmartCollectionId}
+            onSelectSmartCollection={(colId) => {
+              setActiveSmartCollectionId(colId);
+              setActiveSavedViewId(null);
+            }}
+            onStartSelectionMode={() => setSelectionMode(true)}
+            onOpenCustomCollections={() => setCollectionManagerOpen(true)}
+          />
+        </Suspense>
+      )}
+
       {/* Folha lazy de Coleções Personalizadas */}
       {collectionManagerOpen && (
         <Suspense fallback={null}>
@@ -2500,6 +2672,7 @@ export function ListScreen({
             onClose={() => setContextTargetWork(null)}
             onOpenWork={(w) => onSelectItem?.(w)}
             onChangeStatus={handleQuickStatusChange}
+            onTogglePriority={handleQuickTogglePriority}
             onAddToCollection={handleQuickAddCollection}
             onStartSelectionMode={(w) => {
               setSelectionMode(true);

@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.13.0 (Share Studio iOS, Capas Reais Filmes/Games, Tags de Sentimento, Emblemas Coloridos e Controle de Desfoque): pipeline resiliente de capas reais sem taint via CORS e proxy same-origin anti-SSRF (/api/image-proxy) com cache local em codice_image_cache_v1; catálogo lazy de 40 tags de sentimento (10 por mundo, máx. 3 por obra persistidas em JSONB/backup v2); emblemas vetoriais coloridos estilo squircle iOS para plataformas dos 4 mundos (Netflix, YouTube, Prime Video, Disney+, Max/HBO, Crunchyroll, Cinema/IMAX, Steam, Epic, PS1/PS2/PCSX2/PS5, Xbox, Switch, Kindle, Xteink, Físico, Spotify, YouTube Music, Apple Music, Deezer e Vinil); Cartão Glass com cabeçalho REVIEW OMNIPRISM + prisma vetorial (sem ícone de compartilhar), Nota OmniPrism, datas Comecei/Terminei/Desisti e desfoque configurável (Nítido/Suave/Médio/Intenso sem ctx.filter); e redesign completo estilo iOS do Share Studio com 4 abas compactas (Fundo, Cartão, Tags e Obras com seleção manual, Top 6/Top 12 e switches nativos).',
+    'OmniPrism v2.14.0 (Redesign da Catalogação, Review Rica por Mundo & Organização Inteligente): captura relâmpago em 1 toque (+ Fila / + Agora) com toast Desfazer e Completar ficha; camada detalhada específica por mundo estilo iOS (worldCatalogSchema.js lazy para Cinema/Séries/Anime, Livros, Games e Música); Review Rica modular (RichReviewComposerSheet.jsx lazy) com sub-critérios 0–5 por mundo, média sugerida em 1 toque, tags de sentimento, citação marcante, toggle Contém spoilers (ocultando texto na Ficha e Perfil) e integração direta com Publicar no Perfil e Cartão Glass; e Organização Inteligente na Estante (smartCollectionsEngine.js lazy) com 5 coleções automáticas (Próximos da Fila, Parados há +30 dias, Favoritos 5 estrelas, Com Review / Citação e Desistidos), prioridade no topo da fila e triagem em lote, mantendo RELATIONAL_DB_VERSION = 6.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,20 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Captura Relâmpago & Campos por Mundo (C1): botões 1-toque + Fila e + Agora na busca, link e ISBN com toast Completar ficha / Desfazer; schema exclusivo por mundo (worldCatalogSchema.js lazy) com chips e seletores iOS.',
+      'Review Rica & Modular por Mundo (C2): RichReviewComposerSheet.jsx (lazy) com 4 sub-critérios 0–5 por mundo, média sugerida opcional sem sobrescrever nota própria, tags de sentimento, citação marcante, flag hasSpoiler com bloqueio por padrão na Ficha e Perfil, e atalhos Salvar / Publicar no Perfil / Gerar Cartão Glass.',
+      'Organização Inteligente & Fila Prioritária (C3): smartCollectionsEngine.js (lazy) acessível via gaveta Organizar na Estante com 5 coleções automáticas, destaque de Próximos da Fila (isPriority) no topo da fila e triagem em lote, com persistência integral em JSONB e backup v2 (DB v6).',
+    ],
+  },
+  {
+    version: '2.13.0',
+    codename: '',
+    label: 'v2.13.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.13.0 (Share Studio iOS, Capas Reais Filmes/Games, Tags de Sentimento, Emblemas Coloridos e Controle de Desfoque): pipeline resiliente de capas reais sem taint via CORS e proxy same-origin anti-SSRF (/api/image-proxy) com cache local em codice_image_cache_v1; catálogo lazy de 40 tags de sentimento (10 por mundo, máx. 3 por obra persistidas em JSONB/backup v2); emblemas vetoriais coloridos estilo squircle iOS para plataformas dos 4 mundos (Netflix, YouTube, Prime Video, Disney+, Max/HBO, Crunchyroll, Cinema/IMAX, Steam, Epic, PS1/PS2/PCSX2/PS5, Xbox, Switch, Kindle, Xteink, Físico, Spotify, YouTube Music, Apple Music, Deezer e Vinil); Cartão Glass com cabeçalho REVIEW OMNIPRISM + prisma vetorial (sem ícone de compartilhar), Nota OmniPrism, datas Comecei/Terminei/Desisti e desfoque configurável (Nítido/Suave/Médio/Intenso sem ctx.filter); e redesign completo estilo iOS do Share Studio com 4 abas compactas (Fundo, Cartão, Tags e Obras com seleção manual, Top 6/Top 12 e switches nativos).',
     highlights: [
       'Capas Reais Filmes & Games (S1): resolveWorkShareCoverImage e shareCardGlassRenderer agora baixam capas/backdrops de CDNs permitidos (TMDB, RAWG, IGDB, AniList, OpenLibrary, CoverArtArchive, Steam) via CORS ou /api/image-proxy anti-SSRF, salvando em codice_image_cache_v1 sem contaminar o canvas.',
       'Tags de Sentimento & Emblemas Coloridos (S2): 40 tags curadas (10 por mundo, máx. 3 em reactionTags) na Ficha da Obra e no Share Studio; emblemas vetoriais coloridos estilo squircle iOS com frase adaptada (Assistido no / Lido no / Jogado no / Ouvido no); cabeçalho REVIEW OMNIPRISM com logo do prisma; datas Comecei / Terminei / Desisti; e controle de desfoque Nítido · Suave · Médio · Intenso sem ctx.filter.',

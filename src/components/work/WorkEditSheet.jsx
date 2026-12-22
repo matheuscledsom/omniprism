@@ -8,7 +8,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   BOOK_FORMATS,
   EXTENDED_GAME_PLATFORMS,
@@ -66,6 +66,12 @@ import { TechnicalAtmosphereSection } from '../TechnicalAtmosphereSection';
 import { WorkTypeSelector } from '../WorkTypeSelector';
 import { NativeSheet } from '../native/NativeSheet';
 import { NativeStepper } from '../native/NativeStepper';
+
+const WorldCatalogFieldsSection = lazy(() =>
+  import('../catalog/WorldCatalogFieldsSection').then((m) => ({
+    default: m.WorldCatalogFieldsSection,
+  }))
+);
 
 export function WorkEditSheet({
   isOpen,
@@ -135,6 +141,15 @@ export function WorkEditSheet({
           value={item.workType}
           onChange={(nextType) => onUpdateItem(item.id, { workType: nextType })}
         />
+
+        {/* Camada detalhada exclusiva do mundo ativo (NativeGroupedList + seletores tateis estilo iOS) */}
+        <Suspense fallback={null}>
+          <WorldCatalogFieldsSection
+            item={item}
+            domain={workDomain}
+            onPatch={(patch) => onUpdateItem(item.id, patch)}
+          />
+        </Suspense>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block">

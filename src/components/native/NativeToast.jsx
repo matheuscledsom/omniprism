@@ -9,6 +9,8 @@ export function NativeToast({
   tone = 'info',
   undoLabel = 'Desfazer',
   onUndo = null,
+  secondaryLabel = '',
+  onSecondary = null,
   onDismiss = null,
   durationMs = 4000,
   inline = false,
@@ -76,9 +78,29 @@ export function NativeToast({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {typeof onSecondary === 'function' && secondaryLabel && (
+          <button
+            type="button"
+            data-testid="toast-secondary-action"
+            onClick={() => {
+              hapticTap();
+              onSecondary();
+              onDismiss?.();
+            }}
+            className="native-touch-target native-subhead inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] px-2.5 font-semibold"
+            style={{
+              backgroundColor: 'var(--native-surface-fill)',
+              color: 'var(--native-text-primary)',
+            }}
+          >
+            {secondaryLabel}
+          </button>
+        )}
+
         {typeof onUndo === 'function' && (
           <button
             type="button"
+            data-testid="toast-primary-action"
             onClick={() => {
               hapticTap();
               onUndo();

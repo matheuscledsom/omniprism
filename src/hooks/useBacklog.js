@@ -114,6 +114,26 @@ function normalizeTrackRating10(value) {
   return Math.round(clamped * 10) / 10;
 }
 
+const LEGACY_DNA_CRITERIA_KEYS = new Set([
+  'screenplayPace',
+  'directionVisuals',
+  'charactersActing',
+  'soundtrackSound',
+  'worldbuildingAtmosphere',
+  'tensionTwists',
+  'originality',
+  'impactRewatch',
+]);
+
+function isLegacyDnaCriteriaObject(raw) {
+  return Boolean(
+    raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      Object.keys(raw).some((k) => LEGACY_DNA_CRITERIA_KEYS.has(k))
+  );
+}
+
 export function normalizeItem(rawItem, spectatorDna = null) {
   const status = normalizeCinemaStatus(rawItem.status || domainConfig.ui.add.defaultNewStatus);
   const isCompleted = status === 'completed';
@@ -151,7 +171,7 @@ export function normalizeItem(rawItem, spectatorDna = null) {
     if (reviewCriteria5) {
       const calc5 = calculateCriteriaRating(reviewCriteria5, domain);
       computedRating = calc5.suggestedScore100 ?? explicitRating ?? derivedFromDomainScale;
-    } else if (reviewCriteria) {
+    } else if (isLegacyDnaCriteriaObject(reviewCriteria)) {
       computedRating = calculateSmartRating(reviewCriteria, spectatorDna);
     }
   }

@@ -17,6 +17,13 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.14.0] - 2026-12-22
+
+**Resumo:** OmniPrism v2.14.0 — Redesign da Catalogação, Review Rica por Mundo & Organização Inteligente:
+- **Captura Relâmpago & Campos Específicos por Mundo (C1):** botões de 1 toque `+ Fila` e `+ Agora` na busca, link colado e ISBN em `AddScreen.jsx` com toast `Completar ficha` e `Desfazer`; camada detalhada exclusiva por mundo estilo iOS em `src/services/worldCatalogSchema.js` (lazy) e `WorldCatalogFieldsSection.jsx` mantendo campos vazios ocultos em modo leitura.
+- **Review Rica & Modular por Mundo (C2):** `RichReviewComposerSheet.jsx` (lazy) com 4 sub-critérios 0–5 por mundo (`História`, `Direção / Arte`, `Trilha Sonora`, `Ritmo`; `Escrita`, `Ideias / Profundidade`, `Imersão`, `Final`; `Gameplay`, `História`, `Arte / Trilha`, `Replay`; `Produção`, `Letras`, `Coesão do Álbum`, `Replay`), cálculo opcional de média sugerida em 1 toque sem sobrescrever nota própria, até 3 `reactionTags`, `favoriteQuote`, flag `hasSpoiler` com bloqueio padrão na Ficha e Perfil até tocar para revelar, e botões integrados `Salvar review`, `Publicar no Perfil` e `Gerar Cartão Glass`.
+- **Organização Inteligente & Fila Prioritária (C3):** `src/services/smartCollectionsEngine.js` (lazy) e `SmartOrganizeSheet.jsx` na gaveta `Organizar` da Estante com 5 coleções automáticas (`Próximos da Fila`, `Parados há +30 dias`, `Favoritos 5 estrelas`, `Com Review / Citação` e `Desistidos`), destaque de `isPriority` no topo da fila e triagem em lote, mantendo `RELATIONAL_DB_VERSION = 6` sem SQL novo.
+
 ## [2.13.0] - 2026-12-13
 
 **Resumo:** OmniPrism v2.13.0 — Share Studio Estilo iOS, Capas Reais Filmes/Games, Tags de Sentimento, Emblemas Coloridos & Desfoque:

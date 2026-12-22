@@ -9,6 +9,7 @@ export function WorkShareCardModal({
   isOpen = false,
   onClose,
   item,
+  itemOverride = null,
   allItems = [],
   collections = [],
   workDomain = 'cinema',
@@ -17,8 +18,16 @@ export function WorkShareCardModal({
   onUpdateItem = null,
   showToast,
 }) {
-  if (!item) return null;
-  const itemsList = Array.isArray(allItems) && allItems.length > 0 ? allItems : [item];
+  const effectiveItem = itemOverride || item;
+  if (!effectiveItem) return null;
+  const baseList = Array.isArray(allItems) && allItems.length > 0 ? allItems : [effectiveItem];
+  const itemsList = itemOverride
+    ? baseList.some((w) => w && String(w.id) === String(effectiveItem.id))
+      ? baseList.map((w) =>
+          w && String(w.id) === String(effectiveItem.id) ? { ...w, ...effectiveItem } : w
+        )
+      : [effectiveItem, ...baseList]
+    : baseList;
 
   return (
     <ShareStudioModal
@@ -28,7 +37,7 @@ export function WorkShareCardModal({
       collections={collections}
       initialOrigin="work"
       initialDomain={workDomain}
-      initialWorkId={item.id}
+      initialWorkId={effectiveItem.id}
       initialCaption={initialCaption}
       onSavedProfilePost={onSavedProfilePost}
       onUpdateWork={onUpdateItem}

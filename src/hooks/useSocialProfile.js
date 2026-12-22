@@ -309,6 +309,7 @@ export function useSocialProfile({ migrationLocked = false } = {}) {
       itemTitle: postData.itemTitle || '',
       itemSnapshot: postData.itemSnapshot || null,
       progressMarker: String(postData.progressMarker || '').trim(),
+      hasSpoiler: Boolean(postData.hasSpoiler),
       title: String(postData.title || '').trim(),
       caption: String(postData.caption || '').trim(),
       media: Array.isArray(postData.media) ? postData.media : [],

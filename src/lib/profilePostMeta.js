@@ -106,6 +106,7 @@ export function sanitizePostForMetadataOnly(post) {
     itemTitle: String(post.itemTitle || '').trim(),
     itemSnapshot: stripSnapshotDataUrls(post.itemSnapshot),
     progressMarker: String(post.progressMarker || '').trim(),
+    hasSpoiler: Boolean(post.hasSpoiler),
     visibility: post.visibility || 'inherit',
     comments: Array.isArray(post.comments) ? post.comments : [],
     media: externalOnlyMedia,

@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   Check,
   CheckSquare,
   ExternalLink,
@@ -19,6 +20,7 @@ export function WorkQuickContextSheet({
   onClose,
   onOpenWork,
   onChangeStatus,
+  onTogglePriority,
   onAddToCollection,
   onStartSelectionMode,
   onDeleteWork,
@@ -51,6 +53,19 @@ export function WorkQuickContextSheet({
               onOpenWork?.(item);
             }}
           />
+          {typeof onTogglePriority === 'function' && (
+            <NativeRow
+              icon={Bookmark}
+              title={item.isPriority ? 'Remover da Fila Prioritária' : 'Próximo da Fila'}
+              detail="Destaca esta obra no topo do Quero Ver / Ler / Jogar / Ouvir"
+              accessory={item.isPriority ? 'Prioritário' : null}
+              onClick={() => {
+                hapticSuccess();
+                onTogglePriority(item);
+                onClose?.();
+              }}
+            />
+          )}
           <NativeRow
             icon={CheckSquare}
             title="Selecionar em lote"

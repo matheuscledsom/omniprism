@@ -64,6 +64,7 @@ export const OWNERSHIP_STATUS_OPTIONS = Object.freeze([
   { id: 'owned', label: 'Na coleção (Possuo)' },
   { id: 'wishlist', label: 'Lista de desejos' },
   { id: 'lent', label: 'Emprestado' },
+  { id: 'digital', label: 'Digital' },
   { id: 'sold', label: 'Vendido / Doado' },
 ]);
 
@@ -118,8 +119,14 @@ export function slugifyUniverseId(rawName = '') {
   return slug ? `univ:${slug}` : '';
 }
 
-const VALID_OWNERSHIP_STATUSES = new Set(['none', 'owned', 'wishlist', 'lent', 'sold']);
+const VALID_OWNERSHIP_STATUSES = new Set(['none', 'owned', 'wishlist', 'lent', 'digital', 'sold']);
 const VALID_OWNERSHIP_CONDITIONS = new Set(['sealed', 'like_new', 'good', 'fair']);
+
+const OWNERSHIP_STATUS_ALIASES = new Map([
+  ['meu', 'owned'],
+  ['emprestado', 'lent'],
+  ['digital', 'digital'],
+]);
 
 const OWNERSHIP_STATUS_LABEL_MAP = new Map(
   OWNERSHIP_STATUS_OPTIONS.map((opt) => [opt.id, opt.label])
@@ -131,6 +138,7 @@ const OWNERSHIP_CONDITION_LABEL_MAP = new Map(
 export function normalizeOwnershipStatus(raw) {
   const clean = String(raw || '').trim().toLowerCase();
   if (!clean) return 'none';
+  if (OWNERSHIP_STATUS_ALIASES.has(clean)) return OWNERSHIP_STATUS_ALIASES.get(clean);
   return VALID_OWNERSHIP_STATUSES.has(clean) ? clean : 'none';
 }
 
@@ -255,9 +263,19 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
   const gamePlatform = String(pick('gamePlatform', 'game_platform') || '').trim().slice(0, 48);
   const gameStore = String(pick('gameStore', 'game_store') || '').trim().slice(0, 48);
   const rawGameGoal = String(pick('gameGoal', 'game_goal') || '').trim();
+  const lowGameGoal = rawGameGoal.toLowerCase();
   const gameGoal = ['main_story', 'platinum_100', 'post_game', 'multiplayer'].includes(rawGameGoal)
     ? rawGameGoal
-    : '';
+    : lowGameGoal === 'história principal' || lowGameGoal === 'historia principal'
+      ? 'main_story'
+      : lowGameGoal === '100% / platina' || lowGameGoal === 'platina / 100%'
+        ? 'platinum_100'
+        : lowGameGoal === 'pós-jogo' || lowGameGoal === 'pos-jogo'
+          ? 'post_game'
+          : lowGameGoal === 'multiplayer'
+            ? 'multiplayer'
+            : '';
+  const playMode = String(pick('playMode', 'play_mode') || '').trim().slice(0, 36);
   const rawPlaySessions = pick('playSessions', 'play_sessions');
   const playSessions = Array.isArray(rawPlaySessions)
     ? rawPlaySessions
@@ -280,8 +298,30 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
         })
     : [];
 
-  const rawVenue = String(pick('watchVenue', 'watch_venue') || '').trim().toLowerCase();
-  const watchVenue = ['cinema', 'streaming', 'physical'].includes(rawVenue) ? rawVenue : '';
+  const rawVenueTrimmed = String(pick('watchVenue', 'watch_venue') || '').trim().slice(0, 48);
+  const lowVenue = rawVenueTrimmed.toLowerCase();
+  const watchVenue = ['cinema', 'streaming', 'physical'].includes(lowVenue) &&
+    rawVenueTrimmed === lowVenue
+    ? lowVenue
+    : rawVenueTrimmed;
+  const company = String(pick('company') || '').trim().slice(0, 48);
+  const readingMedium = String(pick('readingMedium', 'reading_medium') || '')
+    .trim()
+    .slice(0, 48);
+  const translatorOrEdition = String(
+    pick('translatorOrEdition', 'translator_or_edition') || ''
+  )
+    .trim()
+    .slice(0, 120);
+  const audioVenue = String(pick('audioVenue', 'audio_venue') || '').trim().slice(0, 48);
+  const listenContext = String(pick('listenContext', 'listen_context') || '')
+    .trim()
+    .slice(0, 36);
+  const favoriteQuote = String(pick('favoriteQuote', 'favorite_quote') || '')
+    .trim()
+    .slice(0, 400);
+  const hasSpoiler = Boolean(pick('hasSpoiler', 'has_spoiler'));
+  const isPriority = Boolean(pick('isPriority', 'is_priority'));
 
   const rawReactionTags = pick('reactionTags', 'reaction_tags');
   const reactionTags = Array.isArray(rawReactionTags)
@@ -317,8 +357,17 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     gamePlatform,
     gameStore,
     gameGoal,
+    playMode,
     playSessions,
     watchVenue,
+    company,
+    readingMedium,
+    translatorOrEdition,
+    audioVenue,
+    listenContext,
+    favoriteQuote,
+    hasSpoiler,
+    isPriority,
     reactionTags,
   };
 }
@@ -327,7 +376,7 @@ export function hasPhysicalOwnership(work = {}) {
   const status = normalizeOwnershipStatus(
     work?.ownershipStatus ?? work?.progress_data?.ownershipStatus
   );
-  return status !== 'none';
+  return status !== 'none' && status !== 'digital';
 }
 
 export function getOwnershipStatusLabel(status) {
@@ -381,16 +430,43 @@ export function buildFormatVersionBadges(work = {}, allItems = []) {
   const domain = inferDomainFromWork(work);
   const ak = extractAkashicWorkFields(work);
   const badges = [];
+  const legacyVenueLabels = {
+    cinema: 'Cinema',
+    streaming: 'Streaming',
+    physical: 'Mídia Física',
+  };
+  const gameGoalLabels = {
+    main_story: 'História Principal',
+    platinum_100: '100% / Platina',
+    post_game: 'Pós-jogo',
+    multiplayer: 'Multiplayer',
+  };
 
   if (domain === 'cinema') {
     if (ak.versionType) badges.push({ id: 'versionType', label: 'Versão', value: ak.versionType });
-    if (ak.medium) badges.push({ id: 'medium', label: 'Meio', value: ak.medium });
+    if (ak.medium) {
+      badges.push({ id: 'medium', label: 'Meio', value: ak.medium });
+    } else if (ak.watchVenue) {
+      badges.push({
+        id: 'watchVenue',
+        label: 'Onde assistiu',
+        value: legacyVenueLabels[ak.watchVenue] || ak.watchVenue,
+      });
+    }
     if (ak.audioMode) badges.push({ id: 'audioMode', label: 'Áudio', value: ak.audioMode });
+    if (ak.currentArc) badges.push({ id: 'currentArc', label: 'Arco atual', value: ak.currentArc });
+    if (ak.company) badges.push({ id: 'company', label: 'Companhia', value: ak.company });
   } else if (domain === 'music') {
     const ed = String(work.editionType || '').trim();
     if (ed) badges.push({ id: 'editionType', label: 'Edição', value: ed });
     if (ak.physicalFormat) {
       badges.push({ id: 'physicalFormat', label: 'Formato físico', value: ak.physicalFormat });
+    }
+    if (ak.audioVenue && ak.audioVenue !== ak.physicalFormat) {
+      badges.push({ id: 'audioVenue', label: 'Onde ouviu', value: ak.audioVenue });
+    }
+    if (ak.listenContext) {
+      badges.push({ id: 'listenContext', label: 'Contexto', value: ak.listenContext });
     }
   } else if (domain === 'games') {
     const rawEd = String(work.editionType || '').trim();
@@ -404,6 +480,13 @@ export function buildFormatVersionBadges(work = {}, allItems = []) {
         value: formatGameEditionDisplayLabel(rawEd),
       });
     }
+    if (ak.gamePlatform) {
+      badges.push({ id: 'gamePlatform', label: 'Plataforma', value: ak.gamePlatform });
+    }
+    if (ak.gameGoal && gameGoalLabels[ak.gameGoal]) {
+      badges.push({ id: 'gameGoal', label: 'Objetivo', value: gameGoalLabels[ak.gameGoal] });
+    }
+    if (ak.playMode) badges.push({ id: 'playMode', label: 'Modo', value: ak.playMode });
     if (ak.region) badges.push({ id: 'region', label: 'Região', value: ak.region });
     if (ak.playMethod) badges.push({ id: 'playMethod', label: 'Jogado em', value: ak.playMethod });
     if (work.editionOf && Array.isArray(allItems)) {
@@ -420,7 +503,17 @@ export function buildFormatVersionBadges(work = {}, allItems = []) {
   } else if (domain === 'reading') {
     const fmt = String(work.bookFormat || '').trim();
     if (fmt) badges.push({ id: 'bookFormat', label: 'Formato', value: fmt });
+    if (ak.readingMedium && ak.readingMedium !== fmt) {
+      badges.push({ id: 'readingMedium', label: 'Meio de leitura', value: ak.readingMedium });
+    }
     if (ak.binding) badges.push({ id: 'binding', label: 'Encadernação', value: ak.binding });
+    if (ak.translatorOrEdition) {
+      badges.push({
+        id: 'translatorOrEdition',
+        label: 'Edição / Tradução',
+        value: ak.translatorOrEdition,
+      });
+    }
   }
 
   return badges;

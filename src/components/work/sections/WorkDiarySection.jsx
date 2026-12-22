@@ -11,6 +11,7 @@ export function WorkDiarySection({
   onUpdateItem,
   onOpenJournal = null,
   onOpenShareReview = null,
+  onOpenRichReview = null,
 }) {
   if (!item) return null;
 
@@ -24,6 +25,7 @@ export function WorkDiarySection({
           onUpdate={(updates) => onUpdateItem?.(item.id, updates)}
           onOpenJournal={onOpenJournal}
           onOpenShareReview={onOpenShareReview}
+          onOpenRichReview={onOpenRichReview}
         />
       </Suspense>
     </div>
