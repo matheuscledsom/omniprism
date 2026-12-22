@@ -321,6 +321,7 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     .trim()
     .slice(0, 400);
   const hasSpoiler = Boolean(pick('hasSpoiler', 'has_spoiler'));
+  const isPriority = Boolean(pick('isPriority', 'is_priority'));
 
   const rawReactionTags = pick('reactionTags', 'reaction_tags');
   const reactionTags = Array.isArray(rawReactionTags)
@@ -366,6 +367,7 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     listenContext,
     favoriteQuote,
     hasSpoiler,
+    isPriority,
     reactionTags,
   };
 }

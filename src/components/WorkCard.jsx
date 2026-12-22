@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react';
+import { Bookmark, Check } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   getStatusConfig,
@@ -130,6 +130,17 @@ export const WorkCard = memo(function WorkCard({
                 }`}
               >
                 {selected && <Check className="h-3.5 w-3.5" strokeWidth={2} />}
+              </span>
+            )}
+
+            {!selectionMode && Boolean(item.isPriority || item.progress_data?.isPriority) && (
+              <span
+                data-testid="work-card-priority-badge"
+                aria-label="Próximo da fila"
+                title="Próximo da Fila"
+                className="pointer-events-none absolute left-1.5 top-2 flex h-6 w-6 items-center justify-center rounded-[6px] bg-accent text-accent-ink shadow-sm"
+              >
+                <Bookmark className="h-3.5 w-3.5" strokeWidth={2} />
               </span>
             )}
 

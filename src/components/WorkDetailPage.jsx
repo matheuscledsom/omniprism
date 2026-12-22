@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, Award, CalendarClock, Check, ChevronDown, ChevronUp, Download, Edit3,
+  ArrowLeft, Award, Bookmark, CalendarClock, Check, ChevronDown, ChevronUp, Download, Edit3,
   Film, FolderOpen, Link2, ListVideo, Plus, Quote, RotateCcw, Send, Share2,
   SlidersHorizontal, Sparkles, Star, Trash2, X,
 } from 'lucide-react';
@@ -1176,12 +1176,32 @@ export function WorkDetailPage({
 
   const PrimaryActionIcon = !episodic && workDomain === 'cinema' ? Check : Plus;
 
+  const handleTogglePriority = useCallback(() => {
+    const current = latestItemRef.current;
+    if (!current?.id) return;
+    const nextPriority = !Boolean(current.isPriority || current.progress_data?.isPriority);
+    hapticSuccess();
+    onUpdateItem(current.id, { isPriority: nextPriority });
+    showToast({
+      message: nextPriority
+        ? `"${current.title}" marcado como Próximo da Fila.`
+        : `"${current.title}" removido da Fila Prioritária.`,
+      type: 'success',
+    });
+  }, [onUpdateItem, showToast]);
+
   const contextMenuItems = [
     {
       id: 'ctx-rate',
       label: 'Avaliar esta obra',
       icon: Star,
       onSelect: () => focusRatingSection(),
+    },
+    {
+      id: 'ctx-priority',
+      label: item.isPriority ? 'Remover da Fila Prioritária' : 'Próximo da Fila',
+      icon: Bookmark,
+      onSelect: () => handleTogglePriority(),
     },
     {
       id: 'ctx-rich-review',
@@ -1948,6 +1968,13 @@ export function WorkDetailPage({
 
             {/* Ações Secundárias em Linhas Agrupadas (NativeGroupedList) */}
             <NativeGroupedList header="Ações da obra">
+              <NativeRow
+                icon={Bookmark}
+                title={item.isPriority ? 'Remover da Fila Prioritária' : 'Próximo da Fila'}
+                detail="Destaca esta obra no topo da sua fila"
+                accessory={item.isPriority ? 'Prioritário' : 'Normal'}
+                onClick={handleTogglePriority}
+              />
               <NativeRow
                 icon={Award}
                 title={

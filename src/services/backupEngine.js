@@ -1311,6 +1311,7 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'listenContext',
   'favoriteQuote',
   'hasSpoiler',
+  'isPriority',
   'reactionTags',
   'completedDate',
   'completedYear',
