@@ -1309,6 +1309,8 @@ const MIRROR_ITEM_ALLOWED_KEYS = [
   'translatorOrEdition',
   'audioVenue',
   'listenContext',
+  'favoriteQuote',
+  'hasSpoiler',
   'reactionTags',
   'completedDate',
   'completedYear',

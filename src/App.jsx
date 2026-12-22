@@ -314,6 +314,7 @@ export function App() {
     open: false,
     itemId: null,
     initialCaption: '',
+    initialHasSpoiler: false,
     editingPost: null,
   });
   const [postsReadyForMirror, setPostsReadyForMirror] = useState(false);
@@ -1822,6 +1823,7 @@ export function App() {
       open: true,
       itemId,
       initialCaption: typeof options?.initialCaption === 'string' ? options.initialCaption : '',
+      initialHasSpoiler: Boolean(options?.initialHasSpoiler),
       editingPost: null,
     });
   };
@@ -3341,12 +3343,14 @@ export function App() {
                   open: false,
                   itemId: null,
                   initialCaption: '',
+                  initialHasSpoiler: false,
                   editingPost: null,
                 })
               }
               items={items}
               initialItemId={journalComposer.itemId}
               initialCaption={journalComposer.initialCaption}
+              initialHasSpoiler={Boolean(journalComposer.initialHasSpoiler)}
               editingPost={journalComposer.editingPost}
               onPublish={handlePublishPost}
               onOpenShareStudio={(config = {}) =>

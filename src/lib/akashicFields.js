@@ -317,6 +317,10 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
   const listenContext = String(pick('listenContext', 'listen_context') || '')
     .trim()
     .slice(0, 36);
+  const favoriteQuote = String(pick('favoriteQuote', 'favorite_quote') || '')
+    .trim()
+    .slice(0, 400);
+  const hasSpoiler = Boolean(pick('hasSpoiler', 'has_spoiler'));
 
   const rawReactionTags = pick('reactionTags', 'reaction_tags');
   const reactionTags = Array.isArray(rawReactionTags)
@@ -360,6 +364,8 @@ export function extractAkashicWorkFields(raw = {}, fallbackPd = null) {
     translatorOrEdition,
     audioVenue,
     listenContext,
+    favoriteQuote,
+    hasSpoiler,
     reactionTags,
   };
 }

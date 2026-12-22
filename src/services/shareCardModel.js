@@ -413,6 +413,7 @@ function resolveDefaultWhereText(work = {}, domain = 'cinema') {
 export function resolveDefaultShareObservation(work = {}) {
   if (!work || typeof work !== 'object') return '';
   const candidates = [
+    work.favoriteQuote,
     work.favoriteScene,
     work.notes,
     Array.isArray(work.quotes) && work.quotes[0]

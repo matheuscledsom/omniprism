@@ -1,110 +1,58 @@
 import {
-  ArrowLeft,
-  Award,
-  CalendarClock,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  Edit3,
-  Film,
-  FolderOpen,
-  Link2,
-  ListVideo,
-  Plus,
-  Quote,
-  RotateCcw,
-  Send,
-  Share2,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Trash2,
-  X,
+  ArrowLeft, Award, CalendarClock, Check, ChevronDown, ChevronUp, Download, Edit3,
+  Film, FolderOpen, Link2, ListVideo, Plus, Quote, RotateCcw, Send, Share2,
+  SlidersHorizontal, Sparkles, Star, Trash2, X,
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  domainConfig,
-  getDomainMeta,
-  getDomainVocabulary,
-  getStatusListForDomain,
-  getWorkTypeLabel,
-  inferDomainFromWork,
-  normalizeDomainId,
+  domainConfig, getDomainMeta, getDomainVocabulary, getStatusListForDomain,
+  getWorkTypeLabel, inferDomainFromWork, normalizeDomainId,
 } from '../config/domainConfig';
 import { isFeatureEnabled } from '../config/featureFlags';
 import { SOCIAL_ENABLED } from '../config/flags';
 import { useToast } from '../context/ToastContext';
 import { formatAnimeEpisodeCountLabel } from '../lib/animeEpisodes';
-import {
-  findEditionsOfWork,
-  resolveBaseWorkForEdition,
-} from '../lib/bookEditions';
+import { findEditionsOfWork, resolveBaseWorkForEdition } from '../lib/bookEditions';
 import { registerCommand } from '../lib/commandRegistry';
 import { COVER_VIEW_TRANSITION_NAME } from '../lib/coverTransition';
 import { extractWorkEntities } from '../lib/entityHelpers';
 import { formatNextAiringBadge } from '../lib/episodeStats';
 import {
-  buildAchievementsSyncPatch,
-  formatGameAchievementsSummary,
-  normalizeAchievementSource,
+  buildAchievementsSyncPatch, formatGameAchievementsSummary, normalizeAchievementSource,
 } from '../lib/gameDepth';
 import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics';
 import { looksLikeIsbnInput } from '../lib/isbn';
 import { isManualWork } from '../lib/manualWorkLink';
 import { computeWorkCritiqueBadge } from '../lib/ratingBadges';
-import {
-  getPresentExternalRatingBadges,
-  workHasAnyExternalIds,
-} from '../lib/ratings';
+import { getPresentExternalRatingBadges, workHasAnyExternalIds } from '../lib/ratings';
 import { getWorkSectionsForDomain } from '../lib/workSections';
 import {
-  enrichSeriesAndAnimeSeasons,
-  enrichWorkWithExternalRatings,
-  searchCinemaMedia,
+  enrichSeriesAndAnimeSeasons, enrichWorkWithExternalRatings, searchCinemaMedia,
 } from '../services/cinemaApi';
 import { findFranchiseForItem } from '../services/franchiseEngine';
 import {
-  loadAchievementSyncHandles,
-  saveAchievementSyncHandles,
-  syncRetroAchievementsGame,
-  syncSteamGameAchievements,
+  loadAchievementSyncHandles, saveAchievementSyncHandles,
+  syncRetroAchievementsGame, syncSteamGameAchievements,
 } from '../services/gameDepthService';
 import {
-  fetchBookByIsbn,
-  getDisplayGenres,
-  getDisplaySynopsis,
-  searchWorksByDomain,
+  fetchBookByIsbn, getDisplayGenres, getDisplaySynopsis, searchWorksByDomain,
 } from '../services/multiDomainSearchService';
 import {
-  advanceEpisodeProgress,
-  formatFlexibleProgressMetric,
-  getDisplayTitles,
-  getTodayLocalISO,
-  getVerdictForScore,
-  getVerdictMeta,
-  getWorkDurationBadge,
+  advanceEpisodeProgress, formatFlexibleProgressMetric, getDisplayTitles,
+  getTodayLocalISO, getVerdictForScore, getVerdictMeta, getWorkDurationBadge,
   isEpisodicWork,
 } from '../utils/backlogHelpers';
 import {
-  computeAlbumTrackRatingPatch,
-  computeDomainQuickActionPatch,
-  normalizeTrackRatingsMap,
+  computeAlbumTrackRatingPatch, computeDomainQuickActionPatch, normalizeTrackRatingsMap,
 } from '../utils/catalogDraftHelpers';
-import {
-  extractWorkAdaptivePalette,
-  getWorkAdaptivePaletteSync,
-} from '../utils/colorExtractor';
+import { extractWorkAdaptivePalette, getWorkAdaptivePaletteSync } from '../utils/colorExtractor';
 import { downloadWorkMarkdown } from '../utils/markdownExport';
 import { playTactileSound } from '../utils/soundEffects';
 import { CoverArt } from './CoverArt';
 import { StatusBadge } from './StatusBadge';
 import { NativeContextMenu } from './native/NativeContextMenu';
 import { NativeGroupedList, NativeRow } from './native/NativeGroupedList';
-import {
-  ensureWorkDetailSectionsRegistered,
-  renderFallbackWorkSections,
-} from './work/sections';
+import { ensureWorkDetailSectionsRegistered, renderFallbackWorkSections } from './work/sections';
 
 const EntitySheetModal = lazy(() =>
   import('./EntitySheetModal').then((m) => ({ default: m.EntitySheetModal }))
@@ -113,29 +61,22 @@ const WorkEditSheet = lazy(() =>
   import('./work/WorkEditSheet').then((m) => ({ default: m.WorkEditSheet }))
 );
 const WorkManualLinkSheet = lazy(() =>
-  import('./work/WorkManualLinkSheet').then((m) => ({
-    default: m.WorkManualLinkSheet,
-  }))
+  import('./work/WorkManualLinkSheet').then((m) => ({ default: m.WorkManualLinkSheet }))
 );
 const WorkAchievementsSheet = lazy(() =>
-  import('./work/WorkAchievementsSheet').then((m) => ({
-    default: m.WorkAchievementsSheet,
-  }))
+  import('./work/WorkAchievementsSheet').then((m) => ({ default: m.WorkAchievementsSheet }))
 );
 const WorkReexperienceSheet = lazy(() =>
-  import('./work/WorkReexperienceSheet').then((m) => ({
-    default: m.WorkReexperienceSheet,
-  }))
+  import('./work/WorkReexperienceSheet').then((m) => ({ default: m.WorkReexperienceSheet }))
 );
 const WorkShareCardModal = lazy(() =>
-  import('./work/WorkShareCardModal').then((m) => ({
-    default: m.WorkShareCardModal,
-  }))
+  import('./work/WorkShareCardModal').then((m) => ({ default: m.WorkShareCardModal }))
+);
+const RichReviewComposerSheet = lazy(() =>
+  import('./work/RichReviewComposerSheet').then((m) => ({ default: m.RichReviewComposerSheet }))
 );
 const OmniKindleSenderSheet = lazy(() =>
-  import('./library/OmniKindleSenderSheet').then((m) => ({
-    default: m.OmniKindleSenderSheet,
-  }))
+  import('./library/OmniKindleSenderSheet').then((m) => ({ default: m.OmniKindleSenderSheet }))
 );
 
 function formatLinkedBookSentSummary(book) {
@@ -244,8 +185,10 @@ export function WorkDetailPage({
   const [achSyncFeedback, setAchSyncFeedback] = useState({ type: 'idle', message: '' });
   const [achievementsModalOpen, setAchievementsModalOpen] = useState(false);
   const [reexperienceSheetOpen, setReexperienceSheetOpen] = useState(false);
+  const [richReviewSheetOpen, setRichReviewSheetOpen] = useState(false);
   const [shareCardModalOpen, setShareCardModalOpen] = useState(false);
   const [shareCardInitialCaption, setShareCardInitialCaption] = useState('');
+  const [shareCardItemOverride, setShareCardItemOverride] = useState(null);
   const [linkedLocalBook, setLinkedLocalBook] = useState(null);
   const [readerSenderOpen, setReaderSenderOpen] = useState(false);
 
@@ -490,6 +433,8 @@ export function WorkDetailPage({
     setTop4PickerOpen(false);
     setAchievementsModalOpen(false);
     setLinkSourceModalOpen(false);
+    setRichReviewSheetOpen(false);
+    setShareCardItemOverride(null);
     setIsCompactHeaderVisible(false);
     setAchSyncLoading(false);
     setAchSyncFeedback({ type: 'idle', message: '' });
@@ -559,21 +504,14 @@ export function WorkDetailPage({
     if (!item) return undefined;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (activeEntity) {
-          setActiveEntity(null);
-        } else if (shareCardModalOpen) {
-          setShareCardModalOpen(false);
-        } else if (reexperienceSheetOpen) {
-          setReexperienceSheetOpen(false);
-        } else if (achievementsModalOpen) {
-          setAchievementsModalOpen(false);
-        } else if (linkSourceModalOpen) {
-          setLinkSourceModalOpen(false);
-        } else if (isEditDrawerOpen) {
-          setIsEditDrawerOpen(false);
-        } else {
-          onClose?.();
-        }
+        if (activeEntity) setActiveEntity(null);
+        else if (shareCardModalOpen) setShareCardModalOpen(false);
+        else if (richReviewSheetOpen) setRichReviewSheetOpen(false);
+        else if (reexperienceSheetOpen) setReexperienceSheetOpen(false);
+        else if (achievementsModalOpen) setAchievementsModalOpen(false);
+        else if (linkSourceModalOpen) setLinkSourceModalOpen(false);
+        else if (isEditDrawerOpen) setIsEditDrawerOpen(false);
+        else onClose?.();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -582,6 +520,7 @@ export function WorkDetailPage({
     item,
     activeEntity,
     shareCardModalOpen,
+    richReviewSheetOpen,
     reexperienceSheetOpen,
     achievementsModalOpen,
     linkSourceModalOpen,
@@ -595,6 +534,7 @@ export function WorkDetailPage({
       setAchievementsModalOpen(false);
       setLinkSourceModalOpen(false);
       setReexperienceSheetOpen(false);
+      setRichReviewSheetOpen(false);
       setShareCardModalOpen(false);
       setActiveEntity(null);
       if (expandMoreDetails) setEditMoreDetailsOpen(true);
@@ -604,13 +544,30 @@ export function WorkDetailPage({
     []
   );
 
-  const openShareCardModal = useCallback((customCaption = '') => {
+  const openRichReviewSheet = useCallback(() => {
     setIsEditDrawerOpen(false);
     setAchievementsModalOpen(false);
     setLinkSourceModalOpen(false);
     setReexperienceSheetOpen(false);
+    setShareCardModalOpen(false);
+    setActiveEntity(null);
+    hapticTap();
+    setRichReviewSheetOpen(true);
+  }, []);
+
+  const openShareCardModal = useCallback((customCaption = '', itemOverride = null) => {
+    setIsEditDrawerOpen(false);
+    setAchievementsModalOpen(false);
+    setLinkSourceModalOpen(false);
+    setReexperienceSheetOpen(false);
+    setRichReviewSheetOpen(false);
     setActiveEntity(null);
     setShareCardInitialCaption(typeof customCaption === 'string' ? customCaption : '');
+    setShareCardItemOverride(
+      itemOverride && typeof itemOverride === 'object' && itemOverride.id
+        ? itemOverride
+        : null
+    );
     hapticTap();
     setShareCardModalOpen(true);
   }, []);
@@ -621,6 +578,7 @@ export function WorkDetailPage({
       const cleanMode = normalizeAchievementSource(mode);
       setIsEditDrawerOpen(false);
       setLinkSourceModalOpen(false);
+      setRichReviewSheetOpen(false);
       setActiveEntity(null);
       setAchSourceTab(cleanMode);
       setAchSyncFeedback({ type: 'idle', message: '' });
@@ -659,6 +617,7 @@ export function WorkDetailPage({
     const domain = normalizeDomainId(inferDomainFromWork(current));
     setIsEditDrawerOpen(false);
     setAchievementsModalOpen(false);
+    setRichReviewSheetOpen(false);
     setActiveEntity(null);
     const defaultQ = String(
       current.isbnOrDoi ||
@@ -1225,6 +1184,12 @@ export function WorkDetailPage({
       onSelect: () => focusRatingSection(),
     },
     {
+      id: 'ctx-rich-review',
+      label: 'Escrever Review Rica',
+      icon: Sparkles,
+      onSelect: () => openRichReviewSheet(),
+    },
+    {
       id: 'ctx-complete',
       label: 'Marcar como concluída',
       icon: Check,
@@ -1370,10 +1335,12 @@ export function WorkDetailPage({
       onOpenGeminiSettings?.();
     },
     onOpenEditDrawer: openEditDrawer,
+    onOpenRichReview: openRichReviewSheet,
     onOpenReexperienceSheet: () => {
       setIsEditDrawerOpen(false);
       setAchievementsModalOpen(false);
       setLinkSourceModalOpen(false);
+      setRichReviewSheetOpen(false);
       setReexperienceSheetOpen(true);
     },
     onSelectEntity: setActiveEntity,
@@ -2195,6 +2162,23 @@ export function WorkDetailPage({
         </Suspense>
       )}
 
+      {/* Folha sob demanda: Review Rica & Modular por Mundo */}
+      {richReviewSheetOpen && (
+        <Suspense fallback={null}>
+          <RichReviewComposerSheet
+            isOpen={richReviewSheetOpen}
+            onClose={() => setRichReviewSheetOpen(false)}
+            item={item}
+            workDomain={workDomain}
+            onUpdateItem={onUpdateItem}
+            onSavedProfilePost={onSavedProfilePost}
+            onOpenJournal={sectionContext.onOpenJournal}
+            onOpenShareGlassCard={(obs, patchedWork) => openShareCardModal(obs, patchedWork)}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
+
       {/* Folha sob demanda: Cartão editorial de compartilhamento (Share Studio unificado, lazy-load) */}
       {shareCardModalOpen && (
         <Suspense fallback={null}>
@@ -2203,8 +2187,10 @@ export function WorkDetailPage({
             onClose={() => {
               setShareCardModalOpen(false);
               setShareCardInitialCaption('');
+              setShareCardItemOverride(null);
             }}
             item={item}
+            itemOverride={shareCardItemOverride}
             allItems={allItems}
             collections={collections}
             workDomain={workDomain}

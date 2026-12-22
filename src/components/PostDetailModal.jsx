@@ -2,6 +2,8 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   ImageOff,
   PenLine,
   Send,
@@ -47,6 +49,7 @@ export function PostDetailModal({
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [spoilerRevealed, setSpoilerRevealed] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [blobUrlMap, setBlobUrlMap] = useState(() => new Map());
   const trackRef = useRef(null);
@@ -61,6 +64,7 @@ export function PostDetailModal({
   useEffect(() => {
     setActiveIndex(0);
     setConfirmDeleteOpen(false);
+    setSpoilerRevealed(false);
     if (!post) {
       setBlobUrlMap(new Map());
       return undefined;
@@ -336,12 +340,51 @@ export function PostDetailModal({
           )}
 
           {captionText && (
-            <p
-              data-testid="post-detail-caption"
-              className="whitespace-pre-wrap text-sm leading-relaxed text-ink"
-            >
-              {captionText}
-            </p>
+            Boolean(post.hasSpoiler) && !spoilerRevealed ? (
+              <button
+                type="button"
+                data-testid="post-spoiler-reveal-btn"
+                onClick={() => {
+                  hapticTap();
+                  setSpoilerRevealed(true);
+                }}
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border border-dashed border-accent/45 bg-app px-3.5 py-2.5 text-left text-xs font-semibold text-ink transition-colors hover:border-accent"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <EyeOff className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.6} />
+                  <span>Contém spoilers — texto oculto por padrão</span>
+                </span>
+                <span className="text-accent">Toque para revelar</span>
+              </button>
+            ) : (
+              <div className="space-y-1.5">
+                {Boolean(post.hasSpoiler) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-accent">
+                      Alerta de spoiler
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="post-spoiler-hide-btn"
+                      onClick={() => {
+                        hapticTap();
+                        setSpoilerRevealed(false);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium text-muted hover:text-ink"
+                    >
+                      <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Ocultar spoiler</span>
+                    </button>
+                  </div>
+                )}
+                <p
+                  data-testid="post-detail-caption"
+                  className="whitespace-pre-wrap text-sm leading-relaxed text-ink"
+                >
+                  {captionText}
+                </p>
+              </div>
+            )
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-subtle">

@@ -1,5 +1,6 @@
 import {
   Camera,
+  EyeOff,
   ImageOff,
   Layers,
   Pin,
@@ -62,12 +63,17 @@ function PostGridTile({ post, linkedWork = null, onSelectPost }) {
   }, [firstMedia]);
 
   const thumbUrl = blobThumbUrl || directThumbUrl;
+  const hasSpoiler = Boolean(post?.hasSpoiler);
 
-  const ariaLabel = firstLine
-    ? `Abrir publicação: ${firstLine.slice(0, 60)}`
-    : linkedWork?.title
-      ? `Abrir publicação sobre ${linkedWork.title}`
-      : 'Abrir publicação';
+  const ariaLabel = hasSpoiler
+    ? linkedWork?.title
+      ? `Abrir publicação com spoiler sobre ${linkedWork.title}`
+      : 'Abrir publicação com alerta de spoiler'
+    : firstLine
+      ? `Abrir publicação: ${firstLine.slice(0, 60)}`
+      : linkedWork?.title
+        ? `Abrir publicação sobre ${linkedWork.title}`
+        : 'Abrir publicação';
 
   return (
     <button
@@ -104,19 +110,41 @@ function PostGridTile({ post, linkedWork = null, onSelectPost }) {
           </span>
         </div>
       ) : firstLine ? (
-        <div
-          data-testid="post-tile-typographic"
-          className="flex h-full w-full flex-col justify-between border border-line/60 bg-elevated p-2.5"
-        >
-          <p className="font-editorial line-clamp-4 text-xs font-semibold leading-snug text-ink">
-            {firstLine}
-          </p>
-          {linkedWork?.title && (
-            <span className="truncate text-[10px] font-medium text-muted">
-              {linkedWork.title}
-            </span>
-          )}
-        </div>
+        hasSpoiler ? (
+          <div
+            data-testid="post-tile-spoiler-mask"
+            className="flex h-full w-full flex-col justify-between border border-line/60 bg-elevated p-2.5"
+          >
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-accent">
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Spoilers</span>
+              </span>
+              <p className="text-[11px] font-medium leading-snug text-muted">
+                Contém spoilers · Toque para abrir
+              </p>
+            </div>
+            {linkedWork?.title && (
+              <span className="truncate text-[10px] font-medium text-muted">
+                {linkedWork.title}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div
+            data-testid="post-tile-typographic"
+            className="flex h-full w-full flex-col justify-between border border-line/60 bg-elevated p-2.5"
+          >
+            <p className="font-editorial line-clamp-4 text-xs font-semibold leading-snug text-ink">
+              {firstLine}
+            </p>
+            {linkedWork?.title && (
+              <span className="truncate text-[10px] font-medium text-muted">
+                {linkedWork.title}
+              </span>
+            )}
+          </div>
+        )
       ) : linkedWork ? (
         <CoverArt
           item={linkedWork}

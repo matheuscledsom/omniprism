@@ -3,6 +3,7 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  EyeOff,
   ImagePlus,
   Search,
   Share2,
@@ -69,6 +70,7 @@ export function JournalComposerModal({
   items = [],
   initialItemId = null,
   initialCaption = '',
+  initialHasSpoiler = false,
   editingPost = null,
   onPublish,
   onOpenShareStudio = null,
@@ -88,6 +90,7 @@ export function JournalComposerModal({
   const [workSearchQuery, setWorkSearchQuery] = useState('');
   const [caption, setCaption] = useState('');
   const [title, setTitle] = useState('');
+  const [hasSpoiler, setHasSpoiler] = useState(false);
   const [media, setMedia] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -105,7 +108,7 @@ export function JournalComposerModal({
   const sessionKey = isOpen
     ? editingPost?.id
       ? `edit:${editingPost.id}`
-      : `new:${initialItemId || ''}:${initialCaption || ''}`
+      : `new:${initialItemId || ''}:${initialCaption || ''}:${initialHasSpoiler ? '1' : '0'}`
     : null;
 
   useEffect(() => {
@@ -133,6 +136,7 @@ export function JournalComposerModal({
       setSelectedItemId(editingPost.workId || editingPost.itemId || '');
       setCaption(String(editingPost.caption ?? editingPost.content ?? ''));
       setTitle(String(editingPost.title || ''));
+      setHasSpoiler(Boolean(editingPost.hasSpoiler));
       setWorkSearchQuery('');
       const existingMedia = Array.isArray(editingPost.media)
         ? editingPost.media.map(buildDraftMediaPreview).filter(Boolean)
@@ -143,11 +147,12 @@ export function JournalComposerModal({
       setSelectedItemId(initialItemId || '');
       setCaption(String(initialCaption || ''));
       setTitle('');
+      setHasSpoiler(Boolean(initialHasSpoiler));
       setWorkSearchQuery('');
       setMedia([]);
       setErrorMessage('');
     }
-  }, [isOpen, sessionKey, editingPost, initialItemId, initialCaption]);
+  }, [isOpen, sessionKey, editingPost, initialItemId, initialCaption, initialHasSpoiler]);
 
   useEffect(() => {
     return () => {
@@ -292,6 +297,7 @@ export function JournalComposerModal({
           : null,
         title: title.trim(),
         caption: caption.trim(),
+        hasSpoiler: Boolean(hasSpoiler),
         media: cleanMedia,
       };
 
@@ -531,6 +537,47 @@ export function JournalComposerModal({
             className="w-full resize-none rounded-[10px] border border-line bg-app px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-subtle focus:border-accent focus:outline-none"
           />
         </label>
+
+        {/* Toggle opcional Contém Spoilers */}
+        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-line bg-card px-3.5 py-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <EyeOff className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+              <span>Contém spoilers</span>
+            </div>
+            <p className="mt-0.5 text-[11px] leading-snug text-muted">
+              Oculta o texto na grade e nos detalhes até tocar para revelar.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hasSpoiler}
+            aria-label="Contém spoilers"
+            data-testid="composer-spoiler-toggle"
+            onClick={() => {
+              hapticTap();
+              setHasSpoiler((prev) => !prev);
+            }}
+            className="inline-flex min-h-[44px] min-w-[56px] shrink-0 items-center justify-end"
+          >
+            <span
+              className="relative inline-flex h-[31px] w-[51px] items-center rounded-full p-[2px] transition-colors"
+              style={{
+                backgroundColor: hasSpoiler
+                  ? 'var(--native-accent)'
+                  : 'var(--native-surface-fill)',
+              }}
+            >
+              <span
+                className="h-[27px] w-[27px] rounded-full bg-white shadow transition-transform"
+                style={{
+                  transform: hasSpoiler ? 'translateX(20px)' : 'translateX(0px)',
+                }}
+              />
+            </span>
+          </button>
+        </div>
 
         {/* Vincular a uma obra com busca rápida instantânea */}
         <div className="space-y-1.5">

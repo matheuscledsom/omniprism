@@ -135,6 +135,7 @@ export function ensureWorkDetailSectionsRegistered() {
             onRetryExternalRatings={ctx.onRetryExternalRatings}
             onOpenApiSettings={ctx.onOpenApiSettings}
             onUpdateItem={ctx.onUpdateItem}
+            onOpenRichReview={ctx.onOpenRichReview}
           />
         </Suspense>
       ),
@@ -426,6 +427,7 @@ export function ensureWorkDetailSectionsRegistered() {
             onUpdateItem={ctx.onUpdateItem}
             onOpenJournal={ctx.onOpenJournal}
             onOpenShareReview={ctx.onOpenShareReview}
+            onOpenRichReview={ctx.onOpenRichReview}
           />
         </Suspense>
       ),
@@ -456,6 +458,7 @@ export function renderFallbackWorkSections(slot, ctx) {
             onRetryExternalRatings={ctx.onRetryExternalRatings}
             onOpenApiSettings={ctx.onOpenApiSettings}
             onUpdateItem={ctx.onUpdateItem}
+            onOpenRichReview={ctx.onOpenRichReview}
           />
         </Suspense>
         <Suspense fallback={<SectionFallback />}>
@@ -620,6 +623,7 @@ export function renderFallbackWorkSections(slot, ctx) {
           onUpdateItem={ctx.onUpdateItem}
           onOpenJournal={ctx.onOpenJournal}
           onOpenShareReview={ctx.onOpenShareReview}
+          onOpenRichReview={ctx.onOpenRichReview}
         />
       </Suspense>
     );

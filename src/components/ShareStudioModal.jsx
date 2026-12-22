@@ -372,7 +372,8 @@ export function ShareStudioModal({
     } else if (nextOrigin === 'work' && targetWork) {
       setCaption(
         String(
-          targetWork.favoriteScene ||
+          targetWork.favoriteQuote ||
+            targetWork.favoriteScene ||
             targetWork.notes ||
             getDefaultShareReview(targetWork) ||
             ''
