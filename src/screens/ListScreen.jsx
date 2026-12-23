@@ -63,6 +63,7 @@ import {
 import { isFlagEnabled } from '../config/flags';
 import { useToast } from '../context/ToastContext';
 import { hasPhysicalOwnership } from '../lib/akashicFields';
+import { buildDeduplicatedListDetailLine } from '../lib/listRowMetadata';
 import { buildEditionLinkPatch } from '../lib/bookEditions';
 import { computeOneTapCardProgressPatch } from '../lib/quickProgress';
 import {
@@ -2160,17 +2161,50 @@ export function ListScreen({
             )}
           </button>
 
-          {/* Alternador compacto em 1 toque no mobile para dar máxima largura útil à busca */}
-          <button
-            type="button"
-            data-testid="estante-view-mode-cycle"
-            onClick={handleCycleLayoutMode}
-            aria-label={`Visualização: ${activeViewMode.label}. Toque para alternar`}
-            title={`Visualização: ${activeViewMode.label}`}
-            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[12px] border border-line bg-card text-ink transition-colors hover:border-muted sm:hidden"
+          {/* Botão Grade | Lista reconhecível no mobile com aria-label */}
+          <div
+            role="group"
+            aria-label="Alternar entre Grade e Lista"
+            data-testid="estante-grid-list-toggle"
+            className="flex shrink-0 items-center rounded-[12px] border border-line bg-card p-0.5 sm:hidden"
           >
-            <ActiveViewModeIcon className="h-4 w-4" strokeWidth={1.6} />
-          </button>
+            <button
+              type="button"
+              data-testid="estante-view-mode-grid"
+              onClick={() => {
+                hapticTap();
+                setLayoutMode('grid');
+              }}
+              aria-label="Visualização em Grade"
+              aria-pressed={layoutMode === 'grid'}
+              title="Grade"
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] transition-colors ${
+                layoutMode === 'grid'
+                  ? 'bg-accent text-accent-ink'
+                  : 'text-subtle hover:text-ink'
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              data-testid="estante-view-mode-list"
+              onClick={() => {
+                hapticTap();
+                setLayoutMode('detailed');
+              }}
+              aria-label="Visualização em Lista"
+              aria-pressed={layoutMode === 'detailed'}
+              title="Lista"
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] transition-colors ${
+                layoutMode === 'detailed'
+                  ? 'bg-accent text-accent-ink'
+                  : 'text-subtle hover:text-ink'
+              }`}
+            >
+              <LayoutList className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+          </div>
 
           {/* Seletor segmentado direto em telas >= sm */}
           <div
@@ -2684,47 +2718,44 @@ export function ListScreen({
                   <CoverArt
                     item={item}
                     compact
+                    aspectRatio={itemDomain === 'music' ? '1:1' : '2:3'}
                     className={
                       itemDomain === 'music'
-                        ? 'h-12 w-12 shrink-0 rounded-[8px]'
-                        : 'h-16 w-11 shrink-0 rounded-[8px]'
+                        ? 'h-16 w-16 shrink-0 rounded-[10px]'
+                        : 'h-20 w-14 shrink-0 rounded-[10px]'
                     }
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-editorial text-sm font-semibold text-ink">
-                          {titles.primary}
-                        </p>
-                        {titles.secondary && (
-                          <p className="truncate text-[10px] italic text-subtle">
-                            {titles.secondary}
-                          </p>
-                        )}
-                      </div>
+                      <p className="min-w-0 truncate font-editorial text-sm font-semibold text-ink">
+                        {titles.primary}
+                      </p>
                       <StarRatingDisplay
                         work={item}
                         size="sm"
+                        compact
                         showNumeric
                         className="shrink-0"
                       />
                     </div>
 
-                    <p className="truncate text-[11px] text-muted">
-                      {[
-                        formatBadge?.label || workLabel,
+                    <p
+                      data-testid="list-row-detail-line"
+                      className="truncate text-xs text-muted"
+                    >
+                      {buildDeduplicatedListDetailLine([
                         item.creator || item.director || item.studio || item.author,
                         item.releaseYear,
+                        formatBadge?.label || workLabel,
                         itemDomain === 'games'
-                          ? item.completionType || item.storeOrLauncher
+                          ? item.gamePlatform || item.completionType || item.storeOrLauncher
                           : itemDomain === 'reading'
-                            ? item.bookFormat
+                            ? item.readingMedium || item.bookFormat
                             : itemDomain === 'music'
-                              ? item.subgenre || item.releaseFormat
-                              : item.audioFormat,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                              ? item.subgenre || item.audioVenue || item.releaseFormat
+                              : item.watchVenue || item.audioFormat,
+                        Array.isArray(item.genres) ? item.genres[0] : '',
+                      ])}
                     </p>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -2733,7 +2764,7 @@ export function ListScreen({
                         domain={itemDomain}
                         size="xs"
                       />
-                      <span className="text-[10px] font-medium tabular-nums text-muted">
+                      <span className="text-[11px] font-medium tabular-nums text-muted">
                         {formatFlexibleProgressMetric(item)}
                       </span>
                       {Number(item.rewatchCount) > 0 && (

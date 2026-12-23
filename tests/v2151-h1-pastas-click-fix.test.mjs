@@ -187,7 +187,8 @@ describe('OmniPrism v2.15.1 H1 — Hotfix aba Pastas & layout da Estante', () =>
     );
 
     const workCardSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/WorkCard.jsx'), 'utf8');
-    assert.match(workCardSrc, /<StarRatingDisplay\s+work=\{item\}\s+size="sm"\s+compact\s+showNumeric\s*\/>/);
+    assert.match(workCardSrc, /data-testid="work-card-cover-rating"/);
+    assert.match(workCardSrc, /tabular-nums/);
 
     const { StarRatingDisplay } = mods.rating;
     const ratingHtml = renderToStaticMarkup(

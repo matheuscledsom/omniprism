@@ -608,7 +608,7 @@ describe('OMNIPRISM — Redesign Editorial da Barra de Controles da Estante (4 M
 
     // Alternador compacto mobile (>= 44px) e grupo desktop
     const listSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/screens/ListScreen.jsx'), 'utf8');
-    assert.match(listSrc, /data-testid="estante-view-mode-cycle"/);
+    assert.match(listSrc, /data-testid="estante-grid-list-toggle"/);
     assert.match(listSrc, /aria-label="Modo de visualização"/);
   });
 });
