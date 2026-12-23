@@ -810,9 +810,9 @@ export function smartMergeBackup({
         return Array.from(map.values());
       })(),
       checkInReminder:
-        forceReplace
-          ? incomingSnapshot.checkInReminder || null
-          : incomingSnapshot.checkInReminder || currentWorkspace.checkInReminder || null,
+        incomingSnapshot.checkInReminder && typeof incomingSnapshot.checkInReminder === 'object'
+          ? incomingSnapshot.checkInReminder
+          : currentWorkspace.checkInReminder || null,
       episodeEvaluations: Array.from(evalMap.values()),
       bookFiles: mergeById(currentWorkspace.bookFiles, incomingSnapshot.bookFiles),
       bookReadingSessions: mergeById(
@@ -1675,6 +1675,16 @@ export async function shareOrDownloadSignedBackup(db) {
   return { method: 'download', filename, digest: signed.checksum.digest };
 }
 
+export async function applyCheckInReminderRestore(
+  incomingReminder,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+) {
+  if (!incomingReminder || typeof incomingReminder !== 'object') return null;
+  return import('../lib/checkInReminder.js')
+    .then((m) => m.restoreCheckInReminderFromBackup(incomingReminder, storage))
+    .catch(() => null);
+}
+
 /**
  * Restaura um snapshot (modo 'merge' ou 'replace') criando SEMPRE um auto-snapshot
  * de segurança prévio antes de alterar o estado atual do usuário (v2.4.0 Fase 1.1).
@@ -1686,6 +1696,7 @@ export async function restoreSnapshotWithSafety({
   deletedIds = [],
   includeDeleted = false,
   saveSnapshotFn = saveAutoSnapshot,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null,
 } = {}) {
   if (!incomingSnapshot || typeof incomingSnapshot !== 'object') {
     return { ok: false, error: 'Snapshot de restauração ausente ou inválido.' };
@@ -1728,6 +1739,14 @@ export async function restoreSnapshotWithSafety({
     ? migrateProfileData(baseResult.profile)
     : baseResult.profile;
 
+  const reminderRes = await applyCheckInReminderRestore(
+    incomingSnapshot.checkInReminder,
+    storage
+  );
+  const restoredCheckInReminder = reminderRes?.restored
+    ? reminderRes.config
+    : baseResult.checkInReminder || null;
+
   return {
     ok: true,
     mode: cleanMode,
@@ -1739,6 +1758,7 @@ export async function restoreSnapshotWithSafety({
       ...baseResult,
       items: migratedItems,
       profile: migratedProfile,
+      checkInReminder: restoredCheckInReminder,
     },
   };
 }

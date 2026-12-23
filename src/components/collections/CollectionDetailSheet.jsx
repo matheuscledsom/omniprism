@@ -21,7 +21,7 @@ import {
   buildFolderSurfaceTokens,
   extractAdaptiveTintFromCover,
 } from '../../services/collectionPaletteService.js';
-import { CoverImage } from '../CoverImage.jsx';
+import { CoverArt } from '../CoverArt.jsx';
 import { NativeSegmentedControl } from '../native/NativeSegmentedControl.jsx';
 import { NativeSheet } from '../native/NativeSheet.jsx';
 import { formatShortTargetDate } from './CollectionWorldCard.jsx';
@@ -350,9 +350,8 @@ export function CollectionDetailSheet({
                     }}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
-                    <CoverImage
-                      work={work}
-                      alt={work.title}
+                    <CoverArt
+                      item={work}
                       aspectRatio={isMusic ? '1:1' : '2:3'}
                       className={`${isMusic ? 'w-11' : 'w-10'} shrink-0 rounded-[6px]`}
                     />

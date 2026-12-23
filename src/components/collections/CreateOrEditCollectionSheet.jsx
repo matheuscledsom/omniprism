@@ -14,7 +14,7 @@ import {
   normalizeFolderWorldScope,
 } from '../../lib/visualCollectionsModel.js';
 import { EDITORIAL_FOLDER_PRESETS } from '../../services/collectionPaletteService.js';
-import { CoverImage } from '../CoverImage.jsx';
+import { CoverArt } from '../CoverArt.jsx';
 import { NativeGroupedList, NativeRow } from '../native/NativeGroupedList.jsx';
 import { NativeSheet } from '../native/NativeSheet.jsx';
 
@@ -343,9 +343,8 @@ export function CreateOrEditCollectionSheet({
                     isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-app' : 'opacity-80 hover:opacity-100'
                   }`}
                 >
-                  <CoverImage
-                    work={work}
-                    alt={work.title}
+                  <CoverArt
+                    item={work}
                     aspectRatio={isMusic ? '1:1' : '2:3'}
                     className="w-full rounded-[8px]"
                   />

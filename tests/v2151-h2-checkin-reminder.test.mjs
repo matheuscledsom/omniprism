@@ -231,27 +231,36 @@ describe('OmniPrism v2.15.1 H2 — Lembrete de check-in (local, banner e .ics)',
       time: '21:15',
       onlyIfInactive: true,
       lastNotifiedKey: 'weekdays:2026-06-10',
-      dismissedDateKey: '',
+      dismissedDateKey: '2026-06-10',
+    };
+    const expectedPortable = {
+      enabled: true,
+      frequency: 'weekdays',
+      weekday: 1,
+      time: '21:15',
+      onlyIfInactive: true,
     };
 
     const db = buildCodiceDatabase({
       items: [],
       checkInReminder: cfg,
     });
-    assert.deepEqual(db.metadata.checkInReminder, cfg);
+    assert.deepEqual(db.metadata.checkInReminder, expectedPortable);
+    assert.equal('lastNotifiedKey' in db.metadata.checkInReminder, false);
+    assert.equal('dismissedDateKey' in db.metadata.checkInReminder, false);
 
     const signed = await exportSignedBackupPayload(db);
     const inspected = await inspectBackupPayload(signed);
     assert.equal(inspected.ok, true);
 
     const hydrated = hydrateAppSnapshotFromDatabase(inspected.db);
-    assert.deepEqual(hydrated.checkInReminder, cfg);
+    assert.deepEqual(hydrated.checkInReminder, expectedPortable);
 
     const merged = smartMergeBackup({
       currentWorkspace: { items: [], checkInReminder: null },
       incomingSnapshot: inspected.snapshot,
     });
-    assert.deepEqual(merged.workspace.checkInReminder, cfg);
+    assert.deepEqual(merged.workspace.checkInReminder, expectedPortable);
 
     // Verifica cleanup de timers e listeners no scheduler lazy + App.jsx (zero vazamento)
     const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/App.jsx'), 'utf8');

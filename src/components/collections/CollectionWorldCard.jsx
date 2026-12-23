@@ -15,7 +15,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { inferDomainFromWork } from '../../config/domainConfig.js';
 import { hapticSuccess, hapticTap } from '../../lib/haptics.js';
 import { calculateWorkProgress } from '../../utils/backlogHelpers.js';
-import { CoverImage } from '../CoverImage.jsx';
+import { CoverArt } from '../CoverArt.jsx';
 import { NativeContextMenu } from '../native/NativeContextMenu.jsx';
 import { NativeGroupedList, NativeRow } from '../native/NativeGroupedList.jsx';
 import { NativeSheet } from '../native/NativeSheet.jsx';
@@ -249,9 +249,8 @@ function StripCoverTile({
         className="relative overflow-hidden rounded-[10px] transition-[filter,opacity] duration-150 group-hover:!opacity-100 group-hover:!filter-none group-focus-visible:!opacity-100 group-focus-visible:!filter-none"
         style={queuedDimStyle}
       >
-        <CoverImage
-          work={work}
-          alt={work.title}
+        <CoverArt
+          item={work}
           aspectRatio={aspectRatio}
           className="w-full rounded-[10px]"
         />
@@ -445,9 +444,8 @@ export const CollectionWorldCard = memo(function CollectionWorldCard({
             ) : (
               mosaicWorks.map((w) => (
                 <div key={w.id} className="relative h-full w-full overflow-hidden">
-                  <CoverImage
-                    work={w}
-                    alt={w.title}
+                  <CoverArt
+                    item={w}
                     aspectRatio={isSquare ? '1:1' : '2:3'}
                     className="h-full w-full object-cover"
                   />

@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'patch',
   date: '2026-12',
   summary:
-    'OmniPrism v2.15.1 (Hotfix Aba Pastas, Layout Mobile da Estante & Lembrete de Check-in): correção do contrato { value, label } no NativeSegmentedControl na Estante e no detalhe de pastas com ErrorBoundary + Suspense ("Tentar novamente"); barra de busca em linha própria no mobile (sem cortar "Buscar...") e nota compacta com tabular-nums sem recorte em cartões de 4 colunas; e lembrete configurável de check-in em chunks lazy (notificação local, banner discreto na Home e exportação recorrente .ics) com persistência no backup v2 e RELATIONAL_DB_VERSION = 6 intacto.',
+    'OmniPrism v2.15.2 (Hotfix Capas das Pastas & Restauração do Lembrete de Check-in): corrigidos os 4 usos de CoverImage nas Pastas (CollectionWorldCard, CollectionDetailSheet e CreateOrEditCollectionSheet) para CoverArt; ao restaurar um backup v2, checkInReminder agora é gravado em localStorage (omniprism_checkin_reminder_v1) via saveCheckInReminderConfig; campos locais do aparelho (lastNotifiedKey e dismissedDateKey) não são exportados e são preservados na restauração; backups sem lembrete mantêm a configuração atual intacta, com RELATIONAL_DB_VERSION = 6 e zero alterações SQL.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,21 @@ export const RELEASE_HISTORY = [
     releaseType: 'patch',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Capas das Pastas corrigidas: CollectionWorldCard (Faixa e Mosaico 2x2), CollectionDetailSheet e CreateOrEditCollectionSheet agora usam <CoverArt item={...} /> com aspectRatio e className preservados.',
+      'Restauração de checkInReminder no backup v2: gravação automática em localStorage (omniprism_checkin_reminder_v1) via saveCheckInReminderConfig nos fluxos de importação e restauração segura.',
+      'Isolamento de estado por aparelho: lastNotifiedKey e dismissedDateKey não são exportados no backup e permanecem preservados localmente ao restaurar.',
+      'Proteção para backups legados: se o backup não contiver checkInReminder, a configuração local atual é mantida intacta.',
+    ],
+  },
+  {
+    version: '2.15.1',
+    codename: '',
+    label: 'v2.15.1',
+    releaseType: 'patch',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.15.1 (Hotfix Aba Pastas, Layout Mobile da Estante & Lembrete de Check-in): correção do contrato { value, label } no NativeSegmentedControl na Estante e no detalhe de pastas com ErrorBoundary + Suspense ("Tentar novamente"); barra de busca em linha própria no mobile (sem cortar "Buscar...") e nota compacta com tabular-nums sem recorte em cartões de 4 colunas; e lembrete configurável de check-in em chunks lazy (notificação local, banner discreto na Home e exportação recorrente .ics) com persistência no backup v2 e RELATIONAL_DB_VERSION = 6 intacto.',
     highlights: [
       'Hotfix da aba Pastas (H1): corrigido contrato { value, label } no NativeSegmentedControl em ListScreen e CollectionDetailSheet, fallback defensivo para id e ErrorBoundary local com botão "Tentar novamente".',
       'Polimento mobile da Estante (H1): busca em linha dedicada no mobile (sem truncar "Buscar...") e nota numérica compacta com shrink-0 tabular-nums nos cartões.',

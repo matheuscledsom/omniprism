@@ -11,12 +11,17 @@ import {
   X,
 } from 'lucide-react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { BackupReminderBanner } from '../components/BackupReminderBanner';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
 import { InstallAppBanner } from '../components/InstallAppBanner';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
 import { NativeSkeleton } from '../components/native/NativeSkeleton';
+
+const BackupReminderBanner = lazy(() =>
+  import('../components/BackupReminderBanner').then((m) => ({
+    default: m.BackupReminderBanner,
+  }))
+);
 
 const OfflineBookPickerModal = lazy(() =>
   import('../components/OfflineBookPickerModal').then((m) => ({
@@ -93,33 +98,23 @@ export function HomeScreen({
   const [quickSuggestionsOpen, setQuickSuggestionsOpen] = useState(false);
   const [advancingWorkId, setAdvancingWorkId] = useState(null);
   const [completionPrompt, setCompletionPrompt] = useState(null);
-  const [checkInReminderEnabled, setCheckInReminderEnabled] = useState(() => {
+  const readReminderFlag = () => {
     try {
-      const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
-      return Boolean(raw && raw.includes('"enabled":true'));
+      return Boolean(localStorage.getItem('omniprism_checkin_reminder_v1')?.includes('"enabled":true'));
     } catch {
       return false;
     }
-  });
+  };
+  const [checkInReminderEnabled, setCheckInReminderEnabled] = useState(readReminderFlag);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onReminderChange = (e) => {
-      if (e?.detail && typeof e.detail === 'object') {
-        setCheckInReminderEnabled(Boolean(e.detail.enabled));
-        return;
-      }
-      try {
-        const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
-        setCheckInReminderEnabled(Boolean(raw && raw.includes('"enabled":true')));
-      } catch {
-        setCheckInReminderEnabled(false);
-      }
-    };
+    const onReminderChange = (e) =>
+      setCheckInReminderEnabled(
+        e?.detail && typeof e.detail === 'object' ? Boolean(e.detail.enabled) : readReminderFlag()
+      );
     window.addEventListener('omniprism:checkin-reminder-changed', onReminderChange);
-    return () => {
-      window.removeEventListener('omniprism:checkin-reminder-changed', onReminderChange);
-    };
+    return () => window.removeEventListener('omniprism:checkin-reminder-changed', onReminderChange);
   }, []);
 
   const advanceLockRef = useRef(new Map());
@@ -259,11 +254,13 @@ export function HomeScreen({
       <InstallAppBanner variant="home" />
 
       {backupReminder?.shouldRemind && (
-        <BackupReminderBanner
-          daysWithoutBackup={backupReminder.daysWithoutBackup}
-          onSaveBackupNow={onSaveBackupNow}
-          onDismiss={onDismissBackupReminder}
-        />
+        <Suspense fallback={null}>
+          <BackupReminderBanner
+            daysWithoutBackup={backupReminder.daysWithoutBackup}
+            onSaveBackupNow={onSaveBackupNow}
+            onDismiss={onDismissBackupReminder}
+          />
+        </Suspense>
       )}
 
       {checkInReminderEnabled && (
