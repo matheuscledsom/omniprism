@@ -19,7 +19,8 @@ npm run version:major -- --name="Odin"
 
 ## [2.15.2] - 2026-12-22
 
-**Resumo:** OmniPrism v2.15.2 — Hotfix na restauração de `checkInReminder` em backup v2:
+**Resumo:** OmniPrism v2.15.2 — Hotfix nas capas das Pastas e na restauração de `checkInReminder` em backup v2:
+- **Capas reais nas Pastas:** corrigidos os 4 usos em `CollectionWorldCard.jsx` (Faixa e Mosaico 2x2), `CollectionDetailSheet.jsx` e `CreateOrEditCollectionSheet.jsx` de `<CoverImage work={...} />` para `<CoverArt item={...} />`, preservando `aspectRatio` e `className` para que todas as capas de obras/álbuns carreguem corretamente.
 - **Persistência no restore:** ao importar/restaurar um backup v2 (`restoreSnapshotWithSafety` e `useBacklog.importBackup`), `checkInReminder` é gravado em `localStorage` (`omniprism_checkin_reminder_v1`) via `saveCheckInReminderConfig` (em chunk lazy).
 - **Estado local do aparelho preservado:** `lastNotifiedKey` e `dismissedDateKey` não são exportados no backup v2 e são preservados localmente ao restaurar.
 - **Backups sem lembrete:** se o backup não tiver `checkInReminder`, o lembrete local atual permanece intacto (tanto em modo mesclar quanto substituir), mantendo `RELATIONAL_DB_VERSION = 6` e zero alterações SQL.

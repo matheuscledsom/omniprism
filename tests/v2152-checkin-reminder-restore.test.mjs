@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { RELATIONAL_DB_VERSION } from '../src/api/limits.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function walkSrcFiles(dir, acc = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkSrcFiles(full, acc);
+    } else if (/\.(js|jsx|mjs)$/.test(entry.name)) {
+      acc.push(full);
+    }
+  }
+  return acc;
+}
 import {
   CHECKIN_REMINDER_STORAGE_KEY,
   loadCheckInReminderConfig,
@@ -183,5 +202,45 @@ describe('OmniPrism v2.15.2 — Hotfix restauração de checkInReminder em local
     });
 
     assert.deepEqual(loadCheckInReminderConfig(storage), localBefore);
+  });
+
+  it('4. Nenhum arquivo em src/ passa work ou item para <CoverImage>, e as 4 capas de Pastas usam <CoverArt item={...} />', () => {
+    const srcFiles = walkSrcFiles(path.join(ROOT_DIR, 'src'));
+    const violations = [];
+    const coverImageTagRe = /<CoverImage\b([^>]*)>/gs;
+
+    for (const file of srcFiles) {
+      const text = fs.readFileSync(file, 'utf8');
+      let match;
+      while ((match = coverImageTagRe.exec(text)) !== null) {
+        const attrs = match[1] || '';
+        if (/\b(work|item)\s*=/.test(attrs)) {
+          violations.push(`${path.relative(ROOT_DIR, file)}: <CoverImage${attrs}>`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `CoverImage não aceita props work/item (use CoverArt): ${violations.join(' | ')}`
+    );
+
+    const worldCardSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/collections/CollectionWorldCard.jsx'),
+      'utf8'
+    );
+    const detailSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/collections/CollectionDetailSheet.jsx'),
+      'utf8'
+    );
+    const creatorSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'src/components/collections/CreateOrEditCollectionSheet.jsx'),
+      'utf8'
+    );
+
+    assert.equal((worldCardSrc.match(/<CoverArt\b/g) || []).length, 2);
+    assert.match(detailSrc, /<CoverArt\s+item=\{work\}/);
+    assert.match(creatorSrc, /<CoverArt\s+item=\{work\}/);
   });
 });
