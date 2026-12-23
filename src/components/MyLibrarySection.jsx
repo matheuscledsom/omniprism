@@ -34,6 +34,11 @@ import {
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { inferDomainFromWork } from '../config/domainConfig.js';
+const LazyCollectionWorldCard = lazy(() =>
+  import('./collections/CollectionWorldCard.jsx').then((m) => ({
+    default: m.CollectionWorldCard,
+  }))
+);
 import { useToast } from '../context/ToastContext.jsx';
 import { hapticSuccess, hapticTap, hapticWarning } from '../lib/haptics.js';
 import {
@@ -2911,11 +2916,63 @@ export function MyLibrarySection({
                       </div>
                     ) : (
                       <>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-ink">{col.name}</p>
-                          <p className="text-[11px] tabular-nums text-subtle">
-                            {count} {count === 1 ? 'livro' : 'livros'}
-                          </p>
+                        <div className="w-full space-y-2">
+                          <Suspense fallback={null}>
+                            {(() => {
+                              const colBooks = (Array.isArray(col.bookIds) ? col.bookIds : [])
+                                .map((id) => books.find((b) => b.id === id))
+                                .filter(Boolean)
+                                .map((b) => ({
+                                  id: b.id,
+                                  title: b.title || 'Sem título',
+                                  author: b.author || '',
+                                  domain: 'reading',
+                                  workType: 'book',
+                                  status: b.status === 'completed' ? 'completed' : b.progressPct > 0 ? 'playing' : 'queued',
+                                  progress: Number(b.progressPct || 0),
+                                  coverUrl: b.coverDataUrl || b.coverUrl || '',
+                                }));
+                              const doneCount = colBooks.filter((b) => b.status === 'completed').length;
+                              return (
+                                <LazyCollectionWorldCard
+                                  folder={{
+                                    id: col.id,
+                                    name: col.name,
+                                    kind: 'manual',
+                                    worldScope: 'books',
+                                    orderedWorkIds: colBooks.map((b) => b.id),
+                                  }}
+                                  metrics={{
+                                    orderedWorks: colBooks,
+                                    total: colBooks.length,
+                                    effectiveTotal: colBooks.length,
+                                    completed: doneCount,
+                                    inProgress: colBooks.filter((b) => b.status === 'playing').length,
+                                    percent: colBooks.length > 0 ? Math.round((doneCount / colBooks.length) * 100) : 0,
+                                    countUnitLabel: 'livros',
+                                    aspectVariant: 'portrait',
+                                    nextUpWorkId: colBooks.find((b) => b.status !== 'completed')?.id || null,
+                                    averageRating: null,
+                                    paceHint: null,
+                                    isCompleted: colBooks.length > 0 && doneCount === colBooks.length,
+                                  }}
+                                  variant="strip"
+                                  themeMode={themeMode}
+                                  onOpenFolder={() => {
+                                    setSelectedCollectionId(col.id);
+                                    setCollectionsSheetOpen(false);
+                                  }}
+                                  onSelectWork={(w) => {
+                                    const targetBook = books.find((b) => b.id === w.id);
+                                    if (targetBook) {
+                                      setCollectionsSheetOpen(false);
+                                      handleOpenBook(targetBook);
+                                    }
+                                  }}
+                                />
+                              );
+                            })()}
+                          </Suspense>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button

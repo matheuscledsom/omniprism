@@ -11,6 +11,8 @@ export function NativeToast({
   onUndo = null,
   secondaryLabel = '',
   onSecondary = null,
+  tertiaryLabel = '',
+  onTertiary = null,
   onDismiss = null,
   durationMs = 4000,
   inline = false,
@@ -58,7 +60,7 @@ export function NativeToast({
       data-native-toast="true"
       data-tone={tone}
       data-reduced-motion={isReduced ? 'true' : 'false'}
-      className={`native-ui flex items-center justify-between gap-2.5 px-3.5 py-1.5 ${className}`}
+      className={`native-ui flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 ${className}`}
       style={{
         backgroundColor: 'var(--native-surface-elevated)',
         color: 'var(--native-text-primary)',
@@ -94,6 +96,25 @@ export function NativeToast({
             }}
           >
             {secondaryLabel}
+          </button>
+        )}
+
+        {typeof onTertiary === 'function' && tertiaryLabel && (
+          <button
+            type="button"
+            data-testid="toast-tertiary-action"
+            onClick={() => {
+              hapticTap();
+              onTertiary();
+              onDismiss?.();
+            }}
+            className="native-touch-target native-subhead inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] px-2.5 font-semibold"
+            style={{
+              backgroundColor: 'var(--native-surface-fill)',
+              color: 'var(--native-text-primary)',
+            }}
+          >
+            {tertiaryLabel}
           </button>
         )}
 

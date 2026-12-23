@@ -21,6 +21,7 @@ export function WorkQuickContextSheet({
   onOpenWork,
   onChangeStatus,
   onTogglePriority,
+  onAssignToFolder,
   onAddToCollection,
   onStartSelectionMode,
   onDeleteWork,
@@ -63,6 +64,20 @@ export function WorkQuickContextSheet({
                 hapticSuccess();
                 onTogglePriority(item);
                 onClose?.();
+              }}
+            />
+          )}
+          {typeof onAssignToFolder === 'function' && (
+            <NativeRow
+              icon={FolderPlus}
+              title="Colocar em pasta..."
+              detail="Organizar em uma ou mais pastas visuais"
+              data-testid="context-assign-folder-row"
+              showChevron
+              onClick={() => {
+                hapticTap();
+                onClose?.();
+                onAssignToFolder(item);
               }}
             />
           )}

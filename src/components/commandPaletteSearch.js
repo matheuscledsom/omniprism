@@ -12,6 +12,8 @@ export function normalizeSearchText(value) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -117,10 +119,12 @@ export function buildCommandPaletteEntries({
   query = '',
   items = [],
   collections = [],
+  visualFolders = [],
   libraryBooks = [],
   onNavigateTab,
   onSelectItem,
   onSelectCollection,
+  onSelectVisualFolder,
   onSelectLibraryBook,
   onOpenThemeStudio,
   onOpenRoulette,
@@ -365,32 +369,108 @@ export function buildCommandPaletteEntries({
       };
     });
 
-  const collectionEntries = (Array.isArray(collections) ? collections : []).map((col) => ({
-    id: `col-${col.id}`,
-    kind: 'Coleção',
-    label: col.name,
-    hint: 'Abrir coleção no Catálogo',
-    searchBlob: normalizeSearchText(col.name || ''),
-    iconKey: 'folder',
-    recordSearch: true,
-    run: () => {
-      onSelectCollection?.(col.id);
-      onNavigateTab?.('list');
-    },
-  }));
+  const visualFolderEntries = (Array.isArray(visualFolders) ? visualFolders : [])
+    .filter((f) => f && f.id && !f.archived)
+    .map((folder) => {
+      const count = Array.isArray(folder.orderedWorkIds) ? folder.orderedWorkIds.length : 0;
+      return {
+        id: `vfolder-${folder.id}`,
+        kind: 'Pasta',
+        label: folder.name,
+        hint: `Abrir pasta (${count} ${count === 1 ? 'obra' : 'obras'})`,
+        searchBlob: normalizeSearchText(`${folder.name || ''} ${folder.role || ''}`),
+        iconKey: 'folder',
+        recordSearch: true,
+        run: () => {
+          if (typeof onSelectVisualFolder === 'function') {
+            onSelectVisualFolder(folder);
+          } else {
+            onNavigateTab?.('list');
+          }
+        },
+      };
+    });
+
+  // Sagas/universos automáticos sem pasta vinculada
+  const linkedUnivs = new Set(
+    (Array.isArray(visualFolders) ? visualFolders : [])
+      .map((f) => String(f?.linkedUniverseId || '').trim())
+      .filter(Boolean)
+  );
+  const univBuckets = new Map();
+  for (const w of Array.isArray(items) ? items : []) {
+    const uId = String(w?.universeId || w?.progress_data?.universeId || '').trim();
+    if (!uId || linkedUnivs.has(uId)) continue;
+    if (!univBuckets.has(uId)) {
+      univBuckets.set(uId, {
+        id: `auto-universe:${uId}`,
+        name:
+          String(w?.universeName || w?.progress_data?.universeName || w?.franchiseName || '').trim() ||
+          uId.replace(/^univ:/, ''),
+        linkedUniverseId: uId,
+        workIds: [],
+      });
+    }
+    univBuckets.get(uId).workIds.push(String(w.id));
+  }
+  const autoSagaEntries = Array.from(univBuckets.values())
+    .filter((u) => u.workIds.length >= 2)
+    .map((u) => ({
+      id: `saga-${u.linkedUniverseId}`,
+      kind: 'Saga',
+      label: u.name,
+      hint: `Saga automática (${u.workIds.length} obras)`,
+      searchBlob: normalizeSearchText(u.name),
+      iconKey: 'folder',
+      recordSearch: true,
+      run: () => {
+        if (typeof onSelectVisualFolder === 'function') {
+          onSelectVisualFolder({
+            id: u.id,
+            name: u.name,
+            kind: 'universe',
+            role: 'saga',
+            worldScope: 'all',
+            linkedUniverseId: u.linkedUniverseId,
+            orderedWorkIds: u.workIds,
+            orderMode: 'chronological',
+          });
+        } else {
+          onNavigateTab?.('list');
+        }
+      },
+    }));
+
+  const collectionEntries = (Array.isArray(collections) ? collections : [])
+    .filter((col) => !visualFolderEntries.some((vf) => vf.id === `vfolder-${col.id}`))
+    .map((col) => ({
+      id: `col-${col.id}`,
+      kind: 'Coleção',
+      label: col.name,
+      hint: 'Abrir coleção no Catálogo',
+      searchBlob: normalizeSearchText(col.name || ''),
+      iconKey: 'folder',
+      recordSearch: true,
+      run: () => {
+        onSelectCollection?.(col.id);
+        onNavigateTab?.('list');
+      },
+    }));
+
+  const allFolderEntries = [...visualFolderEntries, ...autoSagaEntries, ...collectionEntries];
 
   if (!q) {
     return [
       ...prioritizedDynamic.slice(0, 6),
       ...staticActions.slice(0, 10),
       ...regularDynamic.slice(0, 3),
-      ...collectionEntries.slice(0, 3),
+      ...allFolderEntries.slice(0, 3),
       ...workEntries.slice(0, 4),
     ];
   }
 
   const matchedActions = allActions.filter((a) => a.searchBlob.includes(q));
-  const matchedCollections = collectionEntries.filter((c) => c.searchBlob.includes(q));
+  const matchedCollections = allFolderEntries.filter((c) => c.searchBlob.includes(q));
   const matchedWorks = workEntries.filter((b) => b.searchBlob.includes(q));
   const matchedLibraryBooks = libraryBookEntries.filter((b) => b.searchBlob.includes(q));
 

@@ -2461,6 +2461,24 @@ export function ListScreen({
                 <span>Prioridade</span>
               </button>
 
+              <button
+                type="button"
+                data-testid="estante-batch-folder-btn"
+                disabled={selectedIds.length === 0}
+                onClick={() => {
+                  hapticTap();
+                  setFolderEditorState({
+                    open: true,
+                    editingFolder: null,
+                    assignWorkIds: [...selectedIds],
+                  });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-line bg-app px-3 text-xs font-semibold text-ink hover:border-accent disabled:opacity-45"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                <span>Pasta...</span>
+              </button>
+
               {typeof onOpenShareStudio === 'function' && (
                 <button
                   type="button"
@@ -2888,6 +2906,13 @@ export function ListScreen({
             onOpenWork={(w) => onSelectItem?.(w)}
             onChangeStatus={handleQuickStatusChange}
             onTogglePriority={handleQuickTogglePriority}
+            onAssignToFolder={(w) =>
+              setFolderEditorState({
+                open: true,
+                editingFolder: null,
+                assignWorkIds: [String(w.id)],
+              })
+            }
             onAddToCollection={handleQuickAddCollection}
             onStartSelectionMode={(w) => {
               setSelectionMode(true);
