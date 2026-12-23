@@ -249,7 +249,7 @@ describe('OMNIPRISM v2.8.0 — Fase 3A: Shell Unificado, Barra de 5 Abas, Home/E
     assert.equal(top3.length, 3);
     assert.equal(top3[0].id, 'active-5');
 
-    // SSR de HomeScreen exibe no máximo 3 cards <article>, botão Ver todos e sugestão rápida recolhida
+    // SSR de HomeScreen (v2.16.0 D2) exibe destaque editorial (obra mais recente) acima da dobra
     const html = renderToStaticMarkup(
       React.createElement(homeScreenMod.HomeScreen, {
         items: [...fiveActive, queuedItem],
@@ -260,17 +260,8 @@ describe('OMNIPRISM v2.8.0 — Fase 3A: Shell Unificado, Barra de 5 Abas, Home/E
         onSelectItem: () => {},
       })
     );
-    const articleMatches = html.match(/<article\b/g) || [];
-    assert.equal(articleMatches.length, 3, 'Home deve mostrar no máximo 3 itens em andamento');
-    assert.match(html, /data-testid="home-see-all-active-btn"/);
-    assert.match(html, /Ver todos/);
-    assert.match(html, /data-testid="home-quick-suggestions-toggle"/);
-    assert.match(html, /aria-expanded="false"/);
-    assert.equal(
-      html.includes('data-testid="home-quick-suggestions-body"'),
-      false,
-      'Bloco de sugestão rápida (Próximos da fila/Curador/Sortear) deve começar recolhido'
-    );
+    assert.match(html, /data-testid="home-hero-spotlight"/);
+    assert.match(html, /Obra Ativa 5/);
   });
 
   it('5. Estante com 1 ação primária (+ Adicionar), 1 secundária (Filtrar) e menu ⋯ com 5 itens; Roleta em no máximo 2 lugares no app', () => {

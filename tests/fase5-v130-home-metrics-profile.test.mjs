@@ -80,10 +80,10 @@ describe('FASE 5 (v1.3.0) — Métricas Zero-Scroll, Início Refinada & Perfil E
     assert.equal(nextTitle, '...And the Bag\'s in the River');
 
     const homeSrc = readSrc('src/screens/HomeScreen.jsx');
+    const heroSrc = readSrc('src/components/home/HomeHeroSpotlight.jsx');
     assert.match(homeSrc, /buildHomeInProgressStrip/);
-    assert.match(homeSrc, /resolveHeroNextEpisodeTitle/);
-    assert.match(homeSrc, /activeVocab\.rouletteButtonLabel/);
-    assert.match(homeSrc, /activeVocab\.continueLastLabel/);
+    assert.match(heroSrc, /resolveHeroNextEpisodeTitle/);
+    assert.match(homeSrc, /HomeHeroSpotlight/);
   });
 
   it('3. profileMetrics calcula Histograma de Notas (0–100) e Atividade Recente', () => {

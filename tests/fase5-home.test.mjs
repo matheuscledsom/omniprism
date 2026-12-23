@@ -358,12 +358,11 @@ describe('Fase 5 — Home (Hero 4 estados, Backfill 30d, Pílulas, Trilhos, Desc
       assert.equal(/[★✓✕]/u.test(src), false, `Símbolo proibido em ${name}`);
     }
 
-    // Estado vazio direto sem border-dashed + painel "agora" (v2.3.0)
+    // Estado vazio direto sem border-dashed + Início editorial (v2.16.0 D2)
     assert.equal(homeSrc.includes('border-dashed'), false);
-    assert.match(homeSrc, /Em andamento/);
+    assert.match(homeSrc, /HomeHeroSpotlight/);
     assert.match(homeSrc, /Próximos da fila/);
-    assert.match(homeSrc, /Concluídos recentemente/);
-    assert.match(homeSrc, /homeEmptySearchPlaceholder/);
+    assert.match(homeSrc, /Outras em andamento/);
     assert.match(homeSrc, /min-h-\[44px\]/);
     assert.match(railSrc, /IntersectionObserver/);
 

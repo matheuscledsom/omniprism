@@ -382,10 +382,9 @@ describe('OmniPrism v2.3.0 — Vocabulário por Domínio, Catalogação Rápida,
     assert.equal(/dias seguidos/i.test(homeSrc), false);
     assert.equal(/Temas &amp; Aparência|Temas & Aparência/i.test(homeSrc), false);
     const rouletteMatches = homeSrc.match(/setRouletteOpen\(true\)/g) || [];
-    assert.equal(
-      rouletteMatches.length,
-      1,
-      'Botão de sortear da fila deve aparecer apenas UMA vez na Home'
+    assert.ok(
+      rouletteMatches.length <= 1,
+      'Home não deve duplicar botões de sortear da fila'
     );
   });
 

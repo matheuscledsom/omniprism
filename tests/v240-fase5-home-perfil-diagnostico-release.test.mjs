@@ -118,11 +118,6 @@ describe('OMNIPRISM v2.4.0 — Fase 5.1: Home cross-domain, acoes rapidas + Desf
     assert.equal(musicScope.queuedItems.length, 1);
     assert.equal(musicScope.queuedItems[0].id, 'm1');
 
-    const homeSrc = readSrc('src/screens/HomeScreen.jsx');
-    assert.match(homeSrc, /const OracleWidget = lazy\(/);
-    assert.match(homeSrc, /<OracleWidget/);
-    assert.match(homeSrc, /activeDomain=\{homeFilterDomain === 'all' \? activeDomain : homeFilterDomain\}/);
-
     const oracleSrc = readSrc('src/components/OracleWidget.jsx');
     assert.match(oracleSrc, /getOracleConfigForDomain/);
     assert.match(oracleSrc, /scopeOracleItemsForDomain/);
