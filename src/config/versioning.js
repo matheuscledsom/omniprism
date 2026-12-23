@@ -27,7 +27,7 @@ export const CODICE_RELEASE = {
   releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.14.0 (Redesign da Catalogação, Review Rica por Mundo & Organização Inteligente): captura relâmpago em 1 toque (+ Fila / + Agora) com toast Desfazer e Completar ficha; camada detalhada específica por mundo estilo iOS (worldCatalogSchema.js lazy para Cinema/Séries/Anime, Livros, Games e Música); Review Rica modular (RichReviewComposerSheet.jsx lazy) com sub-critérios 0–5 por mundo, média sugerida em 1 toque, tags de sentimento, citação marcante, toggle Contém spoilers (ocultando texto na Ficha e Perfil) e integração direta com Publicar no Perfil e Cartão Glass; e Organização Inteligente na Estante (smartCollectionsEngine.js lazy) com 5 coleções automáticas (Próximos da Fila, Parados há +30 dias, Favoritos 5 estrelas, Com Review / Citação e Desistidos), prioridade no topo da fila e triagem em lote, mantendo RELATIONAL_DB_VERSION = 6.',
+    'OmniPrism v2.15.0 (Pastas & Mundinhos Visuais Multi-Mundo): modelo unificado de pastas visuais multi-mundo (visualCollectionsModel.js lazy) e extrator de paleta adaptativa com contraste WCAG AA em Claro e OLED Escuro (collectionPaletteService.js lazy); cartões mundinho em Faixa Peek e Mosaico 2x2 com sinalização por capa, proporção 1:1 para Música e 2:3 para os demais mundos, ritmo condicional apenas quando há prazo e ações de long-press com proteção contra scroll; nova visão Pastas na Estante com filtros em 1 linha, seção Fixadas (máx. 3), Concluídas recolhida e criador/atribuidor em 1 passo; pontes com v2.14.0 no Adicionar, Ficha da Obra (zero inputs em modo leitura), Biblioteca, Busca Global e Share Studio; e mensagem amigável para falhas de rede/projeto pausado no Supabase, mantendo RELATIONAL_DB_VERSION = 6.',
 };
 
 export const RELEASE_HISTORY = [
@@ -38,6 +38,20 @@ export const RELEASE_HISTORY = [
     releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Pastas & Mundinhos Visuais Multi-Mundo (P1–P3): schema VisualFolder unificado, paleta adaptativa por capa (canvas 16x16 + cache LRU), cartões em Faixa Peek e Mosaico 2x2, filtros em 1 linha na Estante e criador em 1 passo.',
+      'Pontes com a v2.14.0 (P4): atalho Pasta no toast de captura rápida, chips clicáveis na Ficha da Obra, atribuição em lote na Estante, cartões na Biblioteca, busca global de pastas/sagas e Share Studio editorial (1:1 automático para Música).',
+      'Auditoria & Resiliência (P5): proteção de scroll vs long-press (> 8px), poda automática de órfãos, teto de 3 fixadas, 0 referências estáticas no bundle inicial e mensagem amigável para erros de conexão/Supabase pausado.',
+    ],
+  },
+  {
+    version: '2.14.0',
+    codename: '',
+    label: 'v2.14.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.14.0 (Redesign da Catalogação, Review Rica por Mundo & Organização Inteligente): captura relâmpago em 1 toque (+ Fila / + Agora) com toast Desfazer e Completar ficha; camada detalhada específica por mundo estilo iOS (worldCatalogSchema.js lazy para Cinema/Séries/Anime, Livros, Games e Música); Review Rica modular (RichReviewComposerSheet.jsx lazy) com sub-critérios 0–5 por mundo, média sugerida em 1 toque, tags de sentimento, citação marcante, toggle Contém spoilers (ocultando texto na Ficha e Perfil) e integração direta com Publicar no Perfil e Cartão Glass; e Organização Inteligente na Estante (smartCollectionsEngine.js lazy) com 5 coleções automáticas (Próximos da Fila, Parados há +30 dias, Favoritos 5 estrelas, Com Review / Citação e Desistidos), prioridade no topo da fila e triagem em lote, mantendo RELATIONAL_DB_VERSION = 6.',
     highlights: [
       'Captura Relâmpago & Campos por Mundo (C1): botões 1-toque + Fila e + Agora na busca, link e ISBN com toast Completar ficha / Desfazer; schema exclusivo por mundo (worldCatalogSchema.js lazy) com chips e seletores iOS.',
       'Review Rica & Modular por Mundo (C2): RichReviewComposerSheet.jsx (lazy) com 4 sub-critérios 0–5 por mundo, média sugerida opcional sem sobrescrever nota própria, tags de sentimento, citação marcante, flag hasSpoiler com bloqueio por padrão na Ficha e Perfil, e atalhos Salvar / Publicar no Perfil / Gerar Cartão Glass.',

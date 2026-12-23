@@ -17,6 +17,13 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.15.0] - 2026-12-22
+
+**Resumo:** OmniPrism v2.15.0 — Pastas & Mundinhos Visuais Multi-Mundo:
+- **Modelo Unificado & Paleta Adaptativa (`P1`):** `src/lib/visualCollectionsModel.js` (lazy) com schema `VisualFolder`, teto de 3 pastas fixadas, merge idempotente, poda de IDs órfãos, projeção automática de sagas por `universeId`, proporção `1:1` para Música vs `2:3` para os demais mundos e ritmo condicional apenas com `targetDate`; `src/services/collectionPaletteService.js` (lazy) com amostragem em canvas `16x16`, cache LRU (`<= 120`) e tokens WCAG AA (`>= 4.5:1`) em Claro e OLED Escuro.
+- **Cartão "Mundinho" & Visão Pastas (`P2`–`P3`):** `CollectionWorldCard.jsx` com faixa horizontal *peek*, modo alternativo `Mosaico 2x2`, sinalização por capa estilo álbum de figurinhas e ações de long-press protegidas contra scroll (`> 8px`); nova visão `Pastas` na Estante (`CollectionsShelfView.jsx`), folha `CollectionDetailSheet.jsx` com reordenação `Subir`/`Descer` e criador/atribuidor em 1 passo (`CreateOrEditCollectionSheet.jsx`).
+- **Pontes com v2.14.0, Share Studio & Auditoria (`P4`–`P5`):** atalho `Pasta` no toast do `+ Adicionar`, chips clicáveis na Ficha da Obra (zero `<input>` em modo leitura), atribuição em lote na Estante, integração com a Biblioteca, Busca Global de pastas/sagas, Share Studio para pastas (`1:1` automático para Música) e mensagem amigável para erros de rede/Supabase pausado (`formatCloudAuthErrorMessage`), mantendo `RELATIONAL_DB_VERSION = 6` e zero alterações SQL.
+
 ## [2.14.0] - 2026-12-22
 
 **Resumo:** OmniPrism v2.14.0 — Redesign da Catalogação, Review Rica por Mundo & Organização Inteligente:
