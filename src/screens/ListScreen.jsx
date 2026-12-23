@@ -1843,19 +1843,19 @@ export function ListScreen({
         {/* Elemento 1: Cabeçalho editorial único (Estante + Obras|Pastas ao lado do título + ações) */}
         <header
           data-testid="estante-header"
-          className="flex items-center justify-between gap-2 pt-0.5"
+          className="flex items-center justify-between gap-1.5 pt-0.5"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="min-w-0">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="min-w-0 shrink-0">
               <h1
-                className="truncate font-editorial text-2xl font-bold tracking-tight text-ink sm:text-[28px]"
+                className="font-editorial text-xl font-bold tracking-tight text-ink sm:text-[28px]"
                 style={{ lineHeight: 1.12 }}
               >
                 {list.title}
               </h1>
               <p
                 data-testid="estante-header-subtitle"
-                className="mt-0.5 truncate text-xs font-medium tabular-nums text-subtle"
+                className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-subtle sm:text-xs"
               >
                 {selectedWorldDisplayLabel} · {filteredAndSortedItems.length}{' '}
                 {filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}
@@ -1864,13 +1864,14 @@ export function ListScreen({
 
             <NativeSegmentedControl
               ariaLabel="Modo da Estante"
+              compact
               value={shelfSection}
               onChange={(next) => {
                 if (!next) return;
                 hapticTap();
                 setShelfSection(next);
               }}
-              className="w-[136px] shrink-0 sm:w-[160px]"
+              className="w-[132px] shrink-0 sm:w-[156px]"
               options={[
                 { value: 'works', label: 'Obras' },
                 { value: 'folders', label: 'Pastas' },

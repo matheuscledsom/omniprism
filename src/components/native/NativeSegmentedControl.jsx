@@ -16,6 +16,7 @@ export function NativeSegmentedControl({
   onChange,
   ariaLabel = 'Seletor de segmentos',
   reducedMotion = null,
+  compact = false,
   className = '',
 }) {
   const safeOptions = Array.isArray(options) ? options : [];
@@ -93,7 +94,9 @@ export function NativeSegmentedControl({
               onChange?.(optValue);
             }}
             onKeyDown={(e) => handleKeyDown(e, idx)}
-            className="native-touch-target native-subhead relative z-10 flex min-h-[44px] min-w-[44px] items-center justify-center truncate rounded-[8px] px-2 font-medium"
+            className={`native-touch-target relative z-10 flex min-h-[44px] min-w-[44px] items-center justify-center truncate rounded-[8px] font-medium ${
+              compact ? 'px-1.5 text-xs' : 'native-subhead px-2'
+            }`}
             style={{
               color: isSelected
                 ? 'var(--native-text-primary)'
