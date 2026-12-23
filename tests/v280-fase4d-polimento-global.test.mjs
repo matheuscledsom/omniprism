@@ -73,11 +73,12 @@ describe('OMNIPRISM v2.8.0 — Fase 4D: Polimento Global, Acessibilidade, Limpez
 
   it('3. harmoniza HomeScreen, StatsScreen e ProfileScreen com primitivos nativos preservando invariantes', () => {
     const homeSrc = readText('src/screens/HomeScreen.jsx');
+    const carouselSrc = readText('src/components/home/HomeCoverCarousel.jsx');
     assert.match(homeSrc, /NativeSkeleton/);
-    assert.match(homeSrc, /NativeEmptyState/);
+    assert.match(homeSrc, /HomeHeroSpotlight/);
     assert.match(homeSrc, /hapticTap/);
     assert.match(homeSrc, /hapticSuccess/);
-    assert.match(homeSrc, /data-horizontal-carousel="true"/);
+    assert.match(carouselSrc, /data-horizontal-carousel="true"/);
 
     const statsSrc = readText('src/screens/StatsScreen.jsx');
     assert.match(statsSrc, /NativeEmptyState/);

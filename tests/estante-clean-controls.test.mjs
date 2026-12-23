@@ -299,10 +299,10 @@ describe('OMNIPRISM — Redesign Editorial da Barra de Controles da Estante (4 M
       assert.match(html, /data-testid="estante-header-subtitle"/);
       assert.match(html, /data-testid="estante-add-btn"/);
 
-      // Seletor de mundos no estilo abas editoriais com indicador ativo nítido
+      // Seletor de mundos compacto em pílula ativa + ícones (v2.16.0 D1)
       assert.match(html, /data-testid="domain-switcher-tabs"/);
-      assert.match(html, /data-variant="editorial-tabs"/);
-      assert.match(html, /data-active-indicator="true"/);
+      assert.match(html, /data-variant="editorial-pill-dock"/);
+      assert.match(html, /aria-selected="true"/);
 
       // ZERO 2ª fileira permanente de chips contextuais duplicando status
       assert.equal(
@@ -608,7 +608,7 @@ describe('OMNIPRISM — Redesign Editorial da Barra de Controles da Estante (4 M
 
     // Alternador compacto mobile (>= 44px) e grupo desktop
     const listSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/screens/ListScreen.jsx'), 'utf8');
-    assert.match(listSrc, /data-testid="estante-view-mode-cycle"/);
+    assert.match(listSrc, /data-testid="estante-grid-list-toggle"/);
     assert.match(listSrc, /aria-label="Modo de visualização"/);
   });
 });

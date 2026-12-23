@@ -125,7 +125,7 @@ export function resolveNativeShellScreenMeta(activeTab = 'home', activeDomainMet
   const worldLabel = activeDomainMeta?.label || activeDomainMeta?.shortLabel || 'OmniPrism';
   switch (activeTab) {
     case 'home':
-      return { title: 'Início', subtitle: worldLabel };
+      return { title: 'Início', subtitle: '' };
     case 'list':
       return { title: 'Estante', subtitle: worldLabel };
     case 'library':

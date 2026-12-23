@@ -104,7 +104,8 @@
       "--native-surface-fill",
       "--native-surface-fill-strong",
       "--native-surface-chrome-solid",
-      "--native-surface-chrome-translucent"
+      "--native-surface-chrome-translucent",
+      "--native-surface-tabbar-translucent"
     ],
     "text": [
       "--native-text-primary",

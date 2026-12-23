@@ -24,10 +24,10 @@ export const CODICE_RELEASE = {
   version: OMNIPRISM_VERSION,
   codename: '',
   label: OMNIPRISM_VERSION_LABEL,
-  releaseType: 'patch',
+  releaseType: 'minor',
   date: '2026-12',
   summary:
-    'OmniPrism v2.15.2 (Hotfix Capas das Pastas & Restauração do Lembrete de Check-in): corrigidos os 4 usos de CoverImage nas Pastas (CollectionWorldCard, CollectionDetailSheet e CreateOrEditCollectionSheet) para CoverArt; ao restaurar um backup v2, checkInReminder agora é gravado em localStorage (omniprism_checkin_reminder_v1) via saveCheckInReminderConfig; campos locais do aparelho (lastNotifiedKey e dismissedDateKey) não são exportados e são preservados na restauração; backups sem lembrete mantêm a configuração atual intacta, com RELATIONAL_DB_VERSION = 6 e zero alterações SQL.',
+    'OmniPrism v2.16.0 (Redesign Editorial do Início e da Estante): navegação mais limpa com barra inferior >= 96% + blur, DomainSwitcherBar compacto em pílula ativa + ícones que cabem em 360px, Obras|Pastas ao lado do título da Estante, barra de Status em linha única com snap-x e ponto colorido ocultando contagens 0 e remoção do subtítulo redundante no Início; Início editorial com destaque adaptativo por capa (CoverArt + extractAdaptiveTintFromCover), botão único de avanço com confirmação e Desfazer, carrosséis lazy abaixo da dobra com efeito peek, prioridade estrita de 1 banner por vez, ritmo semanal em linha discreta e View Transitions respeitando reduzir movimento; Estante com botão Grade|Lista reconhecível, nota pequena sobre a capa na Grade e linha única de detalhes deduplicada na Lista, mantendo RELATIONAL_DB_VERSION = 6 e zero alterações SQL.',
 };
 
 export const RELEASE_HISTORY = [
@@ -35,9 +35,23 @@ export const RELEASE_HISTORY = [
     version: OMNIPRISM_VERSION,
     codename: '',
     label: OMNIPRISM_VERSION_LABEL,
-    releaseType: 'patch',
+    releaseType: 'minor',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Navegação & Base (D1): barra inferior com fundo >= 96% + blur, toasts acima da barra, DomainSwitcherBar em pílula ativa + ícones em 360px, Obras|Pastas ao lado do título da Estante, Status com snap-x + ponto colorido sem caixas e remoção do subtítulo do Início.',
+      'Início Editorial (D2): HomeHeroSpotlight com capa grande e cor adaptativa dissolvendo no fundo, 1 botão de avanço com confirmação + Desfazer, carrosséis lazy (Outras em andamento até 10 + Próximos da fila) com efeito peek, ritmo semanal em 1 linha, prioridade máxima de 1 banner por vez e View Transitions.',
+      'Estante Refinada (D3): alternador Grade|Lista reconhecível com aria-label, nota compacta sobre a capa na Grade (2:3 / 1:1 em Música) e Lista com capa maior + helper puro anti-repetição (listRowMetadata.js).',
+    ],
+  },
+  {
+    version: '2.15.2',
+    codename: '',
+    label: 'v2.15.2',
+    releaseType: 'patch',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.15.2 (Hotfix Capas das Pastas & Restauração do Lembrete de Check-in): corrigidos os 4 usos de CoverImage nas Pastas (CollectionWorldCard, CollectionDetailSheet e CreateOrEditCollectionSheet) para CoverArt; ao restaurar um backup v2, checkInReminder agora é gravado em localStorage (omniprism_checkin_reminder_v1) via saveCheckInReminderConfig; campos locais do aparelho (lastNotifiedKey e dismissedDateKey) não são exportados e são preservados na restauração; backups sem lembrete mantêm a configuração atual intacta, com RELATIONAL_DB_VERSION = 6 e zero alterações SQL.',
     highlights: [
       'Capas das Pastas corrigidas: CollectionWorldCard (Faixa e Mosaico 2x2), CollectionDetailSheet e CreateOrEditCollectionSheet agora usam <CoverArt item={...} /> com aspectRatio e className preservados.',
       'Restauração de checkInReminder no backup v2: gravação automática em localStorage (omniprism_checkin_reminder_v1) via saveCheckInReminderConfig nos fluxos de importação e restauração segura.',

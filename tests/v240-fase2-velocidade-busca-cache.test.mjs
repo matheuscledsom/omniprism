@@ -261,7 +261,7 @@ describe('OMNIPRISM v2.4.0 — Fase 2.2 & 2.3: Imagens 2:3/1:1, Paginacao >200, 
     assert.match(coverSrc, /aspect-\[2\/3\]/);
     assert.match(coverArtSrc, /inferDomainFromWork/);
     assert.match(coverArtSrc, /memo\(/);
-    assert.match(workCardSrc, /domain === 'music' \? 'aspect-square' : 'aspect-\[2\/3\]'/);
+    assert.match(workCardSrc, /aspectRatio=\{domain === 'music' \? '1:1' : '2:3'\}/);
   });
 
   it('ativa paginacao incremental no Acervo somente acima de 200 itens com IntersectionObserver', () => {

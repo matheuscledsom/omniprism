@@ -13,6 +13,7 @@ export const HomeWeeklyRhythmCard = memo(function HomeWeeklyRhythmCard({
   dailyLogs = {},
   domainFilter = 'all',
   bookReadingSessionsOverride = null,
+  compactLine = false,
 }) {
   const [loadedBookSessions, setLoadedBookSessions] = useState([]);
 
@@ -47,6 +48,37 @@ export const HomeWeeklyRhythmCard = memo(function HomeWeeklyRhythmCard({
       }),
     [items, effectiveBookSessions, readingSessions, dailyLogs, domainFilter]
   );
+
+  if (compactLine) {
+    const activePillars = (summary.pillars || [])
+      .filter((p) => p.active && p.value)
+      .slice(0, 3)
+      .map((p) => `${p.label}: ${p.value}`);
+    return (
+      <section
+        data-testid="home-weekly-rhythm-card"
+        data-variant="compact-line"
+        aria-label="Seu Ritmo semanal"
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line/60 pt-3 text-xs text-muted"
+      >
+        <div className="inline-flex min-w-0 items-center gap-1.5">
+          <Activity className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} />
+          <span className="font-semibold text-ink">Ritmo semanal</span>
+          <span
+            data-testid="home-weekly-rhythm-days"
+            className="tabular-nums font-medium text-muted"
+          >
+            · {summary.activeDaysCount}/7 dias
+          </span>
+        </div>
+        <p className="truncate text-[11px] tabular-nums text-subtle">
+          {activePillars.length > 0
+            ? activePillars.join(' · ')
+            : 'Sem registros nos últimos 7 dias'}
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section

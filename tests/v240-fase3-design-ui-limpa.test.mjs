@@ -45,7 +45,7 @@ describe('OMNIPRISM v2.4.0 — Fase 3: Direcao de Arte (docs/DESIGN.md) e UI Lim
     assert.equal(cardSrc.includes('catalog-format-badge'), false);
     assert.match(cardSrc, /const isInProgress = item\.status === 'playing' \|\| item\.status === 'rewatching'/);
     assert.match(cardSrc, /\{isInProgress && itemPct > 0 && \(/);
-    assert.match(cardSrc, /StarRatingDisplay/);
+    assert.match(cardSrc, /data-testid="work-card-cover-rating"/);
     assert.match(cardSrc, /font-editorial/);
   });
 

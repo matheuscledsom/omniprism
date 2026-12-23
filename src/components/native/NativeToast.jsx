@@ -159,7 +159,7 @@ export function NativeToast({
   return (
     <div
       className="pointer-events-none fixed inset-x-0 z-[70] mx-auto max-w-md px-4"
-      style={{ bottom: 'calc(76px + var(--native-safe-bottom))' }}
+      style={{ bottom: 'calc(84px + var(--native-safe-bottom, 0px))' }}
     >
       <div className="pointer-events-auto">{toastNode}</div>
     </div>

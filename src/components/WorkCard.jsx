@@ -1,4 +1,4 @@
-import { Bookmark, Check } from 'lucide-react';
+import { Bookmark, Check, Star } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   getStatusConfig,
@@ -6,12 +6,12 @@ import {
   inferDomainFromWork,
 } from '../config/domainConfig';
 import { getOneTapCardQuickAction } from '../lib/quickProgressMeta';
+import { formatStarsNumber, resolveWorkRatingState } from '../lib/ratingModel';
 import {
   calculateWorkProgress,
   getDisplayTitles,
 } from '../utils/backlogHelpers';
 import { CoverArt } from './CoverArt';
-import { StarRatingDisplay } from './StarRatingPicker';
 
 export const WorkCard = memo(function WorkCard({
   item,
@@ -40,6 +40,11 @@ export const WorkCard = memo(function WorkCard({
   const titles = getDisplayTitles(item, titleMode);
   const creatorLabel =
     item.creator || item.director || item.studio || item.author || getWorkTypeLabel(item, domain);
+  const ratingState = resolveWorkRatingState(item);
+  const ratingBadgeValue =
+    ratingState?.hasConfirmedRating && ratingState?.stars !== null
+      ? formatStarsNumber(ratingState.stars)
+      : null;
 
   useEffect(() => {
     return () => {
@@ -109,10 +114,22 @@ export const WorkCard = memo(function WorkCard({
               item={item}
               compact
               priority={priority}
-              className={`${domain === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full rounded-[6px] transition-transform duration-150 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-[1.015] ${
+              aspectRatio={domain === 'music' ? '1:1' : '2:3'}
+              className={`w-full rounded-[6px] transition-transform duration-150 motion-reduce:transition-none motion-reduce:transform-none group-hover:scale-[1.015] ${
                 selected ? 'ring-2 ring-accent' : ''
               }`}
             />
+
+            {ratingBadgeValue && (
+              <span
+                data-testid="work-card-cover-rating"
+                aria-label={`Nota ${ratingBadgeValue} de 5`}
+                className="pointer-events-none absolute right-1.5 top-2 inline-flex items-center gap-0.5 rounded-[6px] bg-black/75 px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-white"
+              >
+                <Star className="h-2.5 w-2.5 shrink-0 fill-current text-accent" strokeWidth={1.5} aria-hidden="true" />
+                <span>{ratingBadgeValue}</span>
+              </span>
+            )}
 
             {/* Indicador fino de status no topo extremo (sem poluir a capa) */}
             <div
@@ -195,9 +212,6 @@ export const WorkCard = memo(function WorkCard({
           <p className="truncate text-[10px] italic text-subtle">{titles.secondary}</p>
         )}
         <p className="truncate text-[11px] text-muted">{creatorLabel}</p>
-        <div className="min-w-0 pt-0.5 opacity-90 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-          <StarRatingDisplay work={item} size="sm" compact showNumeric />
-        </div>
       </button>
     </div>
   );

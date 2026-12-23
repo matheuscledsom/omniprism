@@ -101,6 +101,7 @@
     --native-surface-fill-strong: color-mix(in srgb, var(--text-primary) 13%, transparent);
     --native-surface-chrome-solid: var(--bg-canvas, var(--bg-app));
     --native-surface-chrome-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 82%, transparent);
+    --native-surface-tabbar-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 96%, transparent);
 
     --native-text-primary: var(--text-primary);
     --native-text-secondary: var(--text-muted);
@@ -145,6 +146,7 @@
     --native-surface-fill: color-mix(in srgb, var(--text-primary) 5%, transparent);
     --native-surface-fill-strong: color-mix(in srgb, var(--text-primary) 10%, transparent);
     --native-surface-chrome-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 84%, transparent);
+    --native-surface-tabbar-translucent: color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 96%, transparent);
 
     --native-domain-cinema-accent: #9B3E00;
     --native-domain-cinema-contrast: #FFFFFF;
@@ -353,6 +355,9 @@
       background-color: var(--native-surface-chrome-translucent);
       backdrop-filter: saturate(180%) blur(20px);
       -webkit-backdrop-filter: saturate(180%) blur(20px);
+    }
+    .native-chrome-tabbar {
+      background-color: var(--native-surface-tabbar-translucent);
     }
   }
 

@@ -17,6 +17,15 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.16.0] - 2026-12-22
+
+**Resumo:** OmniPrism v2.16.0 — Redesign Editorial do Início e da Estante:
+- **Navegação & Chrome (`D1`):** barra inferior (`NativeTabBar` e `BottomNav`) com fundo `>= 96%` pelos tokens + blur e conteúdo/toasts acima dela; `DomainSwitcherBar` compacto abrindo apenas o mundo ativo em pílula (ícone, nome e contagem na cor do mundo) e os demais como ícones com `aria-label` cabendo em `360px`; `Obras | Pastas` compacto ao lado do título da Estante; barra de Status em linha única com `snap-x`, ponto colorido sem caixas, ocultando contagem `0` (exceto "Todos" e selecionado) e esmaecimento apenas se houver rolagem; removido subtítulo redundante no Início.
+- **Início Editorial (`D2`):** destaque (`HomeHeroSpotlight.jsx`) com capa grande (`CoverArt` `priority`, `1:1` em Música), fundo com cor adaptativa da capa dissolvendo no app (`extractAdaptiveTintFromCover` + cor reserva), barra fina e 1 botão de avanço com confirmação de conclusão e **Desfazer** (com fallback para próximo da fila ou convite para adicionar); carrosséis lazy (`HomeCoverCarousel.jsx`) com efeito *peek* para *Outras em andamento* (até 10 + *Ver todos*) e *Próximos da fila*; ritmo semanal discreto em 1 linha (`HomeWeeklyRhythmCard` `compactLine`); no máximo 1 banner por vez (`backup > check-in > instalar`); e transição capa → ficha via `runSafeViewTransition`.
+- **Estante (`D3`):** botão `Grade | Lista` reconhecível com `aria-label` preservando escolha salva e paginação em lotes; Grade com capas `2:3` (`1:1` em Música), nota pequena sobre a capa e progresso na base; Lista com capa maior, título, linha única de detalhes deduplicada (`buildDeduplicatedListDetailLine` contra `"Metal · Metal"`, `"Físico · Físico"` e páginas duplicadas) e status, mantendo `RELATIONAL_DB_VERSION = 6` e zero alterações SQL.
+
+---
+
 ## [2.15.2] - 2026-12-22
 
 **Resumo:** OmniPrism v2.15.2 — Hotfix nas capas das Pastas e na restauração de `checkInReminder` em backup v2:
