@@ -2182,6 +2182,26 @@ export async function getActiveSupabaseSession({ client = null, storage = null }
   }
 }
 
+export function formatCloudAuthErrorMessage(rawError) {
+  const msg = String(
+    typeof rawError === 'string' ? rawError : rawError?.message || ''
+  ).trim();
+  if (/invalid login credentials/i.test(msg)) {
+    return 'E-mail ou senha inválidos.';
+  }
+  if (/email not confirmed/i.test(msg)) {
+    return 'Confirme seu e-mail antes de entrar na conta.';
+  }
+  if (
+    /failed to fetch|err_name_not_resolved|networkerror|fetch failed|load failed|network request failed|enotfound|etimedout/i.test(
+      msg
+    )
+  ) {
+    return 'Não foi possível conectar ao servidor da nuvem. Verifique sua internet, extensões bloqueadoras ou se o projeto no Supabase está pausado (Resume). Seus dados locais continuam salvos.';
+  }
+  return msg || 'Não foi possível entrar na conta.';
+}
+
 export async function signInWithEmailPassword(
   { email, password },
   { client = null, storage = null } = {}
@@ -2208,13 +2228,7 @@ export async function signInWithEmailPassword(
       password,
     });
     if (error) {
-      const msg = String(error.message || '');
-      const friendly = /invalid login credentials/i.test(msg)
-        ? 'E-mail ou senha inválidos.'
-        : /email not confirmed/i.test(msg)
-          ? 'Confirme seu e-mail antes de entrar na conta.'
-          : msg || 'Não foi possível entrar na conta.';
-      return { ok: false, error: friendly };
+      return { ok: false, error: formatCloudAuthErrorMessage(error) };
     }
     // Solicita persistência do navegador sem duplicar refresh token no IndexedDB
     requestPersistentBrowserStorage().catch(() => {});
@@ -2226,7 +2240,7 @@ export async function signInWithEmailPassword(
   } catch (err) {
     return {
       ok: false,
-      error: err?.message || 'Falha de rede ao conectar no Supabase.',
+      error: formatCloudAuthErrorMessage(err),
     };
   }
 }

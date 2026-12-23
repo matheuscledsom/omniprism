@@ -150,6 +150,7 @@ function StripCoverTile({
   const pressTimerRef = useRef(null);
   const startPointRef = useRef(null);
   const longPressedRef = useRef(false);
+  const movedDuringPressRef = useRef(false);
 
   const dom = inferDomainFromWork(work);
   const status = String(work.status || 'queued').toLowerCase();
@@ -195,6 +196,10 @@ function StripCoverTile({
       data-testid={`collection-cover-tile-${work.id}`}
       data-next-up={isNextUp ? 'true' : undefined}
       onClick={() => {
+        if (movedDuringPressRef.current) {
+          movedDuringPressRef.current = false;
+          return;
+        }
         if (longPressedRef.current) {
           longPressedRef.current = false;
           return;
@@ -212,6 +217,7 @@ function StripCoverTile({
       }}
       onPointerDown={(e) => {
         longPressedRef.current = false;
+        movedDuringPressRef.current = false;
         clearPressTimer();
         startPointRef.current = { x: e.clientX, y: e.clientY };
         pressTimerRef.current = setTimeout(() => {
@@ -221,13 +227,14 @@ function StripCoverTile({
         }, LONG_PRESS_DELAY_MS);
       }}
       onPointerMove={(e) => {
-        if (!pressTimerRef.current || !startPointRef.current) return;
+        if (!startPointRef.current) return;
         if (
           shouldCancelLongPressOnMove(startPointRef.current, {
             x: e.clientX,
             y: e.clientY,
           })
         ) {
+          movedDuringPressRef.current = true;
           clearPressTimer();
         }
       }}
