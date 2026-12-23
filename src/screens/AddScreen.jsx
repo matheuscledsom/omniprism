@@ -173,6 +173,7 @@ export function AddScreen({
   onAddItem,
   onUpdateItem,
   onRemoveItem = null,
+  onOpenAssignToFolder = null,
   onSelectExisting,
   onBack = null,
   requestedSearchQuery = '',
@@ -927,6 +928,13 @@ export function AddScreen({
           label: 'Completar ficha',
           onClick: () => handleOpenCompleteExistingDraft(finalItem),
         },
+        tertiaryAction:
+          typeof onOpenAssignToFolder === 'function'
+            ? {
+                label: 'Pasta',
+                onClick: () => onOpenAssignToFolder(finalItem),
+              }
+            : null,
         action: onRemoveItem
           ? {
               label: 'Desfazer',

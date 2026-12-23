@@ -43,6 +43,7 @@ export function ToastProvider({ children }) {
       duration = 3200,
       action = null,
       secondaryAction = null,
+      tertiaryAction = null,
     } = {}) => {
       if (!message) return;
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -63,7 +64,7 @@ export function ToastProvider({ children }) {
 
       setToasts((prev) => [
         ...prev.slice(-2),
-        { id, message, type, action, secondaryAction },
+        { id, message, type, action, secondaryAction, tertiaryAction },
       ]);
 
       if (duration > 0) {
@@ -98,6 +99,8 @@ export function ToastProvider({ children }) {
                 onUndo={toast.action?.onClick || null}
                 secondaryLabel={toast.secondaryAction?.label || ''}
                 onSecondary={toast.secondaryAction?.onClick || null}
+                tertiaryLabel={toast.tertiaryAction?.label || ''}
+                onTertiary={toast.tertiaryAction?.onClick || null}
                 onDismiss={() => dismissToast(toast.id)}
                 durationMs={0}
               />

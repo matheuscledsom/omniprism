@@ -54,30 +54,14 @@ import { NativeContextMenu } from './native/NativeContextMenu';
 import { NativeGroupedList, NativeRow } from './native/NativeGroupedList';
 import { ensureWorkDetailSectionsRegistered, renderFallbackWorkSections } from './work/sections';
 
-const EntitySheetModal = lazy(() =>
-  import('./EntitySheetModal').then((m) => ({ default: m.EntitySheetModal }))
-);
-const WorkEditSheet = lazy(() =>
-  import('./work/WorkEditSheet').then((m) => ({ default: m.WorkEditSheet }))
-);
-const WorkManualLinkSheet = lazy(() =>
-  import('./work/WorkManualLinkSheet').then((m) => ({ default: m.WorkManualLinkSheet }))
-);
-const WorkAchievementsSheet = lazy(() =>
-  import('./work/WorkAchievementsSheet').then((m) => ({ default: m.WorkAchievementsSheet }))
-);
-const WorkReexperienceSheet = lazy(() =>
-  import('./work/WorkReexperienceSheet').then((m) => ({ default: m.WorkReexperienceSheet }))
-);
-const WorkShareCardModal = lazy(() =>
-  import('./work/WorkShareCardModal').then((m) => ({ default: m.WorkShareCardModal }))
-);
-const RichReviewComposerSheet = lazy(() =>
-  import('./work/RichReviewComposerSheet').then((m) => ({ default: m.RichReviewComposerSheet }))
-);
-const OmniKindleSenderSheet = lazy(() =>
-  import('./library/OmniKindleSenderSheet').then((m) => ({ default: m.OmniKindleSenderSheet }))
-);
+const EntitySheetModal = lazy(() => import('./EntitySheetModal').then((m) => ({ default: m.EntitySheetModal })));
+const WorkEditSheet = lazy(() => import('./work/WorkEditSheet').then((m) => ({ default: m.WorkEditSheet })));
+const WorkManualLinkSheet = lazy(() => import('./work/WorkManualLinkSheet').then((m) => ({ default: m.WorkManualLinkSheet })));
+const WorkAchievementsSheet = lazy(() => import('./work/WorkAchievementsSheet').then((m) => ({ default: m.WorkAchievementsSheet })));
+const WorkReexperienceSheet = lazy(() => import('./work/WorkReexperienceSheet').then((m) => ({ default: m.WorkReexperienceSheet })));
+const WorkShareCardModal = lazy(() => import('./work/WorkShareCardModal').then((m) => ({ default: m.WorkShareCardModal })));
+const RichReviewComposerSheet = lazy(() => import('./work/RichReviewComposerSheet').then((m) => ({ default: m.RichReviewComposerSheet })));
+const OmniKindleSenderSheet = lazy(() => import('./library/OmniKindleSenderSheet').then((m) => ({ default: m.OmniKindleSenderSheet })));
 
 function formatLinkedBookSentSummary(book) {
   if (!book || typeof book !== 'object') return '';
@@ -138,23 +122,11 @@ export function computeNextTop4Patch(item, allItems = []) {
 }
 
 export function WorkDetailPage({
-  item,
-  allItems = [],
-  profile = null,
-  collections = [],
-  geminiKey = '',
-  tmdbKey = '',
-  omdbKey = '',
-  onClose,
-  onUpdateItem,
-  onSelectItem,
-  onQuickCatalogItem,
-  onToggleCollection,
-  onCreateCollection,
-  onRemoveItem,
-  onOpenJournal = null,
-  onSavedProfilePost = null,
-  onOpenGeminiSettings,
+  item, allItems = [], profile = null, collections = [], visualFolders = [],
+  geminiKey = '', tmdbKey = '', omdbKey = '', onClose, onUpdateItem,
+  onSelectItem, onQuickCatalogItem, onToggleCollection, onCreateCollection,
+  onOpenVisualFolder = null, onAssignToVisualFolder = null,
+  onRemoveItem, onOpenJournal = null, onSavedProfilePost = null, onOpenGeminiSettings,
 }) {
   ensureWorkDetailSectionsRegistered();
 
@@ -1391,6 +1363,18 @@ export function WorkDetailPage({
   };
 
   const entities = extractWorkEntities(item);
+  const memberVisualFolders = useMemo(() => {
+    const idStr = String(item?.id || '');
+    if (!idStr || !Array.isArray(visualFolders)) return [];
+    const byId = new Map((Array.isArray(allItems) ? allItems : []).map((w) => [String(w.id), w]));
+    return visualFolders
+      .filter((f) => f && !f.archived && Array.isArray(f.orderedWorkIds) && f.orderedWorkIds.some((wid) => String(wid) === idStr))
+      .map((f) => {
+        const works = f.orderedWorkIds.map((wid) => byId.get(String(wid))).filter(Boolean);
+        const done = works.filter((w) => w.status === 'completed' || w.status === 'finished').length;
+        return { folder: f, done, total: works.length };
+      });
+  }, [visualFolders, item?.id, allItems]);
 
   return (
     <div
@@ -1701,6 +1685,34 @@ export function WorkDetailPage({
                       <span>{ent.name}</span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {/* Chips clicáveis das Pastas Visuais + atalho + Pasta (modo leitura, zero input) */}
+              {(memberVisualFolders.length > 0 || typeof onAssignToVisualFolder === 'function') && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1" data-testid="work-visual-folder-chips">
+                  {memberVisualFolders.map(({ folder, done, total }) => (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => { hapticTap(); onOpenVisualFolder?.(folder); }}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-line bg-card px-3 py-1.5 text-xs font-medium tabular-nums text-ink hover:border-accent hover:text-accent"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+                      <span>{folder.name} · {done}/{total}</span>
+                    </button>
+                  ))}
+                  {typeof onAssignToVisualFolder === 'function' && (
+                    <button
+                      type="button"
+                      data-testid="work-add-to-folder-btn"
+                      onClick={() => { hapticTap(); onAssignToVisualFolder(item); }}
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-dashed border-line bg-app px-3 py-1.5 text-xs font-medium text-muted hover:border-accent hover:text-ink"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-accent" strokeWidth={1.6} />
+                      <span>Pasta</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

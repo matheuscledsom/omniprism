@@ -780,6 +780,35 @@ export function smartMergeBackup({
             ...(currentWorkspace.collections || []),
             ...(incomingSnapshot.collections || []),
           ]),
+      visualFolders: (() => {
+        const inc = Array.isArray(incomingSnapshot.visualFolders) ? incomingSnapshot.visualFolders : [];
+        if (forceReplace) return inc;
+        const curr = Array.isArray(currentWorkspace.visualFolders) ? currentWorkspace.visualFolders : [];
+        const map = new Map();
+        for (const f of curr) {
+          if (f?.id) map.set(String(f.id), f);
+        }
+        for (const f of inc) {
+          if (!f?.id) continue;
+          const id = String(f.id);
+          const prev = map.get(id);
+          if (!prev) {
+            map.set(id, f);
+          } else {
+            const pMs = Date.parse(prev.updatedAt || prev.createdAt || '') || 0;
+            const nMs = Date.parse(f.updatedAt || f.createdAt || '') || 0;
+            const win = nMs > pMs ? f : prev;
+            const lose = nMs > pMs ? prev : f;
+            map.set(id, {
+              ...win,
+              orderedWorkIds: Array.from(
+                new Set([...(win.orderedWorkIds || []), ...(lose.orderedWorkIds || [])])
+              ),
+            });
+          }
+        }
+        return Array.from(map.values());
+      })(),
       episodeEvaluations: Array.from(evalMap.values()),
       bookFiles: mergeById(currentWorkspace.bookFiles, incomingSnapshot.bookFiles),
       bookReadingSessions: mergeById(
@@ -1434,6 +1463,7 @@ export function saveEmergencyMirror({
   items = [],
   profile = null,
   collections = [],
+  visualFolders = [],
   streak = null,
   readingSessions = [],
   episodeEvaluations = [],
@@ -1451,6 +1481,7 @@ export function saveEmergencyMirror({
       items: compactItems,
       profile: compactMirrorProfile(profile),
       collections: normalizeCollectionList(collections),
+      visualFolders: Array.isArray(visualFolders) ? visualFolders : [],
       streak:
         streak && typeof streak === 'object'
           ? {
@@ -1501,6 +1532,7 @@ export function loadEmergencyMirror() {
       items: parsed.items,
       profile: parsed.profile || null,
       collections: normalizeCollectionList(parsed.collections),
+      visualFolders: Array.isArray(parsed.visualFolders) ? parsed.visualFolders : [],
       streak: parsed.streak || null,
       readingSessions: Array.isArray(parsed.readingSessions)
         ? parsed.readingSessions

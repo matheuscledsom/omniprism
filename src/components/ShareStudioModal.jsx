@@ -205,12 +205,16 @@ export function ShareStudioModal({
   onClose,
   items = [],
   collections = [],
+  visualFolders = [],
   initialOrigin = 'month',
   initialDomain = 'all',
   initialWorkId = null,
   initialSelectedIds = [],
   initialCollectionId = '',
   initialCollectionKind = 'catalog',
+  initialVisualFolder = null,
+  initialVisualFolderMetrics = null,
+  initialRatio = '',
   initialCaption = '',
   onSavedProfilePost = null,
   onUpdateWork = null,
@@ -221,7 +225,14 @@ export function ShareStudioModal({
   const [activeTab, setActiveTab] = useState('fundo');
   const [worldFilter, setWorldFilter] = useState(initialDomain || 'all');
   const [model, setModel] = useState('mosaic');
-  const [ratio, setRatio] = useState('story');
+  const [ratio, setRatio] = useState(() => {
+    if (initialRatio === '1:1' || initialRatio === 'square') return 'square';
+    if (initialRatio === 'post' || initialRatio === '4:5') return 'post';
+    if (initialOrigin === 'collection' && initialVisualFolderMetrics?.aspectVariant === 'square') {
+      return 'square';
+    }
+    return 'story';
+  });
   const [palette, setPalette] = useState('paper');
   const [selectedWorkId, setSelectedWorkId] = useState(initialWorkId || '');
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
@@ -351,6 +362,17 @@ export function ShareStudioModal({
     setOrigin(nextOrigin);
     setActiveTab('fundo');
     setWorldFilter(initialDomain || 'all');
+    const cleanInitRatio =
+      initialRatio === '1:1' || initialRatio === 'square'
+        ? 'square'
+        : initialRatio === 'post' || initialRatio === '4:5'
+          ? 'post'
+          : initialRatio === 'story' || initialRatio === '9:16'
+            ? 'story'
+            : nextOrigin === 'collection' && initialVisualFolderMetrics?.aspectVariant === 'square'
+              ? 'square'
+              : 'story';
+    setRatio(cleanInitRatio);
     const nextWorkId = initialWorkId || backlogItems[0]?.id || '';
     setSelectedWorkId(nextWorkId);
     setSelectedCollectionKey(
@@ -369,6 +391,12 @@ export function ShareStudioModal({
     const cleanInitialCaption = String(initialCaption || '').trim();
     if (cleanInitialCaption) {
       setCaption(nextOrigin === 'work' ? cleanInitialCaption : cleanInitialCaption.slice(0, 140));
+    } else if (nextOrigin === 'collection' && initialVisualFolderMetrics) {
+      const done = initialVisualFolderMetrics.completed ?? 0;
+      const tot = initialVisualFolderMetrics.effectiveTotal ?? initialVisualFolderMetrics.total ?? 0;
+      const avg = initialVisualFolderMetrics.averageRating;
+      const avgPart = avg !== null && avg !== undefined ? ` · média ${String(avg).replace('.', ',')}` : '';
+      setCaption(`${done}/${tot} concluídos${avgPart}`);
     } else if (nextOrigin === 'work' && targetWork) {
       setCaption(
         String(
@@ -497,7 +525,7 @@ export function ShareStudioModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (origin !== 'work' && ratio === 'square') {
+    if (origin !== 'work' && origin !== 'collection' && ratio === 'square') {
       setRatio('story');
     }
   }, [origin, ratio]);
@@ -511,6 +539,16 @@ export function ShareStudioModal({
 
   const allCollectionOptions = useMemo(() => {
     const out = [];
+    (Array.isArray(visualFolders) ? visualFolders : []).forEach((f) => {
+      if (!f?.id || f.archived) return;
+      out.push({
+        key: `visual-folder:${f.id}`,
+        kind: 'visual-folder',
+        id: f.id,
+        name: f.name || 'Pasta',
+        sourceLabel: 'Pastas',
+      });
+    });
     (Array.isArray(collections) ? collections : []).forEach((c) => {
       if (!c?.id) return;
       out.push({
@@ -532,7 +570,7 @@ export function ShareStudioModal({
       });
     });
     return out;
-  }, [collections, libraryCollections]);
+  }, [visualFolders, collections, libraryCollections]);
 
   useEffect(() => {
     if (origin === 'collection' && !selectedCollectionKey && allCollectionOptions.length > 0) {
@@ -582,6 +620,24 @@ export function ShareStudioModal({
     }
 
     const [kind, colId] = String(selectedCollectionKey || '').split(':');
+    if (kind === 'visual-folder' && colId) {
+      const targetFolder =
+        (initialVisualFolder && String(initialVisualFolder.id) === colId
+          ? initialVisualFolder
+          : (Array.isArray(visualFolders) ? visualFolders : []).find(
+              (f) => String(f.id) === colId
+            )) || null;
+      const orderedWorks = targetFolder
+        ? (Array.isArray(targetFolder.orderedWorkIds) ? targetFolder.orderedWorkIds : [])
+            .map((wid) => catalogById.get(String(wid)))
+            .filter(Boolean)
+        : [];
+      return {
+        title: targetFolder?.name || 'PASTA',
+        works: orderedWorks,
+      };
+    }
+
     if (kind === 'library' && colId) {
       const libCol = libraryCollections.find((c) => c.id === colId);
       const bookIds = new Set(Array.isArray(libCol?.bookIds) ? libCol.bookIds : []);
@@ -615,6 +671,8 @@ export function ShareStudioModal({
     libraryCollections,
     catalogById,
     collections,
+    visualFolders,
+    initialVisualFolder,
   ]);
 
   const multiOriginResolution = useMemo(() => {
@@ -1243,6 +1301,7 @@ export function ShareStudioModal({
               <canvas
                 ref={canvasRef}
                 data-testid="share-studio-preview-canvas"
+                aria-label={`Prévia do cartão: ${multiOriginResolution.title || 'Coleção'}`}
                 className="max-h-[420px] w-auto max-w-full rounded-[16px] shadow-lg"
                 style={{ aspectRatio: ratioMeta.aspectCss }}
               />
@@ -1286,7 +1345,11 @@ export function ShareStudioModal({
           <div className="w-full max-w-xs">
             <NativeSegmentedControl
               ariaLabel="Proporção do cartão"
-              options={origin === 'work' ? WORK_RATIO_OPTIONS : RATIO_OPTIONS}
+              options={
+                origin === 'work' || origin === 'collection'
+                  ? WORK_RATIO_OPTIONS
+                  : RATIO_OPTIONS
+              }
               value={ratio}
               onChange={(nextRatio) => {
                 setRatio(nextRatio);

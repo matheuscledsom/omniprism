@@ -157,6 +157,16 @@ const ShareStudioModal = lazy(() =>
     default: m.ShareStudioModal,
   }))
 );
+const CreateOrEditCollectionSheet = lazy(() =>
+  import('./components/collections/CreateOrEditCollectionSheet').then((m) => ({
+    default: m.CreateOrEditCollectionSheet,
+  }))
+);
+const CollectionDetailSheet = lazy(() =>
+  import('./components/collections/CollectionDetailSheet').then((m) => ({
+    default: m.CollectionDetailSheet,
+  }))
+);
 const AboutCreditsModal = lazy(() =>
   import('./components/AboutCreditsModal').then((m) => ({
     default: m.AboutCreditsModal,
@@ -318,6 +328,8 @@ export function App() {
     editingPost: null,
   });
   const [postsReadyForMirror, setPostsReadyForMirror] = useState(false);
+  const [globalFolderAssignWorkIds, setGlobalFolderAssignWorkIds] = useState(null);
+  const [globalFolderDetail, setGlobalFolderDetail] = useState(null);
   const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
   const [backupReminderTick, setBackupReminderTick] = useState(0);
 
@@ -541,6 +553,7 @@ export function App() {
     items,
     readingSessions,
     collections,
+    visualFolders,
     addItem,
     batchAddItems,
     updateItem,
@@ -552,6 +565,11 @@ export function App() {
     moveCollection,
     moveCollectionWork,
     toggleWorkCollection,
+    saveVisualFolder,
+    deleteVisualFolder,
+    togglePinVisualFolder,
+    assignWorksToVisualFolder,
+    reorderVisualFolderWorks,
     addReadingSession,
     replaceWorkspaceData,
     exportBackup,
@@ -3082,6 +3100,9 @@ export function App() {
                   onAddItem={handleAddItem}
                   onUpdateItem={handleUpdateItem}
                   onRemoveItem={handleRemoveItem}
+                  onOpenAssignToFolder={(work) => {
+                    if (work?.id) setGlobalFolderAssignWorkIds([String(work.id)]);
+                  }}
                   onSelectExisting={(item, coverEl) => handleOpenWorkDetail(item?.id, coverEl)}
                   onBack={() => handleChangeTabWithHistory('list')}
                   requestedSearchQuery={requestedAddQuery}
@@ -3095,6 +3116,7 @@ export function App() {
                   items={items}
                   profile={profile}
                   collections={collections}
+                  visualFolders={visualFolders}
                   activeDomain={activeDomain}
                   onSelectDomain={handleSelectDomain}
                   themeMode={mode}
@@ -3102,6 +3124,11 @@ export function App() {
                   onDeleteCollection={deleteCollection}
                   onMoveCollection={moveCollection}
                   onMoveCollectionWork={moveCollectionWork}
+                  onSaveVisualFolder={saveVisualFolder}
+                  onDeleteVisualFolder={deleteVisualFolder}
+                  onTogglePinVisualFolder={togglePinVisualFolder}
+                  onAssignWorksToVisualFolder={assignWorksToVisualFolder}
+                  onReorderVisualFolderWorks={reorderVisualFolderWorks}
                   onBatchUpdateItems={batchUpdateItems}
                   onBatchRemoveItems={handleBatchRemoveWithCloud}
                   onRestoreRemovedItems={handleRestoreRemovedWithCloud}
@@ -3133,6 +3160,9 @@ export function App() {
                       selectedIds: Array.isArray(config.selectedIds) ? config.selectedIds : [],
                       collectionId: config.collectionId || '',
                       collectionKind: config.collectionKind || 'catalog',
+                      visualFolder: config.visualFolder || null,
+                      visualFolderMetrics: config.visualFolderMetrics || null,
+                      initialRatio: config.initialRatio || '',
                     })
                   }
                 />
@@ -3311,6 +3341,7 @@ export function App() {
               profile={profile}
               posts={posts}
               collections={collections}
+              visualFolders={visualFolders}
               geminiKey={geminiKey}
               tmdbKey={aiConfig.tmdbKey}
               omdbKey={aiConfig.omdbKey}
@@ -3323,6 +3354,10 @@ export function App() {
               onQuickCatalogItem={handleAddItem}
               onToggleCollection={toggleWorkCollection}
               onCreateCollection={createCollection}
+              onOpenVisualFolder={(folder) => setGlobalFolderDetail(folder)}
+              onAssignToVisualFolder={(work) => {
+                if (work?.id) setGlobalFolderAssignWorkIds([String(work.id)]);
+              }}
               onRemoveItem={handleRemoveItem}
               onOpenJournal={handleOpenJournalComposer}
               onSavedProfilePost={addPost}
@@ -3431,6 +3466,7 @@ export function App() {
               onClose={() => setPaletteOpen(false)}
               items={items}
               collections={collections}
+              visualFolders={visualFolders}
               onNavigateTab={handleChangeTabWithHistory}
               onSelectItem={(item) => {
                 if (item?.id) handleOpenWorkDetail(item.id);
@@ -3438,6 +3474,9 @@ export function App() {
               onSelectCollection={(colId) => {
                 setRequestedCollectionId(colId);
                 handleChangeTabWithHistory('list');
+              }}
+              onSelectVisualFolder={(folder) => {
+                if (folder?.id) setGlobalFolderDetail(folder);
               }}
               onSelectLibraryBook={(book) => {
                 if (book?.workId) {
@@ -3491,15 +3530,72 @@ export function App() {
               }
               items={items}
               collections={collections}
+              visualFolders={visualFolders}
               initialOrigin={shareStudio.origin}
               initialDomain={shareStudio.domain}
               initialWorkId={shareStudio.workId}
               initialSelectedIds={shareStudio.selectedIds}
               initialCollectionId={shareStudio.collectionId}
               initialCollectionKind={shareStudio.collectionKind}
+              initialVisualFolder={shareStudio.visualFolder || null}
+              initialVisualFolderMetrics={shareStudio.visualFolderMetrics || null}
+              initialRatio={shareStudio.initialRatio || ''}
               initialCaption={shareStudio.initialCaption}
               onSavedProfilePost={addPost}
               showToast={showToast}
+            />
+          )}
+
+          {Array.isArray(globalFolderAssignWorkIds) && globalFolderAssignWorkIds.length > 0 && (
+            <CreateOrEditCollectionSheet
+              isOpen
+              onClose={() => setGlobalFolderAssignWorkIds(null)}
+              items={items}
+              existingFolders={visualFolders}
+              assignWorkIds={globalFolderAssignWorkIds}
+              onSaveFolder={saveVisualFolder}
+              onAssignWorksToFolder={assignWorksToVisualFolder}
+            />
+          )}
+
+          {Boolean(globalFolderDetail) && (
+            <CollectionDetailSheet
+              isOpen
+              folder={
+                visualFolders.find((f) => f.id === globalFolderDetail.id) ||
+                globalFolderDetail
+              }
+              items={items}
+              isAutoUniverse={globalFolderDetail.kind === 'universe'}
+              themeMode={mode}
+              onClose={() => setGlobalFolderDetail(null)}
+              onSelectWork={(work) => {
+                if (work?.id) handleOpenWorkDetail(work.id);
+              }}
+              onDeleteFolder={deleteVisualFolder}
+              onChangeOrderMode={(folder, nextOrderMode) =>
+                saveVisualFolder({
+                  ...folder,
+                  orderMode: nextOrderMode,
+                  updatedAt: new Date().toISOString(),
+                })
+              }
+              onReorderWorks={reorderVisualFolderWorks}
+              onShareFolder={(folder, metrics) =>
+                setShareStudio({
+                  open: true,
+                  origin: 'collection',
+                  collectionId: folder.id,
+                  collectionKind: 'visual-folder',
+                  visualFolder: folder,
+                  visualFolderMetrics: metrics,
+                  domain: folder.worldScope === 'books' ? 'reading' : folder.worldScope || 'all',
+                  initialRatio: metrics?.aspectVariant === 'square' ? '1:1' : 'post',
+                  selectedIds: [],
+                  workId: null,
+                  initialCaption: '',
+                })
+              }
             />
           )}
 
