@@ -39,6 +39,7 @@ import { WorkCard } from '../components/WorkCard';
 import { NativeContextMenu } from '../components/native/NativeContextMenu';
 import { NativeEmptyState } from '../components/native/NativeEmptyState';
 import { NativePullToRefresh } from '../components/native/NativePullToRefresh';
+import { NativeSegmentedControl } from '../components/native/NativeSegmentedControl';
 import { NativeSkeleton } from '../components/native/NativeSkeleton';
 import { NativeSwipeActions } from '../components/native/NativeSwipeActions';
 import {
@@ -138,6 +139,21 @@ const SmartOrganizeSheet = lazy(() =>
     default: m.SmartOrganizeSheet,
   }))
 );
+const CollectionsShelfView = lazy(() =>
+  import('../components/collections/CollectionsShelfView').then((m) => ({
+    default: m.CollectionsShelfView,
+  }))
+);
+const CollectionDetailSheet = lazy(() =>
+  import('../components/collections/CollectionDetailSheet').then((m) => ({
+    default: m.CollectionDetailSheet,
+  }))
+);
+const CreateOrEditCollectionSheet = lazy(() =>
+  import('../components/collections/CreateOrEditCollectionSheet').then((m) => ({
+    default: m.CreateOrEditCollectionSheet,
+  }))
+);
 const EntitySheetModal = lazy(() =>
   import('../components/EntitySheetModal').then((m) => ({
     default: m.EntitySheetModal,
@@ -156,6 +172,7 @@ const OfflineBookPickerModal = lazy(() =>
 
 const VIEW_MODE_STORAGE_KEY = 'cine_codice_list_view_mode_v1';
 const TITLE_MODE_STORAGE_KEY = 'cine_codice_list_title_mode_v1';
+const FOLDERS_LAYOUT_STORAGE_KEY = 'omniprism_folders_layout_v1';
 
 const TITLE_MODES = [
   { id: 'bilingual', label: 'Bilíngue' },
@@ -192,10 +209,20 @@ function loadSavedViewMode() {
   }
 }
 
+function loadSavedFoldersLayout() {
+  try {
+    const val = localStorage.getItem(FOLDERS_LAYOUT_STORAGE_KEY);
+    return val === 'mosaic' ? 'mosaic' : 'strip';
+  } catch {
+    return 'strip';
+  }
+}
+
 export function ListScreen({
   items = [],
   profile = null,
   collections = [],
+  visualFolders = [],
   activeDomain = 'cinema',
   onSelectDomain,
   themeMode = 'dark',
@@ -203,6 +230,11 @@ export function ListScreen({
   onDeleteCollection,
   onMoveCollection,
   onMoveCollectionWork,
+  onSaveVisualFolder,
+  onDeleteVisualFolder,
+  onTogglePinVisualFolder,
+  onAssignWorksToVisualFolder,
+  onReorderVisualFolderWorks,
   onBatchUpdateItems,
   onBatchRemoveItems,
   onRestoreRemovedItems,
@@ -322,7 +354,23 @@ export function ListScreen({
   const [titleMode, setTitleMode] = useState(loadSavedTitleMode);
   const [sortBy, setSortBy] = useState('recent');
   const [layoutMode, setLayoutMode] = useState(loadSavedViewMode);
+  const [shelfSection, setShelfSection] = useState('works');
+  const [foldersLayout, setFoldersLayout] = useState(loadSavedFoldersLayout);
+  const [activeFolderDetail, setActiveFolderDetail] = useState(null);
+  const [folderEditorState, setFolderEditorState] = useState({
+    open: false,
+    editingFolder: null,
+    assignWorkIds: null,
+  });
   const [visibleLimit, setVisibleLimit] = useState(LIST_WINDOW_BATCH);
+  useEffect(() => {
+    try {
+      localStorage.setItem(FOLDERS_LAYOUT_STORAGE_KEY, foldersLayout);
+    } catch {
+      // Silencioso
+    }
+  }, [foldersLayout]);
+
   const [workerResult, setWorkerResult] = useState(null);
   const loadMoreRef = useRef(null);
 
@@ -1830,6 +1878,171 @@ export function ListScreen({
           themeMode={themeMode}
         />
 
+        {/* Alternador enxuto Obras e Pastas */}
+        <div className="flex items-center justify-between gap-2">
+          <NativeSegmentedControl
+            ariaLabel="Modo da Estante"
+            value={shelfSection}
+            onChange={(next) => {
+              hapticTap();
+              setShelfSection(next);
+            }}
+            className="flex-1 sm:max-w-[240px]"
+            options={[
+              { id: 'works', label: 'Obras' },
+              { id: 'folders', label: 'Pastas' },
+            ]}
+          />
+
+          {shelfSection === 'folders' && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="folders-layout-toggle"
+                onClick={() => {
+                  hapticTap();
+                  setFoldersLayout((prev) => (prev === 'strip' ? 'mosaic' : 'strip'));
+                }}
+                aria-label={
+                  foldersLayout === 'strip'
+                    ? 'Alternar para Mosaico 2x2'
+                    : 'Alternar para Faixa de capas'
+                }
+                title={foldersLayout === 'strip' ? 'Mosaico 2x2' : 'Faixa de capas'}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[12px] border border-line bg-card text-ink hover:border-accent"
+              >
+                {foldersLayout === 'strip' ? (
+                  <LayoutGrid className="h-4 w-4" strokeWidth={1.6} />
+                ) : (
+                  <LayoutList className="h-4 w-4" strokeWidth={1.6} />
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="folders-new-btn"
+                onClick={() => {
+                  hapticTap();
+                  setFolderEditorState({
+                    open: true,
+                    editingFolder: null,
+                    assignWorkIds: null,
+                  });
+                }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+              >
+                <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>Nova pasta</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {shelfSection === 'folders' ? (
+          <Suspense fallback={<NativeSkeleton variant="card" count={3} />}>
+            <CollectionsShelfView
+              visualFolders={visualFolders}
+              legacyCollections={collections}
+              items={backlogItems}
+              layoutVariant={foldersLayout}
+              themeMode={themeMode}
+              onOpenCreateFolder={() =>
+                setFolderEditorState({
+                  open: true,
+                  editingFolder: null,
+                  assignWorkIds: null,
+                })
+              }
+              onCreateFromSeriesCandidates={async (candidates) => {
+                if (!onSaveVisualFolder || !Array.isArray(candidates)) return;
+                for (const cand of candidates.slice(0, 6)) {
+                  await onSaveVisualFolder({
+                    name: cand.name,
+                    kind: 'manual',
+                    role: 'saga',
+                    worldScope: 'all',
+                    linkedUniverseId: cand.universeId || '',
+                    orderedWorkIds: cand.workIds,
+                  });
+                }
+                hapticSuccess();
+                showToast({
+                  message: `${Math.min(6, candidates.length)} pasta(s) criada(s) das suas sagas.`,
+                  type: 'success',
+                });
+              }}
+              onOpenFolder={(folder, _metrics) =>
+                setActiveFolderDetail({
+                  folder,
+                  isAutoUniverse: folder.kind === 'universe',
+                })
+              }
+              onEditFolder={(folder) =>
+                setFolderEditorState({
+                  open: true,
+                  editingFolder: folder,
+                  assignWorkIds: null,
+                })
+              }
+              onTogglePin={async (folder) => {
+                const res = await onTogglePinVisualFolder?.(folder);
+                if (res?.unpinnedIds?.length > 0) {
+                  showToast({
+                    message: 'Limite de 3 pastas fixadas: a mais antiga foi desafixada.',
+                    type: 'info',
+                  });
+                }
+              }}
+              onShareFolder={(folder, metrics) => {
+                if (typeof onOpenShareStudio !== 'function') return;
+                const isMusicPure = metrics?.aspectVariant === 'square';
+                onOpenShareStudio({
+                  origin: 'collection',
+                  collectionId: folder.id,
+                  collectionKind: 'visual-folder',
+                  visualFolder: folder,
+                  visualFolderMetrics: metrics,
+                  domain: folder.worldScope === 'books' ? 'reading' : folder.worldScope || 'all',
+                  initialRatio: isMusicPure ? '1:1' : 'post',
+                });
+              }}
+              onDeleteFolder={(folder) => {
+                onDeleteVisualFolder?.(folder.id);
+                showToast({
+                  message: `Pasta "${folder.name}" excluída. As obras continuam na Estante.`,
+                  type: 'info',
+                });
+              }}
+              onAddWorksToFolder={(folder) =>
+                setFolderEditorState({
+                  open: true,
+                  editingFolder: folder,
+                  assignWorkIds: null,
+                })
+              }
+              onSelectWork={(work) => onSelectItem?.(work)}
+              onToggleWorkComplete={(work) => {
+                const isDone = work.status === 'completed' || work.status === 'finished';
+                handleQuickStatusChange(work, isDone ? 'playing' : 'completed');
+              }}
+              onStartWorkNow={(work) => handleQuickStatusChange(work, 'playing')}
+              onToggleWorkPriority={(work) => handleQuickTogglePriority(work)}
+              onRemoveWorkFromFolder={(work, folder) => {
+                onAssignWorksToVisualFolder?.([work.id], folder.id, false);
+                showToast({
+                  message: `"${work.title}" removida de "${folder.name}".`,
+                  type: 'info',
+                });
+              }}
+              onSelectSmartCollection={(smartId) => {
+                setShelfSection('works');
+                setActiveSmartCollectionId(smartId);
+              }}
+            />
+          </Suspense>
+        ) : (
+          <>
+
         {/* Elemento 3: Busca respirada + Filtrar (com contador discreto) + Seletor compacto de visualização */}
         <div
           data-testid="estante-toolbar"
@@ -2558,6 +2771,8 @@ export function ListScreen({
             </button>
           </div>
         )}
+          </>
+        )}
       </div>
 
       {/* Folha única lazy de Filtros e Ordenação ("Filtrar") */}
@@ -2708,6 +2923,105 @@ export function ListScreen({
             setChosenPrimaryByGroup={setChosenPrimaryByGroup}
             onMarkAsEdition={handleMarkDuplicateAsEdition}
             onManualMerge={handleManualMergeDuplicates}
+          />
+        </Suspense>
+      )}
+
+      {/* Folha lazy de Detalhes da Pasta Visual */}
+      {activeFolderDetail?.folder && (
+        <Suspense fallback={null}>
+          <CollectionDetailSheet
+            isOpen={Boolean(activeFolderDetail?.folder)}
+            folder={
+              visualFolders.find((f) => f.id === activeFolderDetail.folder.id) ||
+              activeFolderDetail.folder
+            }
+            items={backlogItems}
+            isAutoUniverse={Boolean(activeFolderDetail.isAutoUniverse)}
+            themeMode={themeMode}
+            onClose={() => setActiveFolderDetail(null)}
+            onSelectWork={(work) => onSelectItem?.(work)}
+            onEditFolder={(folder) =>
+              setFolderEditorState({
+                open: true,
+                editingFolder: folder,
+                assignWorkIds: null,
+              })
+            }
+            onAddWorks={(folder) =>
+              setFolderEditorState({
+                open: true,
+                editingFolder: folder,
+                assignWorkIds: null,
+              })
+            }
+            onShareFolder={(folder, metrics) => {
+              if (typeof onOpenShareStudio !== 'function') return;
+              const isMusicPure = metrics?.aspectVariant === 'square';
+              onOpenShareStudio({
+                origin: 'collection',
+                collectionId: folder.id,
+                collectionKind: 'visual-folder',
+                visualFolder: folder,
+                visualFolderMetrics: metrics,
+                domain: folder.worldScope === 'books' ? 'reading' : folder.worldScope || 'all',
+                initialRatio: isMusicPure ? '1:1' : 'post',
+              });
+            }}
+            onDeleteFolder={(folderId) => {
+              onDeleteVisualFolder?.(folderId);
+              showToast({
+                message: 'Pasta excluída. As obras continuam na Estante.',
+                type: 'info',
+              });
+            }}
+            onChangeOrderMode={(folder, nextOrderMode) =>
+              onSaveVisualFolder?.({
+                ...folder,
+                orderMode: nextOrderMode,
+                updatedAt: new Date().toISOString(),
+              })
+            }
+            onReorderWorks={(folderId, nextWorkIds) =>
+              onReorderVisualFolderWorks?.(folderId, nextWorkIds)
+            }
+          />
+        </Suspense>
+      )}
+
+      {/* Folha lazy de Criar / Editar / Atribuir Pasta Visual em 1 Passo */}
+      {folderEditorState.open && (
+        <Suspense fallback={null}>
+          <CreateOrEditCollectionSheet
+            isOpen={folderEditorState.open}
+            onClose={() =>
+              setFolderEditorState({
+                open: false,
+                editingFolder: null,
+                assignWorkIds: null,
+              })
+            }
+            items={backlogItems}
+            existingFolders={visualFolders}
+            editingFolder={folderEditorState.editingFolder}
+            assignWorkIds={folderEditorState.assignWorkIds}
+            initialWorldScope={
+              selectedDomain === 'reading'
+                ? 'books'
+                : selectedDomain === 'all'
+                  ? 'all'
+                  : selectedDomain
+            }
+            onSaveFolder={async (payload) => {
+              const res = await onSaveVisualFolder?.(payload);
+              if (res?.unpinnedIds?.length > 0) {
+                showToast({
+                  message: 'Limite de 3 pastas fixadas: a mais antiga foi desafixada.',
+                  type: 'info',
+                });
+              }
+            }}
+            onAssignWorksToFolder={onAssignWorksToVisualFolder}
           />
         </Suspense>
       )}

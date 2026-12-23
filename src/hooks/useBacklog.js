@@ -75,6 +75,7 @@ import {
 
 const STORAGE_KEY = domainConfig.storageKey;
 const SESSIONS_STORAGE_KEY = 'cine_codice_watch_sessions_v1';
+const VISUAL_FOLDERS_STORAGE_KEY = 'omniprism_visual_folders_v1';
 export { clearLocalDeletedIds, readLocalDeletedIds, recordLocalDeletedIds };
 
 function normalizeRating(value) {
@@ -649,10 +650,35 @@ function loadInitialCollections() {
   }
 }
 
+function loadInitialVisualFolders() {
+  try {
+    const raw = localStorage.getItem(VISUAL_FOLDERS_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+    const storedDb = loadStoredCodiceDatabase();
+    if (storedDb) {
+      const hydrated = hydrateAppSnapshotFromDatabase(storedDb);
+      if (Array.isArray(hydrated.visualFolders) && hydrated.visualFolders.length > 0) {
+        return hydrated.visualFolders;
+      }
+    }
+    const mirror = loadEmergencyMirror();
+    if (mirror.ok && Array.isArray(mirror.visualFolders) && mirror.visualFolders.length > 0) {
+      return mirror.visualFolders;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
 export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}) {
   const [items, setItems] = useState(loadInitialBacklog);
   const [readingSessions, setReadingSessions] = useState(loadInitialSessions);
   const [collections, setCollections] = useState(loadInitialCollections);
+  const [visualFolders, setVisualFolders] = useState(loadInitialVisualFolders);
   const [storageError, setStorageError] = useState(null);
   const relationalReadyRef = useRef(false);
 
@@ -1051,6 +1077,129 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
     );
   }, []);
 
+  useEffect(() => {
+    if (migrationLocked) return;
+    try {
+      localStorage.setItem(VISUAL_FOLDERS_STORAGE_KEY, JSON.stringify(visualFolders));
+    } catch {
+      // Quota indisponível
+    }
+  }, [visualFolders, migrationLocked]);
+
+  const saveVisualFolder = useCallback(async (folderInput) => {
+    const mod = await import('../lib/visualCollectionsModel.js');
+    let savedResult = null;
+    setVisualFolders((prev) => {
+      const res = mod.upsertVisualFolder(prev, folderInput);
+      savedResult = res;
+      return res.folders;
+    });
+    if (savedResult?.folder?.id && Array.isArray(savedResult.folder.orderedWorkIds)) {
+      const fId = savedResult.folder.id;
+      const memberSet = new Set(savedResult.folder.orderedWorkIds.map(String));
+      const nowIso = new Date().toISOString();
+      setItems((prev) =>
+        prev.map((w) => {
+          const cols = Array.isArray(w.collectionIds) ? w.collectionIds.map(String) : [];
+          const has = cols.includes(fId);
+          const shouldHave = memberSet.has(String(w.id));
+          if (has === shouldHave) return w;
+          const nextCols = shouldHave ? [...cols, fId] : cols.filter((c) => c !== fId);
+          return { ...w, collectionIds: nextCols, updatedAt: nowIso, updated_at: nowIso };
+        })
+      );
+    }
+    return savedResult;
+  }, []);
+
+  const deleteVisualFolder = useCallback((folderId) => {
+    if (!folderId) return;
+    const targetId = String(folderId);
+    setVisualFolders((prev) => prev.filter((f) => String(f.id) !== targetId));
+    setCollections((prev) => prev.filter((c) => String(c.id) !== targetId));
+    const nowIso = new Date().toISOString();
+    setItems((prev) =>
+      prev.map((w) => {
+        const cols = Array.isArray(w.collectionIds) ? w.collectionIds : [];
+        if (!cols.some((c) => String(c) === targetId)) return w;
+        return {
+          ...w,
+          collectionIds: cols.filter((c) => String(c) !== targetId),
+          updatedAt: nowIso,
+          updated_at: nowIso,
+        };
+      })
+    );
+  }, []);
+
+  const togglePinVisualFolder = useCallback(async (folder) => {
+    if (!folder?.id) return null;
+    const mod = await import('../lib/visualCollectionsModel.js');
+    let out = null;
+    setVisualFolders((prev) => {
+      const res = mod.upsertVisualFolder(prev, {
+        ...folder,
+        pinned: !folder.pinned,
+        updatedAt: new Date().toISOString(),
+      });
+      out = res;
+      return res.folders;
+    });
+    return out;
+  }, []);
+
+  const assignWorksToVisualFolder = useCallback(async (workIds = [], folderId, shouldInclude = true) => {
+    if (!folderId || !Array.isArray(workIds) || workIds.length === 0) return;
+    const mod = await import('../lib/visualCollectionsModel.js');
+    const idStrings = workIds.map(String);
+    const targetId = String(folderId);
+    setVisualFolders((prev) => {
+      const existing = prev.find((f) => String(f.id) === targetId);
+      if (!existing) return prev;
+      const curOrder = Array.isArray(existing.orderedWorkIds)
+        ? existing.orderedWorkIds.map(String)
+        : [];
+      const nextOrder = shouldInclude
+        ? Array.from(new Set([...curOrder, ...idStrings]))
+        : curOrder.filter((id) => !idStrings.includes(id));
+      return mod.upsertVisualFolder(prev, {
+        ...existing,
+        orderedWorkIds: nextOrder,
+        updatedAt: new Date().toISOString(),
+      }).folders;
+    });
+    const nowIso = new Date().toISOString();
+    const idSet = new Set(idStrings);
+    setItems((prev) =>
+      prev.map((w) => {
+        if (!idSet.has(String(w.id))) return w;
+        const cols = Array.isArray(w.collectionIds) ? w.collectionIds.map(String) : [];
+        const has = cols.includes(targetId);
+        if (has === shouldInclude) return w;
+        const nextCols = shouldInclude
+          ? [...cols, targetId]
+          : cols.filter((c) => c !== targetId);
+        return { ...w, collectionIds: nextCols, updatedAt: nowIso, updated_at: nowIso };
+      })
+    );
+  }, []);
+
+  const reorderVisualFolderWorks = useCallback(async (folderId, nextWorkIds = []) => {
+    if (!folderId) return;
+    const mod = await import('../lib/visualCollectionsModel.js');
+    const targetId = String(folderId);
+    setVisualFolders((prev) => {
+      const existing = prev.find((f) => String(f.id) === targetId);
+      if (!existing) return prev;
+      return mod.upsertVisualFolder(prev, {
+        ...existing,
+        orderMode: 'manual',
+        orderedWorkIds: Array.from(new Set(nextWorkIds.map(String))),
+        updatedAt: new Date().toISOString(),
+      }).folders;
+    });
+  }, []);
+
   const toggleWorkCollection = useCallback((workId, collectionId) => {
     if (!workId || !collectionId) return;
     const nowIso = new Date().toISOString();
@@ -1137,6 +1286,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         streak: extra.streak || null,
         readingSessions,
         collections,
+        visualFolders,
         episodeEvaluations,
         follows: extra.follows || [],
         wallPosts: extra.wallPosts || [],
@@ -1155,7 +1305,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
       recordBackupExportTimestamp();
       return signed;
     },
-    [items, readingSessions, collections]
+    [items, readingSessions, collections, visualFolders]
   );
 
   const exportCatalogCsv = useCallback(
@@ -1170,7 +1320,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
       });
       exportDatabaseDownloads(db).csv();
     },
-    [items, readingSessions, collections]
+    [items, readingSessions, collections, visualFolders]
   );
 
   const exportCatalogMarkdown = useCallback(
@@ -1185,7 +1335,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
       });
       exportDatabaseDownloads(db).md();
     },
-    [items, readingSessions, collections]
+    [items, readingSessions, collections, visualFolders]
   );
 
   const importBackup = useCallback(
@@ -1202,6 +1352,9 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         setReadingSessions(result.readingSessions || []);
         if (Array.isArray(result.collections)) {
           setCollections(normalizeCollectionList(result.collections));
+        }
+        if (Array.isArray(result.visualFolders)) {
+          setVisualFolders(result.visualFolders);
         }
         if (Array.isArray(result.episodeEvaluations) && result.episodeEvaluations.length > 0) {
           await importEpisodeEvaluations(result.episodeEvaluations).catch(() => {});
@@ -1252,7 +1405,12 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
   );
 
   const replaceWorkspaceData = useCallback(
-    ({ items: nextItems, readingSessions: nextSessions, collections: nextCollections } = {}) => {
+    ({
+      items: nextItems,
+      readingSessions: nextSessions,
+      collections: nextCollections,
+      visualFolders: nextVisualFolders,
+    } = {}) => {
       if (Array.isArray(nextItems)) {
         setItems(nextItems.map((i) => normalizeItem(i, spectatorDna)));
       }
@@ -1262,6 +1420,9 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
       if (Array.isArray(nextCollections)) {
         setCollections(normalizeCollectionList(nextCollections));
       }
+      if (Array.isArray(nextVisualFolders)) {
+        setVisualFolders(nextVisualFolders);
+      }
     },
     [spectatorDna]
   );
@@ -1270,6 +1431,7 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
     items,
     readingSessions,
     collections,
+    visualFolders,
     addItem,
     batchAddItems,
     updateItem,
@@ -1282,6 +1444,11 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
     moveCollection,
     moveCollectionWork,
     toggleWorkCollection,
+    saveVisualFolder,
+    deleteVisualFolder,
+    togglePinVisualFolder,
+    assignWorksToVisualFolder,
+    reorderVisualFolderWorks,
     addReadingSession,
     replaceWorkspaceData,
     exportBackup,

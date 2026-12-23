@@ -541,6 +541,7 @@ export function App() {
     items,
     readingSessions,
     collections,
+    visualFolders,
     addItem,
     batchAddItems,
     updateItem,
@@ -552,6 +553,11 @@ export function App() {
     moveCollection,
     moveCollectionWork,
     toggleWorkCollection,
+    saveVisualFolder,
+    deleteVisualFolder,
+    togglePinVisualFolder,
+    assignWorksToVisualFolder,
+    reorderVisualFolderWorks,
     addReadingSession,
     replaceWorkspaceData,
     exportBackup,
@@ -3095,6 +3101,7 @@ export function App() {
                   items={items}
                   profile={profile}
                   collections={collections}
+                  visualFolders={visualFolders}
                   activeDomain={activeDomain}
                   onSelectDomain={handleSelectDomain}
                   themeMode={mode}
@@ -3102,6 +3109,11 @@ export function App() {
                   onDeleteCollection={deleteCollection}
                   onMoveCollection={moveCollection}
                   onMoveCollectionWork={moveCollectionWork}
+                  onSaveVisualFolder={saveVisualFolder}
+                  onDeleteVisualFolder={deleteVisualFolder}
+                  onTogglePinVisualFolder={togglePinVisualFolder}
+                  onAssignWorksToVisualFolder={assignWorksToVisualFolder}
+                  onReorderVisualFolderWorks={reorderVisualFolderWorks}
                   onBatchUpdateItems={batchUpdateItems}
                   onBatchRemoveItems={handleBatchRemoveWithCloud}
                   onRestoreRemovedItems={handleRestoreRemovedWithCloud}
