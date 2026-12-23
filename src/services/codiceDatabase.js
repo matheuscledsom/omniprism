@@ -198,6 +198,7 @@ export function buildCodiceDatabase({
   streak = null,
   readingSessions = [],
   collections = [],
+  visualFolders = [],
   episodeEvaluations = [],
   follows = [],
   wallPosts = [],
@@ -770,6 +771,7 @@ export function buildCodiceDatabase({
     metadata: {
       streak: streak || { count: 0, lastDate: null, history: [], dailyLogs: {} },
       collections: Array.isArray(collections) ? collections : [],
+      visualFolders: Array.isArray(visualFolders) ? visualFolders : [],
     },
   };
 }
@@ -839,6 +841,9 @@ export function migrateDatabase(rawData) {
       collections: Array.isArray(rawData.metadata?.collections)
         ? rawData.metadata.collections
         : [],
+      visualFolders: Array.isArray(rawData.metadata?.visualFolders)
+        ? rawData.metadata.visualFolders
+        : [],
       episodeEvaluations: Array.isArray(t.episode_evaluations)
         ? t.episode_evaluations
         : [],
@@ -876,6 +881,7 @@ export function migrateDatabase(rawData) {
     streak: rawData.streak || null,
     readingSessions: Array.isArray(rawData.readingSessions) ? rawData.readingSessions : [],
     collections: Array.isArray(rawData.collections) ? rawData.collections : [],
+    visualFolders: Array.isArray(rawData.visualFolders) ? rawData.visualFolders : [],
     episodeEvaluations: Array.isArray(rawData.episodeEvaluations)
       ? rawData.episodeEvaluations
       : [],
@@ -1000,6 +1006,9 @@ export function hydrateAppSnapshotFromDatabase(db) {
     streak: normalized.metadata?.streak || { count: 0, lastDate: null, history: [], dailyLogs: {} },
     collections: Array.isArray(normalized.metadata?.collections)
       ? normalized.metadata.collections
+      : [],
+    visualFolders: Array.isArray(normalized.metadata?.visualFolders)
+      ? normalized.metadata.visualFolders
       : [],
     readingSessions: reading_sessions,
     episodeEvaluations: Array.isArray(episode_evaluations) ? episode_evaluations : [],
