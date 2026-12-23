@@ -774,22 +774,20 @@ export function buildCodiceDatabase({
       collections: Array.isArray(collections) ? collections : [],
       visualFolders: Array.isArray(visualFolders) ? visualFolders : [],
       checkInReminder: (() => {
-        if (checkInReminder && typeof checkInReminder === 'object') {
-          return checkInReminder;
-        }
-        if (checkInReminder === null) return null;
-        try {
-          if (typeof localStorage !== 'undefined') {
+        let s = checkInReminder && typeof checkInReminder === 'object' ? checkInReminder : null;
+        if (!s && checkInReminder !== null) {
+          try {
             const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === 'object') return parsed;
-            }
+            if (raw) s = JSON.parse(raw);
+          } catch {
+            // Silencioso
           }
-        } catch {
-          // Silencioso
         }
-        return null;
+        if (!s || typeof s !== 'object') return null;
+        const p = { ...s };
+        delete p.lastNotifiedKey;
+        delete p.dismissedDateKey;
+        return p;
       })(),
     },
   };

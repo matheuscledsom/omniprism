@@ -38,6 +38,7 @@ import {
 import { normalizeExternalRatings } from '../lib/ratings.js';
 import { safeSetLocalStorageJson } from '../lib/storagePersistence.js';
 import {
+  applyCheckInReminderRestore,
   clearLocalDeletedIds,
   exportSignedBackupPayload,
   loadEmergencyMirror,
@@ -1355,6 +1356,9 @@ export function useBacklog(spectatorDna = null, { migrationLocked = false } = {}
         }
         if (Array.isArray(result.visualFolders)) {
           setVisualFolders(result.visualFolders);
+        }
+        if (result.checkInReminder && typeof result.checkInReminder === 'object') {
+          await applyCheckInReminderRestore(result.checkInReminder);
         }
         if (Array.isArray(result.episodeEvaluations) && result.episodeEvaluations.length > 0) {
           await importEpisodeEvaluations(result.episodeEvaluations).catch(() => {});

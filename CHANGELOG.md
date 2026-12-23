@@ -17,6 +17,15 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.15.2] - 2026-12-22
+
+**Resumo:** OmniPrism v2.15.2 — Hotfix na restauração de `checkInReminder` em backup v2:
+- **Persistência no restore:** ao importar/restaurar um backup v2 (`restoreSnapshotWithSafety` e `useBacklog.importBackup`), `checkInReminder` é gravado em `localStorage` (`omniprism_checkin_reminder_v1`) via `saveCheckInReminderConfig` (em chunk lazy).
+- **Estado local do aparelho preservado:** `lastNotifiedKey` e `dismissedDateKey` não são exportados no backup v2 e são preservados localmente ao restaurar.
+- **Backups sem lembrete:** se o backup não tiver `checkInReminder`, o lembrete local atual permanece intacto (tanto em modo mesclar quanto substituir), mantendo `RELATIONAL_DB_VERSION = 6` e zero alterações SQL.
+
+---
+
 ## [2.15.1] - 2026-12-22
 
 **Resumo:** OmniPrism v2.15.1 — Hotfix "Pastas", Layout Mobile da Estante & Lembrete de Check-in:

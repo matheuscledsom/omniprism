@@ -70,6 +70,39 @@ export function normalizeCheckInReminderConfig(raw) {
   };
 }
 
+export function sanitizeCheckInReminderForBackup(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const normalized = normalizeCheckInReminderConfig(raw);
+  return {
+    enabled: normalized.enabled,
+    frequency: normalized.frequency,
+    weekday: normalized.weekday,
+    time: normalized.time,
+    onlyIfInactive: normalized.onlyIfInactive,
+  };
+}
+
+export function restoreCheckInReminderFromBackup(
+  incomingReminder,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null
+) {
+  const currentLocal = loadCheckInReminderConfig(storage);
+  if (!incomingReminder || typeof incomingReminder !== 'object') {
+    return { restored: false, config: currentLocal };
+  }
+  const portable = sanitizeCheckInReminderForBackup(incomingReminder);
+  if (!portable) {
+    return { restored: false, config: currentLocal };
+  }
+  const merged = {
+    ...portable,
+    lastNotifiedKey: currentLocal.lastNotifiedKey,
+    dismissedDateKey: currentLocal.dismissedDateKey,
+  };
+  const saved = saveCheckInReminderConfig(merged, storage);
+  return { restored: true, config: saved };
+}
+
 export function loadCheckInReminderConfig(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
   try {
     if (!storage) return { ...DEFAULT_CHECKIN_REMINDER_CONFIG };
