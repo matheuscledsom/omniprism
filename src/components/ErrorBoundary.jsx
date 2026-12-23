@@ -105,7 +105,7 @@ export class ErrorBoundary extends Component {
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
             >
               <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
-              <span>{this.props.isGlobal ? 'Recarregar aplicativo' : 'Recuperar'}</span>
+              <span>{this.props.recoverLabel || (this.props.isGlobal ? 'Recarregar aplicativo' : 'Recuperar')}</span>
             </button>
             <button
               type="button"

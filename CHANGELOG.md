@@ -17,6 +17,14 @@ npm run version:major -- --name="Odin"
 
 ---
 
+## [2.15.1] - 2026-12-22
+
+**Resumo:** OmniPrism v2.15.1 — Hotfix "Pastas", Layout Mobile da Estante & Lembrete de Check-in:
+- **Hotfix da aba Pastas & Layout Mobile (`H1`):** corrigido o bug no contrato de opções do `NativeSegmentedControl` (`{ id, label }` → `{ value, label }`) em `ListScreen.jsx` e `CollectionDetailSheet.jsx`, adicionado fallback defensivo no controle segmentado e `ErrorBoundary` + `Suspense` com botão **"Tentar novamente"** na visão `Pastas`; barra de busca da Estante em linha dedicada no mobile (sem truncar `"Buscar..."`) e nota compacta com `shrink-0 tabular-nums` no `WorkCard.jsx`.
+- **Lembrete Configurável de Check-in (`H2`):** novo motor lazy `src/lib/checkInReminder.js`, seção em *Preferências* (`CheckInReminderSection.jsx`) com frequência (*Diário*, *Dias úteis*, *Semanal*), horário, modo *só lembrar se eu não atualizei*, botão **"Testar notificação"** e exportação recorrente **`.ics`** (`RRULE`); banner discreto na Home (`CheckInReminderBanner.jsx`) com **"Atualizar agora"** / **"Hoje não"** e persistência no backup v2 mantendo `RELATIONAL_DB_VERSION = 6` e zero alterações SQL.
+
+---
+
 ## [2.15.0] - 2026-12-22
 
 **Resumo:** OmniPrism v2.15.0 — Pastas & Mundinhos Visuais Multi-Mundo:

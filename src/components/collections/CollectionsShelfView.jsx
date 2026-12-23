@@ -65,6 +65,11 @@ export function CollectionsShelfView({
   const [smartEngine, setSmartEngine] = useState(null);
 
   useEffect(() => {
+    setActiveFilter(initialFilter || 'all');
+    setOpenLimit(FOLDER_WINDOW_BATCH);
+  }, [initialFilter]);
+
+  useEffect(() => {
     let active = true;
     import('../../services/smartCollectionsEngine.js')
       .then((mod) => {

@@ -10,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { BackupReminderBanner } from '../components/BackupReminderBanner';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
@@ -36,6 +36,11 @@ const ReleaseHistoryModal = lazy(() =>
 const HomeWeeklyRhythmCard = lazy(() =>
   import('../components/HomeWeeklyRhythmCard').then((m) => ({
     default: m.HomeWeeklyRhythmCard,
+  }))
+);
+const CheckInReminderBanner = lazy(() =>
+  import('../components/home/CheckInReminderBanner').then((m) => ({
+    default: m.CheckInReminderBanner,
   }))
 );
 import { StarRatingDisplay } from '../components/StarRatingPicker';
@@ -88,6 +93,34 @@ export function HomeScreen({
   const [quickSuggestionsOpen, setQuickSuggestionsOpen] = useState(false);
   const [advancingWorkId, setAdvancingWorkId] = useState(null);
   const [completionPrompt, setCompletionPrompt] = useState(null);
+  const [checkInReminderEnabled, setCheckInReminderEnabled] = useState(() => {
+    try {
+      const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
+      return Boolean(raw && raw.includes('"enabled":true'));
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onReminderChange = (e) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setCheckInReminderEnabled(Boolean(e.detail.enabled));
+        return;
+      }
+      try {
+        const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
+        setCheckInReminderEnabled(Boolean(raw && raw.includes('"enabled":true')));
+      } catch {
+        setCheckInReminderEnabled(false);
+      }
+    };
+    window.addEventListener('omniprism:checkin-reminder-changed', onReminderChange);
+    return () => {
+      window.removeEventListener('omniprism:checkin-reminder-changed', onReminderChange);
+    };
+  }, []);
 
   const advanceLockRef = useRef(new Map());
 
@@ -231,6 +264,16 @@ export function HomeScreen({
           onSaveBackupNow={onSaveBackupNow}
           onDismiss={onDismissBackupReminder}
         />
+      )}
+
+      {checkInReminderEnabled && (
+        <Suspense fallback={null}>
+          <CheckInReminderBanner
+            items={items}
+            dailyLogs={dailyLogs}
+            onUpdateNow={() => onNavigateList?.({ status: 'playing' })}
+          />
+        </Suspense>
       )}
 
       {loading ? (

@@ -55,8 +55,8 @@ describe('OMNIPRISM v2.15.0 — Etapa P3: Visão Pastas na Estante, Categorizaç
   it('1. ListScreen integra alternador Obras ↔ Pastas e alternador Faixa ↔ Mosaico 2x2 preservando Estante limpa', () => {
     const listSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/screens/ListScreen.jsx'), 'utf8');
     assert.match(listSrc, /NativeSegmentedControl/);
-    assert.match(listSrc, /id:\s*'works',\s*label:\s*'Obras'/);
-    assert.match(listSrc, /id:\s*'folders',\s*label:\s*'Pastas'/);
+    assert.match(listSrc, /value:\s*'works',\s*label:\s*'Obras'/);
+    assert.match(listSrc, /value:\s*'folders',\s*label:\s*'Pastas'/);
     assert.match(listSrc, /data-testid="folders-layout-toggle"/);
     assert.match(listSrc, /data-testid="folders-new-btn"/);
   });

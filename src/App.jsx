@@ -607,6 +607,44 @@ export function App() {
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const dailyLogsRef = useRef(dailyLogs);
+  dailyLogsRef.current = dailyLogs;
+
+  // Lembrete de check-in leve (lazy): só ativa scheduler quando enabled === true
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let stopScheduler = null;
+    let cancelled = false;
+
+    const syncScheduler = () => {
+      stopScheduler?.();
+      stopScheduler = null;
+      try {
+        const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
+        if (!raw || !raw.includes('"enabled":true')) return;
+      } catch {
+        return;
+      }
+      import('./lib/checkInReminder.js')
+        .then((mod) => {
+          if (!cancelled) {
+            stopScheduler = mod.startCheckInReminderScheduler({
+              getItems: () => itemsRef.current,
+              getDailyLogs: () => dailyLogsRef.current,
+            });
+          }
+        })
+        .catch(() => {});
+    };
+
+    syncScheduler();
+    window.addEventListener('omniprism:checkin-reminder-changed', syncScheduler);
+    return () => {
+      cancelled = true;
+      stopScheduler?.();
+      window.removeEventListener('omniprism:checkin-reminder-changed', syncScheduler);
+    };
+  }, []);
   const realtimeUnsubRef = useRef(null);
   const cloudApplyingRemoteRef = useRef(false);
   const lastPushedMapRef = useRef(new Map());

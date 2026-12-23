@@ -16,13 +16,15 @@ import {
 
 function HalfAwareStarIcon({ fill = 0, size = 'md' }) {
   const dim =
-    size === 'xs'
-      ? 'h-4 w-4'
-      : size === 'sm'
-        ? 'h-3.5 w-3.5'
-        : size === 'lg'
-          ? 'h-6 w-6'
-          : 'h-5 w-5';
+    size === 'compact'
+      ? 'h-2.5 w-2.5 sm:h-3 sm:w-3'
+      : size === 'xs'
+        ? 'h-4 w-4'
+        : size === 'sm'
+          ? 'h-3.5 w-3.5'
+          : size === 'lg'
+            ? 'h-6 w-6'
+            : 'h-5 w-5';
   if (fill >= 1) {
     return (
       <Star
@@ -51,6 +53,7 @@ export function StarRatingDisplay({
   stars: explicitStars = null,
   lifeWork: explicitLifeWork = false,
   size = 'sm',
+  compact = false,
   showNumeric = true,
   showLifeWork = true,
   className = '',
@@ -62,29 +65,35 @@ export function StarRatingDisplay({
 
   if (!confirmed || stars === null) return null;
 
+  const effectiveSize = compact ? 'compact' : size;
+
   return (
     <span
-      className={`inline-flex items-center gap-1 tabular-numerals ${className}`}
+      className={`inline-flex max-w-full flex-nowrap items-center ${compact ? 'gap-1' : 'gap-1'} tabular-nums tabular-numerals ${className}`}
       aria-label={`Nota ${formatStarsNumber(stars)} de 5 estrelas${lifeWork ? `, ${LIFE_WORK_LABEL}` : ''}`}
     >
-      <span className="inline-flex items-center gap-0.5">
+      <span className={`inline-flex shrink-0 items-center ${compact ? 'gap-[1px]' : 'gap-0.5'}`}>
         {[1, 2, 3, 4, 5].map((idx) => {
           const diff = stars - (idx - 1);
           const fill = diff >= 1 ? 1 : diff >= 0.5 ? 0.5 : 0;
-          return <HalfAwareStarIcon key={idx} fill={fill} size={size} />;
+          return <HalfAwareStarIcon key={idx} fill={fill} size={effectiveSize} />;
         })}
       </span>
       {showNumeric && (
-        <span className="text-xs font-semibold text-ink tabular-numerals">
+        <span
+          className={`shrink-0 font-semibold text-ink tabular-nums tabular-numerals ${
+            compact ? 'text-[11px] sm:text-xs' : 'text-xs'
+          }`}
+        >
           {formatStarsNumber(stars)}
         </span>
       )}
       {showLifeWork && lifeWork && (
         <span
-          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-accent"
+          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-accent"
           title={LIFE_WORK_LABEL}
         >
-          <Award className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <Award className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} strokeWidth={1.5} />
           <span className="sr-only">{LIFE_WORK_LABEL}</span>
         </span>
       )}

@@ -24,10 +24,10 @@ export const CODICE_RELEASE = {
   version: OMNIPRISM_VERSION,
   codename: '',
   label: OMNIPRISM_VERSION_LABEL,
-  releaseType: 'minor',
+  releaseType: 'patch',
   date: '2026-12',
   summary:
-    'OmniPrism v2.15.0 (Pastas & Mundinhos Visuais Multi-Mundo): modelo unificado de pastas visuais multi-mundo (visualCollectionsModel.js lazy) e extrator de paleta adaptativa com contraste WCAG AA em Claro e OLED Escuro (collectionPaletteService.js lazy); cartões mundinho em Faixa Peek e Mosaico 2x2 com sinalização por capa, proporção 1:1 para Música e 2:3 para os demais mundos, ritmo condicional apenas quando há prazo e ações de long-press com proteção contra scroll; nova visão Pastas na Estante com filtros em 1 linha, seção Fixadas (máx. 3), Concluídas recolhida e criador/atribuidor em 1 passo; pontes com v2.14.0 no Adicionar, Ficha da Obra (zero inputs em modo leitura), Biblioteca, Busca Global e Share Studio; e mensagem amigável para falhas de rede/projeto pausado no Supabase, mantendo RELATIONAL_DB_VERSION = 6.',
+    'OmniPrism v2.15.1 (Hotfix Aba Pastas, Layout Mobile da Estante & Lembrete de Check-in): correção do contrato { value, label } no NativeSegmentedControl na Estante e no detalhe de pastas com ErrorBoundary + Suspense ("Tentar novamente"); barra de busca em linha própria no mobile (sem cortar "Buscar...") e nota compacta com tabular-nums sem recorte em cartões de 4 colunas; e lembrete configurável de check-in em chunks lazy (notificação local, banner discreto na Home e exportação recorrente .ics) com persistência no backup v2 e RELATIONAL_DB_VERSION = 6 intacto.',
 };
 
 export const RELEASE_HISTORY = [
@@ -35,9 +35,23 @@ export const RELEASE_HISTORY = [
     version: OMNIPRISM_VERSION,
     codename: '',
     label: OMNIPRISM_VERSION_LABEL,
-    releaseType: 'minor',
+    releaseType: 'patch',
     date: '2026-12',
     summary: CODICE_RELEASE.summary,
+    highlights: [
+      'Hotfix da aba Pastas (H1): corrigido contrato { value, label } no NativeSegmentedControl em ListScreen e CollectionDetailSheet, fallback defensivo para id e ErrorBoundary local com botão "Tentar novamente".',
+      'Polimento mobile da Estante (H1): busca em linha dedicada no mobile (sem truncar "Buscar...") e nota numérica compacta com shrink-0 tabular-nums nos cartões.',
+      'Lembrete de Check-in (H2): motor puro lazy (checkInReminder.js), seção de configuração nas Preferências, banner discreto na Home com "Atualizar agora" / "Hoje não", notificação local com teste e exportação de evento recorrente (.ics).',
+    ],
+  },
+  {
+    version: '2.15.0',
+    codename: '',
+    label: 'v2.15.0',
+    releaseType: 'minor',
+    date: '2026-12',
+    summary:
+      'OmniPrism v2.15.0 (Pastas & Mundinhos Visuais Multi-Mundo): modelo unificado de pastas visuais multi-mundo (visualCollectionsModel.js lazy) e extrator de paleta adaptativa com contraste WCAG AA em Claro e OLED Escuro (collectionPaletteService.js lazy); cartões mundinho em Faixa Peek e Mosaico 2x2 com sinalização por capa, proporção 1:1 para Música e 2:3 para os demais mundos, ritmo condicional apenas quando há prazo e ações de long-press com proteção contra scroll; nova visão Pastas na Estante com filtros em 1 linha, seção Fixadas (máx. 3), Concluídas recolhida e criador/atribuidor em 1 passo; pontes com v2.14.0 no Adicionar, Ficha da Obra (zero inputs em modo leitura), Biblioteca, Busca Global e Share Studio; e mensagem amigável para falhas de rede/projeto pausado no Supabase, mantendo RELATIONAL_DB_VERSION = 6.',
     highlights: [
       'Pastas & Mundinhos Visuais Multi-Mundo (P1–P3): schema VisualFolder unificado, paleta adaptativa por capa (canvas 16x16 + cache LRU), cartões em Faixa Peek e Mosaico 2x2, filtros em 1 linha na Estante e criador em 1 passo.',
       'Pontes com a v2.14.0 (P4): atalho Pasta no toast de captura rápida, chips clicáveis na Ficha da Obra, atribuição em lote na Estante, cartões na Biblioteca, busca global de pastas/sagas e Share Studio editorial (1:1 automático para Música).',

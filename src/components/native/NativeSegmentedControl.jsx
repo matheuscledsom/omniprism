@@ -5,6 +5,11 @@ import {
   shouldReduceNativeMotion,
 } from './nativeHelpers.js';
 
+function resolveSegmentValue(opt) {
+  if (!opt || typeof opt !== 'object') return undefined;
+  return opt.value !== undefined ? opt.value : opt.id;
+}
+
 export function NativeSegmentedControl({
   options = [],
   value,
@@ -16,7 +21,7 @@ export function NativeSegmentedControl({
   const safeOptions = Array.isArray(options) ? options : [];
   const activeIndex = Math.max(
     0,
-    safeOptions.findIndex((opt) => opt.value === value)
+    safeOptions.findIndex((opt) => resolveSegmentValue(opt) === value)
   );
   const count = Math.max(1, safeOptions.length);
   const buttonRefs = useRef([]);
@@ -30,7 +35,7 @@ export function NativeSegmentedControl({
       const opt = safeOptions[nextIdx];
       if (opt && !opt.disabled) {
         hapticTap();
-        onChange?.(opt.value);
+        onChange?.(resolveSegmentValue(opt));
       }
     }
   };
@@ -69,10 +74,11 @@ export function NativeSegmentedControl({
       )}
 
       {safeOptions.map((opt, idx) => {
+        const optValue = resolveSegmentValue(opt);
         const isSelected = idx === activeIndex;
         return (
           <button
-            key={String(opt.value)}
+            key={String(optValue ?? idx)}
             ref={(el) => {
               buttonRefs.current[idx] = el;
             }}
@@ -84,7 +90,7 @@ export function NativeSegmentedControl({
             onClick={() => {
               if (opt.disabled) return;
               hapticTap();
-              onChange?.(opt.value);
+              onChange?.(optValue);
             }}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             className="native-touch-target native-subhead relative z-10 flex min-h-[44px] min-w-[44px] items-center justify-center truncate rounded-[8px] px-2 font-medium"
