@@ -195,8 +195,8 @@ export const WorkCard = memo(function WorkCard({
           <p className="truncate text-[10px] italic text-subtle">{titles.secondary}</p>
         )}
         <p className="truncate text-[11px] text-muted">{creatorLabel}</p>
-        <div className="pt-0.5 opacity-90 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-          <StarRatingDisplay work={item} size="sm" showNumeric />
+        <div className="min-w-0 pt-0.5 opacity-90 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <StarRatingDisplay work={item} size="sm" compact showNumeric />
         </div>
       </button>
     </div>

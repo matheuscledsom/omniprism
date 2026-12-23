@@ -33,6 +33,7 @@ import {
 } from 'react';
 import { CoverArt } from '../components/CoverArt';
 import { DomainSwitcherBar } from '../components/DomainSwitcherBar';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { StarRatingDisplay } from '../components/StarRatingPicker';
 import { StatusBadge } from '../components/StatusBadge';
 import { WorkCard } from '../components/WorkCard';
@@ -355,6 +356,7 @@ export function ListScreen({
   const [sortBy, setSortBy] = useState('recent');
   const [layoutMode, setLayoutMode] = useState(loadSavedViewMode);
   const [shelfSection, setShelfSection] = useState('works');
+  const [foldersRetryKey, setFoldersRetryKey] = useState(0);
   const [foldersLayout, setFoldersLayout] = useState(loadSavedFoldersLayout);
   const [activeFolderDetail, setActiveFolderDetail] = useState(null);
   const [folderEditorState, setFolderEditorState] = useState({
@@ -1884,13 +1886,14 @@ export function ListScreen({
             ariaLabel="Modo da Estante"
             value={shelfSection}
             onChange={(next) => {
+              if (!next) return;
               hapticTap();
               setShelfSection(next);
             }}
             className="flex-1 sm:max-w-[240px]"
             options={[
-              { id: 'works', label: 'Obras' },
-              { id: 'folders', label: 'Pastas' },
+              { value: 'works', label: 'Obras' },
+              { value: 'folders', label: 'Pastas' },
             ]}
           />
 
@@ -1939,13 +1942,20 @@ export function ListScreen({
         </div>
 
         {shelfSection === 'folders' ? (
-          <Suspense fallback={<NativeSkeleton variant="card" count={3} />}>
-            <CollectionsShelfView
-              visualFolders={visualFolders}
-              legacyCollections={collections}
-              items={backlogItems}
-              layoutVariant={foldersLayout}
-              themeMode={themeMode}
+          <ErrorBoundary
+            key={foldersRetryKey}
+            screenName="a aba Pastas"
+            recoverLabel="Tentar novamente"
+            onRecover={() => setFoldersRetryKey((k) => k + 1)}
+          >
+            <Suspense fallback={<NativeSkeleton variant="card" count={3} />}>
+              <CollectionsShelfView
+                visualFolders={visualFolders}
+                legacyCollections={collections}
+                items={backlogItems}
+                layoutVariant={foldersLayout}
+                themeMode={themeMode}
+                initialFilter={selectedDomain === 'reading' ? 'books' : selectedDomain}
               onOpenCreateFolder={() =>
                 setFolderEditorState({
                   open: true,
@@ -2039,16 +2049,17 @@ export function ListScreen({
                 setActiveSmartCollectionId(smartId);
               }}
             />
-          </Suspense>
+            </Suspense>
+          </ErrorBoundary>
         ) : (
           <>
 
         {/* Elemento 3: Busca respirada + Filtrar (com contador discreto) + Seletor compacto de visualização */}
         <div
           data-testid="estante-toolbar"
-          className="flex items-center gap-1.5 sm:gap-2"
+          className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2"
         >
-          <div className="relative min-w-0 flex-1">
+          <div className="relative w-full min-w-0 sm:w-auto sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle"
               strokeWidth={1.5}

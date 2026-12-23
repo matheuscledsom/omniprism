@@ -286,9 +286,9 @@ export function CollectionDetailSheet({
             value={innerFilter}
             onChange={setInnerFilter}
             options={[
-              { id: 'all', label: `Todas (${sortedWorks.length})` },
-              { id: 'pending', label: 'Faltando' },
-              { id: 'completed', label: 'Concluídas' },
+              { value: 'all', label: `Todas (${sortedWorks.length})` },
+              { value: 'pending', label: 'Faltando' },
+              { value: 'completed', label: 'Concluídas' },
             ]}
           />
 
