@@ -98,6 +98,11 @@ import { ReadingTimeSettingsList } from './ReadingTimeSettingsList';
 const DiagnosticsPanel = lazy(() =>
   import('./DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
 );
+const CheckInReminderSection = lazy(() =>
+  import('./settings/CheckInReminderSection').then((m) => ({
+    default: m.CheckInReminderSection,
+  }))
+);
 
 const GROUP_ICONS = {
   reading: BookOpen,
@@ -631,6 +636,10 @@ export function ProfileSettingsDrawer({
                 )}
 
               </section>
+
+              <Suspense fallback={null}>
+                <CheckInReminderSection items={items} />
+              </Suspense>
 
               <section className="space-y-2.5 p-4" data-testid="settings-reading-time-section">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">

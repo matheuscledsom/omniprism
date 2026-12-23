@@ -199,6 +199,7 @@ export function buildCodiceDatabase({
   readingSessions = [],
   collections = [],
   visualFolders = [],
+  checkInReminder = undefined,
   episodeEvaluations = [],
   follows = [],
   wallPosts = [],
@@ -772,6 +773,24 @@ export function buildCodiceDatabase({
       streak: streak || { count: 0, lastDate: null, history: [], dailyLogs: {} },
       collections: Array.isArray(collections) ? collections : [],
       visualFolders: Array.isArray(visualFolders) ? visualFolders : [],
+      checkInReminder: (() => {
+        if (checkInReminder && typeof checkInReminder === 'object') {
+          return checkInReminder;
+        }
+        if (checkInReminder === null) return null;
+        try {
+          if (typeof localStorage !== 'undefined') {
+            const raw = localStorage.getItem('omniprism_checkin_reminder_v1');
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object') return parsed;
+            }
+          }
+        } catch {
+          // Silencioso
+        }
+        return null;
+      })(),
     },
   };
 }
@@ -844,6 +863,10 @@ export function migrateDatabase(rawData) {
       visualFolders: Array.isArray(rawData.metadata?.visualFolders)
         ? rawData.metadata.visualFolders
         : [],
+      checkInReminder:
+        rawData.metadata?.checkInReminder && typeof rawData.metadata.checkInReminder === 'object'
+          ? rawData.metadata.checkInReminder
+          : null,
       episodeEvaluations: Array.isArray(t.episode_evaluations)
         ? t.episode_evaluations
         : [],
@@ -882,6 +905,10 @@ export function migrateDatabase(rawData) {
     readingSessions: Array.isArray(rawData.readingSessions) ? rawData.readingSessions : [],
     collections: Array.isArray(rawData.collections) ? rawData.collections : [],
     visualFolders: Array.isArray(rawData.visualFolders) ? rawData.visualFolders : [],
+    checkInReminder:
+      rawData.checkInReminder && typeof rawData.checkInReminder === 'object'
+        ? rawData.checkInReminder
+        : null,
     episodeEvaluations: Array.isArray(rawData.episodeEvaluations)
       ? rawData.episodeEvaluations
       : [],
@@ -1010,6 +1037,10 @@ export function hydrateAppSnapshotFromDatabase(db) {
     visualFolders: Array.isArray(normalized.metadata?.visualFolders)
       ? normalized.metadata.visualFolders
       : [],
+    checkInReminder:
+      normalized.metadata?.checkInReminder && typeof normalized.metadata.checkInReminder === 'object'
+        ? normalized.metadata.checkInReminder
+        : null,
     readingSessions: reading_sessions,
     episodeEvaluations: Array.isArray(episode_evaluations) ? episode_evaluations : [],
     follows: follows || [],

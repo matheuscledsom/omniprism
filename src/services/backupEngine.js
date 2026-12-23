@@ -809,6 +809,10 @@ export function smartMergeBackup({
         }
         return Array.from(map.values());
       })(),
+      checkInReminder:
+        forceReplace
+          ? incomingSnapshot.checkInReminder || null
+          : incomingSnapshot.checkInReminder || currentWorkspace.checkInReminder || null,
       episodeEvaluations: Array.from(evalMap.values()),
       bookFiles: mergeById(currentWorkspace.bookFiles, incomingSnapshot.bookFiles),
       bookReadingSessions: mergeById(
