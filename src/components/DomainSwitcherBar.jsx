@@ -49,85 +49,80 @@ export function DomainSwitcherBar({
         role="tablist"
         aria-label={ariaLabel}
         data-testid="domain-switcher-tabs"
-        data-variant="editorial-tabs"
-        data-horizontal-carousel="true"
-        className="no-scrollbar flex items-center gap-0.5 overflow-x-auto border-b border-line sm:gap-1"
+        data-variant="editorial-pill-dock"
+        className="flex items-center justify-between gap-1.5"
       >
-        {includeAll && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeDomain === 'all'}
-            onClick={() => onSelectDomain?.('all')}
-            className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1 px-2 pb-2.5 pt-2 text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:gap-1.5 sm:px-2.5 sm:text-[13px] ${
-              activeDomain === 'all'
-                ? 'font-semibold text-ink'
-                : 'font-medium text-muted hover:text-ink'
-            }`}
-          >
-            <Layers
-              className={`h-3.5 w-3.5 shrink-0 ${
-                activeDomain === 'all' ? 'text-accent' : 'text-subtle'
-              }`}
-              strokeWidth={activeDomain === 'all' ? 2 : 1.5}
-            />
-            <span>Todos</span>
-            <span
-              className={`text-[11px] tabular-nums ${
-                activeDomain === 'all'
-                  ? 'font-semibold text-muted'
-                  : 'font-medium text-subtle'
+        {includeAll && (() => {
+          const isAllActive = activeDomain === 'all';
+          return (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isAllActive}
+              aria-label={`Todos (${countsByDomain.all})`}
+              title="Todos"
+              onClick={() => onSelectDomain?.('all')}
+              className={`inline-flex min-h-[44px] items-center justify-center rounded-full text-xs tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                isAllActive
+                  ? 'min-w-0 flex-1 gap-1.5 bg-accent px-3.5 font-semibold text-accent-ink sm:flex-none'
+                  : 'min-w-[44px] shrink-0 border border-line bg-card text-muted hover:text-ink'
               }`}
             >
-              {countsByDomain.all}
-            </span>
-            {activeDomain === 'all' && (
-              <span
+              <Layers
+                className="h-4 w-4 shrink-0"
+                strokeWidth={isAllActive ? 2 : 1.6}
                 aria-hidden="true"
-                data-active-indicator="true"
-                className="pointer-events-none absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-accent sm:inset-x-1.5"
               />
-            )}
-          </button>
-        )}
+              {isAllActive && (
+                <>
+                  <span className="truncate">Todos</span>
+                  <span className="shrink-0 text-[11px] font-semibold tabular-nums opacity-90">
+                    {countsByDomain.all}
+                  </span>
+                </>
+              )}
+            </button>
+          );
+        })()}
         {portals.map((portal) => {
           const Icon = DOMAIN_ICONS[portal.icon] || Film;
           const active = activeDomain === portal.id;
+          const portalLabel = portal.tabLabel || portal.shortLabel;
           return (
             <button
               key={portal.id}
               type="button"
               role="tab"
               aria-selected={active}
+              aria-label={`${portalLabel} (${portal.count})`}
+              title={portalLabel}
               onClick={() => onSelectDomain?.(portal.id)}
-              className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-1 px-2 pb-2.5 pt-2 text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:gap-1.5 sm:px-2.5 sm:text-[13px] ${
+              style={
                 active
-                  ? 'font-semibold text-ink'
-                  : 'font-medium text-muted hover:text-ink'
+                  ? {
+                      backgroundColor: portal.palette.accent,
+                      color: portal.palette.accentInk,
+                    }
+                  : undefined
+              }
+              className={`inline-flex min-h-[44px] items-center justify-center rounded-full text-xs tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                active
+                  ? 'min-w-0 flex-1 gap-1.5 px-3.5 font-semibold sm:flex-none'
+                  : 'min-w-[44px] shrink-0 border border-line bg-card text-muted hover:text-ink'
               }`}
             >
               <Icon
-                className={`h-3.5 w-3.5 shrink-0 ${active ? '' : 'text-subtle'}`}
-                style={active ? { color: portal.palette.accent } : undefined}
-                strokeWidth={active ? 2 : 1.5}
+                className="h-4 w-4 shrink-0"
+                strokeWidth={active ? 2 : 1.6}
+                aria-hidden="true"
               />
-              <span>{portal.tabLabel || portal.shortLabel}</span>
-              <span
-                className={`text-[11px] tabular-nums ${
-                  active
-                    ? 'font-semibold text-muted'
-                    : 'font-medium text-subtle'
-                }`}
-              >
-                {portal.count}
-              </span>
               {active && (
-                <span
-                  aria-hidden="true"
-                  data-active-indicator="true"
-                  className="pointer-events-none absolute inset-x-1 bottom-0 h-[2px] rounded-full sm:inset-x-1.5"
-                  style={{ backgroundColor: portal.palette.accent }}
-                />
+                <>
+                  <span className="truncate">{portalLabel}</span>
+                  <span className="shrink-0 text-[11px] font-semibold tabular-nums opacity-90">
+                    {portal.count}
+                  </span>
+                </>
               )}
             </button>
           );

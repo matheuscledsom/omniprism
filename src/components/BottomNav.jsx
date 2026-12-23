@@ -20,7 +20,13 @@ export function BottomNav({ activeTab, onChangeTab }) {
       aria-label="Navegação principal"
       className="fixed bottom-0 left-0 right-0 z-40"
     >
-      <div className="mx-auto max-w-md md:max-w-2xl lg:max-w-4xl border-t border-line bg-app/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
+      <div
+        className="mx-auto max-w-md md:max-w-2xl lg:max-w-4xl border-t border-line backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        style={{
+          backgroundColor:
+            'var(--native-surface-tabbar-translucent, color-mix(in srgb, var(--bg-canvas, var(--bg-app)) 96%, transparent))',
+        }}
+      >
         <div
           className="grid h-16 items-center px-2"
           style={{

@@ -375,6 +375,25 @@ export function ListScreen({
 
   const [workerResult, setWorkerResult] = useState(null);
   const loadMoreRef = useRef(null);
+  const statusBarRef = useRef(null);
+  const [statusBarCanScroll, setStatusBarCanScroll] = useState(false);
+
+  const updateStatusBarOverflow = useCallback(() => {
+    const el = statusBarRef.current;
+    if (!el) {
+      setStatusBarCanScroll(false);
+      return;
+    }
+    const overflow = el.scrollWidth > el.clientWidth + 2 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setStatusBarCanScroll(overflow);
+  }, []);
+
+  useEffect(() => {
+    updateStatusBarOverflow();
+    if (typeof window === 'undefined') return undefined;
+    window.addEventListener('resize', updateStatusBarOverflow);
+    return () => window.removeEventListener('resize', updateStatusBarOverflow);
+  }, [updateStatusBarOverflow, selectedDomain, selectedStatus, items.length]);
 
   useEffect(() => {
     if ((!activeSmartCollectionId && !organizeOpen) || smartCollectionsMod) {
@@ -1820,28 +1839,45 @@ export function ListScreen({
       className="pb-24"
     >
       <div className="space-y-3">
-        {/* Elemento 1: Cabeçalho editorial único (Estante + [Mundo] · [N] obras) na mesma linha das ações (+ Adicionar e ⋯) */}
+        {/* Elemento 1: Cabeçalho editorial único (Estante + Obras|Pastas ao lado do título + ações) */}
         <header
           data-testid="estante-header"
-          className="flex items-center justify-between gap-3 pt-0.5"
+          className="flex items-center justify-between gap-2 pt-0.5"
         >
-          <div className="min-w-0 flex-1">
-            <h1
-              className="truncate font-editorial text-2xl font-bold tracking-tight text-ink sm:text-[28px]"
-              style={{ lineHeight: 1.12 }}
-            >
-              {list.title}
-            </h1>
-            <p
-              data-testid="estante-header-subtitle"
-              className="mt-0.5 truncate text-xs font-medium tabular-nums text-subtle"
-            >
-              {selectedWorldDisplayLabel} · {filteredAndSortedItems.length}{' '}
-              {filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}
-            </p>
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="min-w-0">
+              <h1
+                className="truncate font-editorial text-2xl font-bold tracking-tight text-ink sm:text-[28px]"
+                style={{ lineHeight: 1.12 }}
+              >
+                {list.title}
+              </h1>
+              <p
+                data-testid="estante-header-subtitle"
+                className="mt-0.5 truncate text-xs font-medium tabular-nums text-subtle"
+              >
+                {selectedWorldDisplayLabel} · {filteredAndSortedItems.length}{' '}
+                {filteredAndSortedItems.length === 1 ? 'obra' : 'obras'}
+              </p>
+            </div>
+
+            <NativeSegmentedControl
+              ariaLabel="Modo da Estante"
+              value={shelfSection}
+              onChange={(next) => {
+                if (!next) return;
+                hapticTap();
+                setShelfSection(next);
+              }}
+              className="w-[136px] shrink-0 sm:w-[160px]"
+              options={[
+                { value: 'works', label: 'Obras' },
+                { value: 'folders', label: 'Pastas' },
+              ]}
+            />
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
+          <div className="flex shrink-0 items-center justify-end gap-1">
             {typeof onNavigateAdd === 'function' && (
               <button
                 type="button"
@@ -1854,10 +1890,10 @@ export function ListScreen({
                   );
                 }}
                 aria-label="Adicionar obra à Estante"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-accent px-3 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-[10px] bg-accent px-2.5 text-xs font-semibold text-accent-ink transition-opacity hover:opacity-90 sm:px-3"
               >
                 <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                <span>Adicionar</span>
+                <span className="hidden sm:inline">Adicionar</span>
               </button>
             )}
 
@@ -1870,7 +1906,7 @@ export function ListScreen({
           </div>
         </header>
 
-        {/* Elemento 2: Barra horizontal limpa de abas editoriais dos 4 mundos */}
+        {/* Elemento 2: Barra horizontal limpa de portais dos 4 mundos */}
         <DomainSwitcherBar
           compact
           includeAll
@@ -1880,66 +1916,48 @@ export function ListScreen({
           themeMode={themeMode}
         />
 
-        {/* Alternador enxuto Obras e Pastas */}
-        <div className="flex items-center justify-between gap-2">
-          <NativeSegmentedControl
-            ariaLabel="Modo da Estante"
-            value={shelfSection}
-            onChange={(next) => {
-              if (!next) return;
-              hapticTap();
-              setShelfSection(next);
-            }}
-            className="flex-1 sm:max-w-[240px]"
-            options={[
-              { value: 'works', label: 'Obras' },
-              { value: 'folders', label: 'Pastas' },
-            ]}
-          />
+        {shelfSection === 'folders' && (
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              data-testid="folders-layout-toggle"
+              onClick={() => {
+                hapticTap();
+                setFoldersLayout((prev) => (prev === 'strip' ? 'mosaic' : 'strip'));
+              }}
+              aria-label={
+                foldersLayout === 'strip'
+                  ? 'Alternar para Mosaico 2x2'
+                  : 'Alternar para Faixa de capas'
+              }
+              title={foldersLayout === 'strip' ? 'Mosaico 2x2' : 'Faixa de capas'}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[12px] border border-line bg-card text-ink hover:border-accent"
+            >
+              {foldersLayout === 'strip' ? (
+                <LayoutGrid className="h-4 w-4" strokeWidth={1.6} />
+              ) : (
+                <LayoutList className="h-4 w-4" strokeWidth={1.6} />
+              )}
+            </button>
 
-          {shelfSection === 'folders' && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="folders-layout-toggle"
-                onClick={() => {
-                  hapticTap();
-                  setFoldersLayout((prev) => (prev === 'strip' ? 'mosaic' : 'strip'));
-                }}
-                aria-label={
-                  foldersLayout === 'strip'
-                    ? 'Alternar para Mosaico 2x2'
-                    : 'Alternar para Faixa de capas'
-                }
-                title={foldersLayout === 'strip' ? 'Mosaico 2x2' : 'Faixa de capas'}
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[12px] border border-line bg-card text-ink hover:border-accent"
-              >
-                {foldersLayout === 'strip' ? (
-                  <LayoutGrid className="h-4 w-4" strokeWidth={1.6} />
-                ) : (
-                  <LayoutList className="h-4 w-4" strokeWidth={1.6} />
-                )}
-              </button>
-
-              <button
-                type="button"
-                data-testid="folders-new-btn"
-                onClick={() => {
-                  hapticTap();
-                  setFolderEditorState({
-                    open: true,
-                    editingFolder: null,
-                    assignWorkIds: null,
-                  });
-                }}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
-              >
-                <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                <span>Nova pasta</span>
-              </button>
-            </div>
-          )}
-        </div>
+            <button
+              type="button"
+              data-testid="folders-new-btn"
+              onClick={() => {
+                hapticTap();
+                setFolderEditorState({
+                  open: true,
+                  editingFolder: null,
+                  assignWorkIds: null,
+                });
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-accent px-3 text-xs font-semibold text-accent-ink hover:opacity-90"
+            >
+              <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span>Nova pasta</span>
+            </button>
+          </div>
+        )}
 
         {shelfSection === 'folders' ? (
           <ErrorBoundary
@@ -2187,44 +2205,82 @@ export function ListScreen({
           </div>
         </div>
 
-        {/* Elemento 4: Única fileira horizontal limpa de Status no vocabulário do mundo ativo */}
-        <div
-          data-testid="estante-status-bar"
-          data-horizontal-carousel="true"
-          className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
-          role="tablist"
-          aria-label="Filtrar por status"
-        >
-          {filterTabs.map((tab) => {
-            const active = selectedStatus === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  hapticTap();
-                  setSelectedStatus(tab.id);
-                  setActiveSavedViewId(null);
-                }}
-                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium tabular-nums transition-colors ${
-                  active
-                    ? 'border-accent bg-accent text-accent-ink'
-                    : 'border-line bg-card text-muted hover:text-ink'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`text-[11px] tabular-nums ${
-                    active ? 'opacity-90' : 'text-subtle'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+        {/* Elemento 4: Linha única de Status com snap-x, ponto colorido e esmaecimento apenas se houver rolagem */}
+        <div className="relative">
+          <div
+            ref={statusBarRef}
+            onScroll={updateStatusBarOverflow}
+            data-testid="estante-status-bar"
+            data-horizontal-carousel="true"
+            className="no-scrollbar flex snap-x snap-mandatory items-center gap-3.5 overflow-x-auto border-b border-line/60 pb-0.5 pr-4"
+            role="tablist"
+            aria-label="Filtrar por status"
+          >
+            {filterTabs
+              .filter((tab) => tab.id === 'all' || tab.id === selectedStatus || tab.count > 0)
+              .map((tab) => {
+                const active = selectedStatus === tab.id;
+                const dotColor =
+                  tab.id === 'playing'
+                    ? 'var(--accent-primary)'
+                    : tab.id === 'completed'
+                      ? 'var(--native-success, var(--accent-primary))'
+                      : tab.id === 'paused'
+                        ? 'var(--native-warning, var(--text-muted))'
+                        : tab.id === 'dropped'
+                          ? 'var(--native-danger, var(--text-muted))'
+                          : 'var(--text-subtle, var(--text-muted))';
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      hapticTap();
+                      setSelectedStatus(tab.id);
+                      setActiveSavedViewId(null);
+                    }}
+                    className={`relative inline-flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 px-1 text-xs tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                      active
+                        ? 'font-semibold text-ink'
+                        : 'font-medium text-muted hover:text-ink'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: dotColor }}
+                    />
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[11px] tabular-nums ${
+                        active ? 'font-semibold text-muted' : 'text-subtle'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-accent"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+          {statusBarCanScroll && (
+            <div
+              aria-hidden="true"
+              data-testid="estante-status-fade"
+              className="pointer-events-none absolute inset-y-0 right-0 w-8"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 0%, var(--bg-canvas, var(--bg-app)) 100%)',
+              }}
+            />
+          )}
         </div>
 
         {/* Chips discretos APENAS dos filtros avançados realmente ativados + botão compacto Limpar */}

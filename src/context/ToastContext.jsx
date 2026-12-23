@@ -86,7 +86,7 @@ export function ToastProvider({ children }) {
           aria-live="polite"
           data-unified-toast-stack="true"
           className="pointer-events-none fixed inset-x-0 z-[70] mx-auto flex max-w-md flex-col gap-2 px-4"
-          style={{ bottom: 'calc(76px + var(--native-safe-bottom, 0px))' }}
+          style={{ bottom: 'calc(84px + var(--native-safe-bottom, 0px))' }}
         >
           {toasts.map((toast) => (
             <div key={toast.id} className="pointer-events-auto">
